@@ -35,7 +35,8 @@ pub struct Response:
     status: int
     content_type: str
     headers: dict
-    body: str
+    # Text (`str`), or `bytes` sent verbatim (a physics frame, an image).
+    body: any
     # Bytes, base64-encoded, for a payload that is not text: a PDF, an image, a
     # zip. When it is non-empty the server sends these bytes and ignores `body`.
     # Every constructor sets it explicitly; the two below are the only ones.
@@ -50,32 +51,32 @@ pub struct Router:
     routes: list[Route]
 
 # A fresh router with no routes.
-pub def router():
+pub def router() -> Router !{}:
     return Router(routes=[])
 
 # Register `handler` for `method` + `path` on `app` (mutates in place; returns app).
-pub def route(app: Router, method: str, path: str, handler: any):
+pub def route(app: Router, method: str, path: str, handler: any) -> Router !{}:
     app.routes.append(Route(method=method, path=path, handler=handler))
     return app
 
-pub def get(app: Router, path: str, handler: any):
+pub def get(app: Router, path: str, handler: any) -> Router !{}:
     return route(app, "GET", path, handler)
 
-pub def post(app: Router, path: str, handler: any):
+pub def post(app: Router, path: str, handler: any) -> Router !{}:
     return route(app, "POST", path, handler)
 
-pub def put(app: Router, path: str, handler: any):
+pub def put(app: Router, path: str, handler: any) -> Router !{}:
     return route(app, "PUT", path, handler)
 
-pub def delete(app: Router, path: str, handler: any):
+pub def delete(app: Router, path: str, handler: any) -> Router !{}:
     return route(app, "DELETE", path, handler)
 
-pub def patch(app: Router, path: str, handler: any):
+pub def patch(app: Router, path: str, handler: any) -> Router !{}:
     return route(app, "PATCH", path, handler)
 
 # ---- response builders -----------------------------------------------------
 
-pub def response(status: int, content_type: str, body: str):
+pub def response(status: int, content_type: str, body: str) -> Response !{}:
     return Response(status=status, content_type=content_type, headers={}, body=body, body_b64="")
 
 # A JSON 200 response encoding `obj`.
@@ -96,12 +97,17 @@ pub def text(body: str) -> Response !{}:
 pub def binary(status: int, content_type: str, body_b64: str) -> Response !{}:
     return Response(status=status, content_type=content_type, headers={}, body="", body_b64=body_b64)
 
+# A response carrying raw `bytes` (e.g. a physics snapshot frame or bundle):
+# the server writes them verbatim with their real length — no base64 round trip.
+pub def raw(status: int, content_type: str, data: bytes) -> Response !{}:
+    return Response(status=status, content_type=content_type, headers={}, body=data, body_b64="")
+
 # A JSON error `{"error": message}` with the given status code.
 pub def error(status: int, message: str) -> Response !{}:
     return json_status(status, {"error": message})
 
 # Set a response header (mutates + returns the response).
-pub def header(r: Response, name: str, value: str):
+pub def header(r: Response, name: str, value: str) -> Response !{}:
     r.headers[name] = value
     return r
 
@@ -165,5 +171,5 @@ pub def serve(app: Router, port: int) -> None !{net.listen, net.connect, model.i
 
 # Serve on an explicit bind host (e.g. "0.0.0.0" inside a container). The caller
 # supplies the host — typically from config — so no env read hides in the SDK.
-pub def serve_on(app: Router, host: str, port: int) !{net.listen, net.connect, model.invoke, model.embed, fs.read, clock.read, observe.record, ffi.call, env.read}:
+pub def serve_on(app: Router, host: str, port: int) -> None !{net.listen, net.connect, model.invoke, model.embed, fs.read, clock.read, observe.record, ffi.call, env.read}:
     http.serve(port, req => dispatch(app, req), host)

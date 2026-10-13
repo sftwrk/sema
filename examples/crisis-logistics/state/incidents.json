@@ -1,0 +1,34 @@
+[
+  {
+    "id": "incident-a",
+    "kind": "medical",
+    "severity": "critical",
+    "location": {
+      "lat": 48.2,
+      "lon": 16.4,
+      "label": "Synthetic district A"
+    },
+    "summary": "Synthetic medical assistance request in Synthetic district A",
+    "evidence_report_ids": [
+      "prior-a"
+    ],
+    "opened_epoch_s": 1759999900,
+    "updated_epoch_s": 1759999910
+  },
+  {
+    "id": "incident-c",
+    "kind": "flood",
+    "severity": "critical",
+    "location": {
+      "lat": 48.21,
+      "lon": 16.41,
+      "label": "Synthetic district C"
+    },
+    "summary": "Synthetic flood assistance request in Synthetic district C",
+    "evidence_report_ids": [
+      "prior-c"
+    ],
+    "opened_epoch_s": 1759999920,
+    "updated_epoch_s": 1759999920
+  }
+]

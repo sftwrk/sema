@@ -134,7 +134,7 @@ pub enum ActivationDecision:
     blocked(reason: str, transition: ModelTransition)
 
 
-pub def model_with_lifecycle(model: ModelDescriptor, lifecycle: ModelLifecycle, fit_error: f64, validation_error: f64, activated_step: int):
+pub def model_with_lifecycle(model: ModelDescriptor, lifecycle: ModelLifecycle, fit_error: f64, validation_error: f64, activated_step: int) -> ModelDescriptor !{}:
     return ModelDescriptor(
         id=model.id,
         family=model.family,
@@ -221,7 +221,7 @@ pub def validate_candidate(active: ModelDescriptor, candidate: ModelDescriptor, 
     return CandidateValidation(model=validated, status=status, training_error=training_error, validation_error=validation_error, relative_improvement=improvement, invariant_violations=invariant_violations, evidence=evidence, evaluated_at=evaluated_at)
 
 
-pub def choose_adaptation(regime: RegimeStatus, parameter_fit: CandidateValidation, structural_fit: CandidateValidation):
+pub def choose_adaptation(regime: RegimeStatus, parameter_fit: CandidateValidation, structural_fit: CandidateValidation) -> AdaptationDecision !{}:
     if regime == RegimeStatus.stable:
         return AdaptationDecision.selected(AdaptationMode.retain, parameter_fit.model, "residual regime remains stable")
     if regime == RegimeStatus.unknown or regime == RegimeStatus.suspected:
@@ -233,7 +233,7 @@ pub def choose_adaptation(regime: RegimeStatus, parameter_fit: CandidateValidati
     return AdaptationDecision.abstained(AdaptationMode.safe_unknown, "no candidate passed held-out validation")
 
 
-pub def transition(sequence: int, kind: TransitionKind, from_model_id: str, to_model_id: str, regime: RegimeStatus, adaptation: AdaptationMode, reason: str, evidence: list[Evidence], occurred_at: f64):
+pub def transition(sequence: int, kind: TransitionKind, from_model_id: str, to_model_id: str, regime: RegimeStatus, adaptation: AdaptationMode, reason: str, evidence: list[Evidence], occurred_at: f64) -> ModelTransition !{}:
     return ModelTransition(sequence=sequence, kind=kind, from_model_id=from_model_id, to_model_id=to_model_id, regime=regime, adaptation=adaptation, reason=reason, evidence=evidence, occurred_at=occurred_at)
 
 

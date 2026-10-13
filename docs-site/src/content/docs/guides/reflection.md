@@ -1,6 +1,6 @@
 ---
 title: Reflection & Staged Code
-description: Read a program's own shape with reflect, generate typed Code[T] instead of eval, and turn any error into an LLM-ready repair packet with trace.
+description: Read a program's shape with reflect, admit generated source text as governed Code instead of eval, and turn errors into model-ready repair packets with trace.
 ---
 
 AI-native programs need to reason about *themselves*: hand a model the exact shape
@@ -8,7 +8,7 @@ and meaning of a type, generate a new function at runtime, and turn a failure in
 context a model can fix. Python does this with `getattr`/`setattr`/`eval` and a
 stringly stack trace — unbounded, invisible to types, ungoverned. Sema does it
 with three governed constructs: **`reflect`** (read-only introspection),
-**`Code[T]`** (staged code as typed data), and **`trace`** (a first-class,
+**`Code`** (admitted source as staged data), and **`trace`** (a first-class,
 model-ready error packet).
 
 This guide covers all three. They are the substrate the documentation generator
@@ -28,6 +28,8 @@ itself than the compiler proved.
 The point is that reflection is **prompt-ready by construction**. `TypeInfo` and
 `CallableInfo` carry a canonical, build-stable rendering, so handing a model the
 shape *and meaning* of anything is one splice into a prompt template:
+
+**Named real-context fragment — not standalone.** Compose with the complete [`guides-reflection-template`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs.
 
 ```sema
 template extraction_prompt(note: str) -> Prompt[Patient]:
@@ -50,42 +52,67 @@ reflected shape. See [Reflection is prompt-ready](/neurosymbolic/schemas/) in th
 schema docs.
 :::
 
-## `Code[T]` — staged code as typed data
+## `Code` — admitted source as staged data
 
-Runtime-generated code in Sema is native, **typed data** — never ambient text fed
-to an `eval`. The type parameter `T` is a *function type*, and function types
-carry effect rows, so the row statically bounds everything the staged code could
-ever do:
+The implemented admission API consumes **Sema source text**: a generator returns
+`str`, then `compile(source, sandbox="scoring-sandbox")?` admits that source as a
+`Code` value. `compile` does not accept a generated `Code[T]` object or impose
+a caller-supplied function-type parameter. The admitted function itself must
+declare typed inputs/output and an explicit, non-wildcard effect row.
+
+This complete example uses the canonical external-backend fixture. It requires a
+real-model-enabled CLI plus admitted GGUF/tokenizer assets; no deterministic
+provider replaces failed generation. The expected result is exactly `[4.0, 6.0]`:
+
+**Complete executable project — [`language-generated-scorer`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Required: a real-model-enabled CLI and compatible GGUF/tokenizer assets installed at the manifest paths; generation is not mocked SEMA_DOCS_GGUF and SEMA_DOCS_TOKENIZER supply the admitted assets at the exact required_assets destinations. Missing assets are blocked, never deterministic fallback.
 
 ```sema
-simulate def synthesize_scorer(spec: str) -> Code[(Candidate) -> f32 !{model.embed}]
-        by coder:
-    sem "Generate a Sema scoring function for the described ranking policy"
+model coder = model("scorer-writer")
 
-scorer = compile(synthesize_scorer(spec))?          # resident-compiler admission
-ranked = parallel candidates map c => scorer.run(c) # !{code.exec("scoring-sandbox"), model.embed}
+struct Candidate:
+    quality: f64
+
+simulate def synthesize_scorer(spec: str) -> str !{model.invoke} by coder:
+    sem "Return only complete Sema source, without Markdown: a typed def score(value: f64) -> f64 !{} that implements the requested policy."
+    budget model_calls=4, tokens=2048
+    ensure len(result) > 0
+
+def rank(spec: str, candidates: list[Candidate]) -> list[f64] !{model.invoke, code.exec("scoring-sandbox")}:
+    source = synthesize_scorer(spec)
+    scorer = compile(source, sandbox="scoring-sandbox")?
+    return parallel candidates map c => scorer.run(c.quality)
+
+def main() -> list[f64] !{model.invoke, code.exec("scoring-sandbox")}:
+    ranked = rank("Return value * 2.0.", [Candidate(quality=2.0), Candidate(quality=3.0)])
+    ensure ranked == [4.0, 6.0]
+    return ranked
 ```
 
 Three stages make this safe:
 
-- **Admission.** `compile(c)` runs the resident incremental compiler over the
-  candidate: parse, types, effects ⊆ `T`'s row, trust and policy well-formedness,
-  contract attachment. Admission is pure analysis (`!{}`). A model-produced
-  candidate enters `untrusted` and exits at most `validated` — never `trusted`.
-- **Execution.** `c.run(args)` has row `{code.exec(<sandbox>)} ∪ row(T)` and
-  demands an explicit policy grant naming the sandbox — an effect outside `row(T)`
-  is a typed `EffectViolation` at the site, and `T`'s boundary contracts run at
-  entry and exit exactly as at a bridge.
-- **Honest guarantees.** A `run` site types at most `checked` for structure and
-  `best_effort`/`statistical(α)` for behavior — no gauntlet ran over the staged
-  body, so `assure` treats `run` like an FFI edge. Every `Code[T]` value carries
-  provenance and is content-hash-addressed; staged execution journals like static
-  code, so replay is exact.
+- **Admission.** `compile(source, sandbox="scoring-sandbox")` parses and
+  type-checks the source, requires exactly one function or agent declaration,
+  and validates its admission requirements. A function needs fully typed inputs
+  and output plus an explicit effect row; wildcard rows are rejected. The result
+  is a `Result` whose admitted `Code` is marked `validated`, never `trusted`.
+  Omitting `sandbox` selects `staged-sandbox`, not `scoring-sandbox`. Agent-source
+  admission instead requires its governed `under=AgentEnvelope(...)` context.
+- **Execution.** `code.run(args)` checks `code.exec` authority for the admitted
+  sandbox name and invokes the admitted declaration under its captured policies.
+  The function's own declared effects and ordinary boundary contracts still
+  apply. The example names `scoring-sandbox` both at admission and in the caller
+  row; a governing root policy must permit that scope. A sandbox name is not
+  authority granted by model-generated text.
+- **Honest guarantees.** Source admission is not proof that a generated scoring
+  algorithm implements its request. The fixture executes the admitted function
+  on finite inputs and checks exact outputs; a rejection or wrong result remains
+  a failure. `code.admitted` and `code.run` journal the admitted identity and
+  execution sandbox, but those records alone do not certify behavior or replay.
 
 :::caution[Prompt injection is contained by construction]
 A prompt-injected candidate is born `untrusted`; admission lifts it to `validated`
 at most, and with no sandbox grant it cannot execute. Injected text can be
-*checked* but nothing it produces can *run*. Running a `Code[T]` value never
+*checked* but nothing it produces can *run* without the required authority. Running an admitted `Code` value never
 modifies the program — staged code is data, not self-mutation.
 :::
 
@@ -97,12 +124,21 @@ then assembles a self-describing packet by reflecting the functions involved —
 their signatures, effect rows, and docstrings — so a human *and* a model have
 everything needed to self-fix behind one word:
 
+**Complete executable project — [`guides-reflection-3`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+
 ```sema
-expect port = connect(raw):
-    use(port)
-except ContractViolation as e:
-    t = trace(e)          # or bare `trace()` for the most recent error
-    heal(t.markdown)      # hand the repair packet to a model
+def connect(port: int) -> int !{}:
+    require 1 <= port <= 65535
+    return port
+
+def main() -> None !{observe.record}:
+    expect port = connect(0):
+        print(port)
+    except ContractViolation as e:
+        packet = trace(e)
+        ensure packet.kind == "ContractViolation"
+        ensure len(packet.markdown) > 0
+        print(packet.kind)
 ```
 
 A `Trace` exposes `.kind`, `.message`, `.frames`, `.interfaces` (reflected
@@ -129,9 +165,10 @@ The three constructs form a self-repair loop:
 
 1. A function fails and raises a typed error.
 2. `trace(e).markdown` reflects the involved interfaces into a repair packet.
-3. A `simulate def … -> Code[T]` proposes a fix as staged, typed code.
-4. `compile` admits it (untrusted → validated, effects ⊆ `T`), and it runs only
-   inside a granted sandbox.
+3. A configured `simulate def … -> str` proposes complete Sema source text.
+4. `compile(source, sandbox="scoring-sandbox")?` admits that text as `Code`;
+   `.run` checks the corresponding execution authority and callable boundaries.
+   Finite behavioral checks still decide whether the proposal meets its request.
 
 Persistent adaptation stays the business of the governed paths — `heal` under its
 gauntlet, descriptor-space regeneration at `simulate` sites — so dynamic staging
@@ -139,8 +176,12 @@ composes with them rather than bypassing them.
 
 ## Run and verify
 
-Reflection is `!{}` and staged execution journals like static code, so a project
-using them checks and replays like any other:
+Reflection is `!{}`. Staged execution journals its admission and execution,
+but the generative scorer additionally needs the real backend assets declared
+in its canonical fixture. Check and run the configured project, then evaluate
+its explicit behavioral assertions:
+
+**Foreign/configuration example — not standalone Sema.** Shell command example, not standalone Sema; substitute project/run identifiers and satisfy the stated prerequisites before running.
 
 ```bash
 sema check <your-project>
@@ -148,8 +189,9 @@ SEMA_STRICT=1 sema run <your-project>
 sema assure <your-project> --grade silver
 ```
 
-`assure` treats a `Code[T].run` site as an FFI edge — a `proved` region can never
-contain one, and the guarantee ceiling is in the type, not in a run history.
+Treat an admitted `Code.run` site as a dynamic boundary: source admission and a
+journal are not behavioral proof. Qualify its configured backend, authority and
+explicit finite assertions rather than declaring it proved from run history.
 
 ## Variations
 

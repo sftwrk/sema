@@ -21,7 +21,7 @@ def seam(rounds: int) -> int !{model.invoke, model.embed}:
         checksum = checksum + len(kept) * 7 + len(ranked) * 3 + len(label) + len(merged) + len(dims)
     return checksum
 
-def main() -> int !{model.invoke, model.embed}:
+def main() -> int !{model.invoke, model.embed, observe.record}:
     result = seam(250)
     ensure result == 12994
     print("seam.checksum", result)

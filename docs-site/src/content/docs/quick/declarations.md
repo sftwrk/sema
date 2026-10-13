@@ -7,8 +7,11 @@ Sema has roughly thirty declaration keywords. That is not vocabulary for its own
 sake: each one replaces a piece of harness you would otherwise hand-roll —
 a prompt builder, a retry loop, a config loader, a policy check. This page is
 the contrast map: what each form declares, when to reach for it, and the
-smallest legal spelling of each. Every example on this page parses with
-`sema check` and runs under `SEMA_STRICT=1`.
+smallest spelling of each. Fenced examples below name complete finite contexts
+with hard assertions; run those contexts with `sema check` and `SEMA_STRICT=1`.
+The declaration table is a non-runnable syntax/signature index, not a project
+or a claim that its isolated cells have been executed. Model contexts explicitly
+opt into deterministic test mode, and the Python bridge requires a real interpreter.
 
 The examples share one cast: a `writer` model, a `Note` struct, and friends —
 so you can read any row against the others.
@@ -34,7 +37,8 @@ so you can read any row against the others.
 
 ## Top-level forms
 
-Every cell in the **Minimal example** column is verbatim-verified. Nearly every
+The **Minimal example** cells are non-runnable declaration/signature sketches;
+application names and bodies may be omitted. Nearly every
 form accepts a Python-style one-line body; `equation` is the one exception
 (block body required — footnote below).
 
@@ -44,9 +48,8 @@ form accepts a Python-style one-line body; `equation` is the one exception
 | `def` | A function with typed params, effect row, contracts | Any computation you can write out | `def slug(title: str) -> str !{}: return title.strip().lower()` |
 | `simulate def` | A function whose body a model provides | You can specify it, not implement it | `simulate def headline(article: str) -> str by writer: sem "A short, faithful headline"` |
 | `stream def` | A generator producing `Stream[T]` via `yield` | Data that must never be resident at once | `stream def beats() -> Stream[int] !{}: yield 1` |
-| `provide` | A DI factory with a lifetime (`transient`, `scoped(x)`, `singleton`) | Constructing a dependency for a `container` | `provide default_note() -> Note lifetime singleton: return Note(body="")` |
+| `provide` | A DI factory; the only lifetime is `singleton` (first result reused; different args → `SingletonConflict`) | Constructing a dependency for a `container` | `provide default_note() -> Note lifetime singleton: return Note(body="")` |
 | `operator` | Overload of a fixed operator token for your types | Your type has a natural algebra | `operator +(a: Note, b: Note) -> Note !{}: return Note(body=a.body + b.body)` |
-| `operator infix` | A custom string-named infix operator with a precedence class | The algebra has no built-in token | `operator infix "<~>" precedence add (a: str, b: str) -> str !{}: return a + " " + b` |
 | `simulate operator` | An operator whose semantics a model provides | Semantic algebra — compose, remove meaning | `simulate operator -(a: str, b: str) -> str by writer: sem "Remove the meaning of b from a"` |
 | `equation` | Pure math — `^` is power, no effects, CAS-backed | Formulas, symbolic work, `argmin`, proofs | `equation kinetic(m: any, v: any) -> any:` † |
 | **Data & types** | | | |
@@ -61,32 +64,33 @@ form accepts a Python-style one-line body; `equation` is the one exception
 | `policy` | Named authority: allow/forbid rules over effects | Confining what code (and models) may do | `policy Confined: allow clock` |
 | `monitor` | Distribution tracking on a function's inputs/outputs | Keeping `statistical(α)` guarantees honest | `monitor headline_drift on headline: capture article, result` |
 | `collector` | Typed telemetry channels fed by the `\|>` tap | Metrics without logging noise | `collector Metrics: latency: f32 mode series retention ring(1000)` |
-| `protocol` | A session-type state machine | Legal orderings of a multi-turn exchange | `protocol Handshake: hello: str -> done` |
-| `template` | A typed prompt builder returning `Prompt[T]` | Reusable prompts with roles and provenance | `template terse() -> Prompt[str]: role system: text "Be terse."` |
-| `context` | A stateful prompt state machine over slots | Multi-turn model state with auditable diffs | `context Session: model writer` |
+| `protocol` | A session-type state machine driven through the protocol runtime | Legal orderings of a multi-turn exchange | `protocol Handshake: hello: str -> done` |
+| `template` | A typed prompt builder returning `Prompt[T]`; the only place `role`/`text` are read | Reusable prompts with roles and provenance | `template terse() -> Prompt[str]: role system: text "Be terse."` |
+| `context` | A stateful prompt state machine over slots; starts in its first declared `state` | Multi-turn model state with auditable diffs | `context Session: state drafting \| done` |
 | `args` | The CLI as typed data | Flags and options without argparse plumbing | `args Cli: dry_run: bool = flag("--dry-run")` |
 | `config` | A typed config tree with ordered sources | Files/env/CLI merged with validation | `config Limits: source env prefix "APP_"` |
-| `container` | The dependency graph: `bind`, `expose` | Wiring providers to entrypoints | `container App: bind Runtime` |
-| `component` | An injectable object with field injection | A bundle of dependencies passed as one value | `component Runtime: lifetime scoped(run)` |
+| `container` | The dependency graph: `args`, `config`, `bind` | Wiring providers to entrypoints (`@App def …`) | `container App: bind Runtime` |
+| `component` | An injectable object with field injection; `lifetime singleton` only | A bundle of dependencies passed as one value | `component Runtime: lifetime singleton` |
 | `service` | A typed remote interface at a named endpoint | Cross-process calls with visible remoteness | `service Scorer at endpoints.scorer: def score(text: str) -> f32` |
-| `worker` | An execution profile for `parallel … by` | Tuning lanes and batching, not logic | `worker Pool: lane best_effort` |
 | `event` | A typed domain signal | Decoupled reactions, journaled delivery | `event Spike: value: f64` |
-| `subscriber` | A handler for an event with a queue policy | Reacting to events off the hot path | `subscriber log_spike on Spike: handle event: pass` |
+| `subscriber` | A handler for an event: one `handle [name] [!{row}]:` block | Reacting to events with a confined row | `subscriber log_spike on Spike: handle event: pass` |
 | `bridge` | A membrane to foreign code (`python.inline`, `python.isolated`, `js.component`, `js.host`, `node.host`, `c.abi`, `cpp.abi`) | Calling Python/JS/C with contracts at the edge | `bridge python.inline features from "foreign/features.py": expose def word_count(text: str) -> int !{ffi.call}` |
 | `model` | A pinned model binding as a first-class value | Naming the model a `by` clause refers to | `model writer = model("qwen3-4b-instruct", role=generator)` |
 | **Verification** | | | |
 | `test` | An executable spec run by `sema assure` | Every observable contract you rely on | `test "slug lowercases": ensure slug("A B") == "a b"` |
-| `assure` | The module's verification grade (`bronze`/`silver`/`gold`) | Setting how much proof this module owes — at `silver` the checker starts *requiring* things, e.g. an `agent` must declare `budget model_calls=…` | `assure silver` |
+| `assure` | The module's verification grade (`bronze`/`silver`/`gold`) | Setting how much proof this module owes — at `silver` the checker starts *requiring* things, e.g. an `agent` must declare `budget model_calls=…` and a circuit that invokes agents `budget agent_calls=…` | `assure silver` |
 | `policy attach` | Module-wide policy attachment | Confining a whole module at once | `policy attach Confined` |
 | **Imports & constants** | | | |
 | `import` | A Sema module, optionally aliased | Using another module's public names | `import std.cache as cache` |
 | `from … import` | Selected names, optionally aliased | You want two names, not a namespace | `from std.collections import join_str` |
 | `native import` | A bound foreign library — never translated | NumPy-class ecosystem dependencies | `native import python.isolated.json as pyjson` |
-| `ported def` | Foreign source translated to Sema, gated by differential tests | Small self-contained algorithms worth owning | `ported def count_words(text: str) -> int from "vendor/wc.py": ensure result >= 0` |
+| `ported def` | Foreign source to be translated to Sema; the body holds contracts only, and a call without an admitted translation raises `PortedError` | Small self-contained algorithms worth owning | `ported def count_words(text: str) -> int from "vendor/wc.py": ensure result >= 0` |
 | *(bare)* `NAME = expr` | A module constant | Shared literals | `MAX_RETRIES = 3` |
 
 † `equation` is the only form that refuses a one-line body — the indented block
 *is* the construct:
+
+**Named real-context fragment — `quick-declarations-1`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 equation kinetic(m: any, v: any) -> any:
@@ -102,11 +106,13 @@ equation kinetic(m: any, v: any) -> any:
 | `simulate` | The model is the implementation | `def`, `stream def`, `operator` |
 | `stream` | The body is a generator; `yield` produces elements | `def` (also combined: `simulate stream def`) |
 | `native` | Bind foreign code as-is over the C-ABI / embedded host — never translated | `import` |
-| `ported` | Translate foreign source into Sema; the source stays the differential oracle | `def … from "path"`, `import "path" as name` |
+| `ported` | Translate foreign source into Sema; never synthesizes results | `def … from "path"`, `import "path" as name` |
 
 ## Inside a function body
 
 ### Contracts — four words, four different promises
+
+**Named real-context fragment — `quick-declarations-2`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 def clipped(scores: list[f64], cap: f64) -> list[f64] !{}:
@@ -144,6 +150,8 @@ re-verifies it, both fail-closed: an unprovable claim is a loud **error**,
 never a silent acceptance. A verified claim is statically discharged — `total`
 is not a runtime value.
 
+**Complete executable program — `quick-declarations-3`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 def mean_floor(xs: list[int]) -> int !{}:
     require len(xs) > 0      # domain refinement — licenses // len(xs)
@@ -151,37 +159,47 @@ def mean_floor(xs: list[int]) -> int !{}:
     return sum(xs) // len(xs)
 
 def main() -> int !{}:
+    ensure mean_floor([3, 4, 8]) == 5
     return mean_floor([3, 4, 8])   # 5
 ```
 
 ### Generative clauses — inside `simulate def` / `agent`
 
+**Named real-context fragment — `quick-declarations-4`.** Explicit deterministic test engine in the fixture manifest; not evidence of model quality. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
+model writer = model("local:writer")
+
 simulate def tag(note: str) -> str by writer:
     sem "A one-word topic tag for the note"
     use template terse()
-    budget tokens=32, time="1s"
-    repair retries=2, patch=fields
+    budget tokens=256, time=1s
     ensure len(result) >= 1
-    check semantics("tag names the dominant topic of the note")
+    check semantics("tag names the dominant topic of the note", note, result)
 ```
 
 | Clause | Does |
 | --- | --- |
 | `sem "…"` | The behavior specification the model implements — compiled prompt material, not a comment |
 | `by <model>` | Binds the site to a declared `model` (header position) |
-| `budget k=v, …` | Hard resource bounds: `tokens`, `time`, `model_calls`, `deadline`, … |
-| `use template t(…)` / `use context C` / `use protocol P` / `use tools [f, g]` | Attach a prompt builder, stateful context, session type, or tool set |
-| `repair retries=N, patch=fields` | The decode-and-repair ladder: feed typed defects back instead of resampling blind |
+| `budget k=v, …` | Hard resource bounds from the one [budget vocabulary](/governance/budget/#one-budget-vocabulary): `model_calls`, `tokens`, `agent_calls`, `spawn_depth`, `time` (a duration literal such as `2s`; `simulate def` takes `model_calls`/`tokens`/`time`). Absent key = uncapped |
+| `use template t(…)` / `use context C` / `use tools [f, g]` | Attach a prompt builder, stateful context, or tool set — the only `use` forms |
+
+`budget` and `use` are read only as top-level lines of an `agent`, `circuit`
+(`budget` only), `simulate def`/`simulate operator`, or `def … by model`; in a
+plain `def` or nested in a block they are `sema check` errors. `repair`,
+`differential`, and `use protocol` are rejected everywhere.
 
 ### Robustness
+
+**Named real-context fragment — `quick-declarations-5`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 def robust(x: int) -> int !{code.patch}:
     supervise quick_cycle:
         restart limit=2
         fallback 0
-        heal budget=1:
+        heal attempts=1:
             require x > 0
             rollout shadow -> canary -> full
         return x * 2
@@ -197,19 +215,20 @@ def parsed(raw: str) -> int !{}:
 | Construct | Does |
 | --- | --- |
 | `supervise <scope>:` | A named recovery scope around the work; the triage ladder is language semantics |
-| `restart limit=N` | Clean-state retry first — the cheapest honest recovery. `window="…"` is accepted and journaled but **not yet enforced**; `sema check` warns |
-| `fallback <expr>` | Contract-declared degraded mode when restarts are exhausted — evaluated and journaled, its value is discarded, and execution continues after the block |
-| `heal budget=N:` | Model-synthesized patch as the **last** rung. `budget=N` is **enforced**: at most N gauntlet attempts per scope entry (non-positive or non-integer budgets are a typed error). `window=`/`scope=` are journaled but not yet enforced — `sema check` warns. Gates are ordinary boolean `require` expressions |
-| `rollout a -> b -> c` | Journal-recorded deployment stages of an accepted patch — meaningful only inside `heal:` (`sema check` warns elsewhere) |
+| `restart limit=N` | Clean-state retry first — the cheapest honest recovery. `window=60s` (a duration literal) is an **enforced** sliding window |
+| `fallback <expr>` | Contract-declared degraded mode when restarts are exhausted — evaluated once, journaled, and returned from the enclosing callable |
+| `heal attempts=N:` | Model-synthesized patch as the **last** rung. `attempts=N` is **enforced**: at most N gauntlet attempts per scope entry (non-positive or non-integer counts are a typed error). `window=1h` is an enforced sliding window; `scope=`/`budget=` are rejected. The block holds only `require` gates (ordinary boolean expressions) and `rollout` |
+| `rollout a -> b -> c` | Journal-recorded deployment stages of an accepted patch — only inside `heal:` (an error elsewhere) |
 | `expect …: / except E as x:` | Typed failure handling — consume a `ContractViolation`, `SemanticsViolation`, `BudgetExceeded` without a bare `try` |
 | `scope:` | A structured nursery: every `spawn`ed child must finish inside it |
 
-`lane` is a `worker`-profile clause (`worker Pool: lane best_effort` in the
-top-level table), not supervise vocabulary. Neither `lane` nor `enter` has any
-semantics inside a `def` body — they used to be silently accepted, and
-`sema check` now flags both as unrecognized statements.
+`restart`/`fallback`/`heal` are read only as direct lines of a `supervise:` block;
+`restart` takes only `limit=`/`window=`. `lane` and `enter` are unknown statements
+(`sema check` error).
 
 ### Flow
+
+**Named real-context fragment — `quick-declarations-6`.** Explicit deterministic test engine in the fixture manifest; not evidence of model quality. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 def refine(query: str) -> str !{}:
@@ -232,14 +251,14 @@ def fan_out_pair(article: str) -> list[str] !{agent.spawn}:
     scope:
         a = spawn slug(article)
         b = spawn slug(article + "!")
-    return [a.join()?, b.join()?]
+        return [a.join()?, b.join()?]
 
 def vetted(feedback: str) -> str !{}:
     note = validate f"Feedback: {feedback}":
         check len(value) > 0
     return note
 
-def metered() -> int !{model.invoke}:
+def metered() -> int !{model.invoke, model.embed}:
     mut calls = 0
     with meter as u:
         tag("solar output rose")
@@ -250,19 +269,21 @@ def metered() -> int !{model.invoke}:
 | Construct | Does |
 | --- | --- |
 | `loop until <cond> max_iters N:` | A convergence loop with an explicit bound — no unbounded agent loops |
-| `parallel [f(x) for x in xs]` | Structured fan-out, fail-fast, ordered merge; variants: `parallel xs map x => x * 2 by Pool ordered`, `unordered`, `limit`, `on_error collect` |
+| `parallel [f(x) for x in xs]` | Fan-out in input order (real concurrency only for `parallel [agent(x) for x in xs]`, sized by `[scheduler] max_agent_parallel`); variants: `parallel xs map x => x * 2 ordered`, `unordered`, `limit n`, `chunk n`, `on_error fail_fast\|collect\|skip` |
 | `spawn f(…)` | One structured child task; returns a `Task[T]` handle — consume with `.join()?`, stop with `.cancel()`. Needs `!{agent.spawn}` |
 | `solve:` with `var x in <domain>` / `constraint <expr>` | Native finite-domain constraint search; `solve all:` enumerates into `solutions` |
 | `validate <expr>:` | Gate a value through inline checks; the checked value is `value` |
 | `breakpoint when <cond>` | Inert marker unless a debug session attaches — zero effect-row impact |
 | `emit Spike(value=v)` | Publish a typed event to the journaled bus (effect `event.emit`) |
 | `yield <expr>` | Produce the next stream element (only in `stream def`) |
-| `with meter as u:` / `with budget(calls=1) as b:` / `with policy(P):` | Scoped observation, scoped hard cap, scoped authority shrink |
+| `with meter as u:` / `with budget(model_calls=1) as b:` / `with policy(P):` | Scoped observation, scoped hard cap, scoped authority shrink |
 | `inject T` | Resolve a dependency from the active `container` (entrypoint decorated `@App`) |
 
 ## Suite-body directives
 
 ### `policy`
+
+**Named real-context fragment — `quick-declarations-7`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 policy Scratch:
@@ -276,25 +297,27 @@ policy Scratch:
         deny:
             code.exec("rm -rf /")
         allow:
-            read_config("config/app.yaml")
+            fs.read("config/app.yaml")
     justification "Scratch data must never become execution authority."
-    budget model_calls <= 100
 ```
 
 | Directive | Does |
 | --- | --- |
 | `allow` | Grant effects, inline (`allow clock`) or block form with path/endpoint scopes |
 | `forbid cap:` | Deny capabilities; `except "…"` carves out named endpoints |
-| `examples:` with `allow:` / `deny:` | Executable documentation of intent — concrete calls that must (not) pass |
-| `justification "…"` | The human reason, attached to every denial |
-| `budget <dim> <= <lit>` | A policy-level resource ceiling |
+| `examples:` with `allow:` / `deny:` | Executable documentation of intent, verified at load — concrete effects that must (not) pass |
+| `justification "…"` | The human reason, quoted in every denial |
+
+That is the whole vocabulary: a `deny` rule (write `forbid`), `where` predicates,
+and `budget` rules are rejected.
 
 ### `monitor`
+
+**Named real-context fragment — `quick-declarations-8`.** Explicit deterministic test engine in the fixture manifest; not evidence of model quality. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 monitor tag_drift on tag:
     capture note, result
-    baseline from assure
     test conformal_martingale(alpha=0.01)
     on drifted:
         alert("tag distribution drifted")
@@ -304,13 +327,16 @@ monitor tag_drift on tag:
 
 | Directive | Does |
 | --- | --- |
-| `on <fn>` | (header) which function's call stream to watch |
-| `capture a, b, result.path` | Which inputs/outputs feed the statistic |
-| `baseline from assure` / `baseline "calsets/…@v2"` | Where the reference distribution comes from |
-| `test conformal_martingale(alpha=…)` | The drift statistic and its confidence level |
+| `on <fn>` | (header, required) which function's call stream to watch |
+| `capture a, b, result.path` | Channels evaluated per call with `result` bound; a bare struct-result field abbreviates `result.<name>` |
+| `test conformal_martingale(alpha=…)` | The only drift test; `alpha` a float literal in `(0, 0.5]`, default `0.01` |
 | `on drifted:` / `on undecided:` | Deterministic reactions — emit an event, alert, degrade |
 
+There is no `baseline` clause: the martingale scores against the stream's own history.
+
 ### `bridge`
+
+**Named real-context fragment — `quick-declarations-9`.** The surrounding bridge is Sema; only begin python/end python is foreign Python. The named fixture calls that real bridge with ffi.call. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 bridge python.isolated title_glue:
@@ -334,21 +360,26 @@ bridge python.isolated title_glue:
 
 ### `container`
 
+**Named real-context fragment — `quick-declarations-10`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 container QuickApp:
     args QuickCli
     config QuickConfig
-    bind QuickRuntime lifetime scoped(run)
-    expose app_entry
+    bind QuickRuntime lifetime singleton
 ```
 
 | Directive | Does |
 | --- | --- |
-| `args A` / `config C` | Attach the typed CLI and config tree |
-| `bind T [named "…"] [lifetime …] [= provider(…)]` | One binding per `(type, qualifier)`; ambiguity is a compile error |
-| `expose f` | Which entrypoints this container serves (`@QuickApp def app_entry…`) |
+| `args A` / `config C` | Attach the typed CLI and config tree (`config C` is instantiated on container entry) |
+| `bind T [named "…"] [lifetime singleton] [= provider(…)]` | One binding per `(type, qualifier)`; ambiguity is a compile error |
+
+Entrypoints opt in by decoration (`@QuickApp def app_entry…`); there is no `expose`
+clause.
 
 ### `template`
+
+**Named real-context fragment — `quick-declarations-11`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 template quick_system(domain: str) -> Prompt[str]:
@@ -359,7 +390,7 @@ template quick_system(domain: str) -> Prompt[str]:
 | Directive | Does |
 | --- | --- |
 | `role <name>:` | A typed role block (`system`, `developer`, `user`, `assistant`, `tool`, `data`) |
-| `text <expr>` | A line of prompt content; f-strings, `if`/`for`/`match` allowed around it |
+| `text <expr>` | A line of prompt content; f-strings, `if`/`for`/`match` allowed around it. `role`/`text` outside a `template` body are `sema check` errors |
 
 ## Common confusions
 
@@ -383,20 +414,21 @@ template quick_system(domain: str) -> Prompt[str]:
 - **`struct` vs `config`** — both are typed records, but `config` adds ordered
   sources (files, env, CLI), provenance, and redaction. Data your program
   computes is a `struct`; data your deployment supplies is a `config`.
-- **`def` vs `provide`** — `provide` is a `def` with a lifetime, registered
-  for injection. If callers should say `inject T` rather than call you, you
-  are a `provide`.
+- **`def` vs `provide`** — `provide` is a `def` registered for injection (always
+  `lifetime singleton`). If callers should say `inject T` rather than call you,
+  you are a `provide`.
 - **`monitor` vs `collector`** — a `monitor` answers "has this distribution
   shifted?" and can demote guarantees when unwatched. A `collector` just
   records typed telemetry via the `|>` tap. Monitors have verdicts; collectors
   have retention.
-- **`event`/`subscriber` vs calling a function** — `emit` decouples in time
-  and authority: delivery is queued, journaled, and policy-checked. If the
-  reaction must happen before the next line runs, call the function.
+- **`event`/`subscriber` vs calling a function** — `emit` decouples authority:
+  delivery is journaled, payload-checked, and the handler runs under its own
+  row. If the reaction is part of the caller's logic, call the function.
 - **`native import` vs `ported def` vs `bridge`** — `native import` binds a
-  living ecosystem library; `ported def` *translates* a small algorithm into
-  Sema (differential-tested against its source, then it is ordinary Sema);
-  `bridge` is the general membrane when you author the foreign side yourself.
+  living ecosystem library; `ported def` declares a small algorithm to be
+  *translated* into Sema (contracts only in its body; uncallable until a
+  translation is admitted); `bridge` is the general membrane when you author the
+  foreign side yourself.
 
 ## Next
 

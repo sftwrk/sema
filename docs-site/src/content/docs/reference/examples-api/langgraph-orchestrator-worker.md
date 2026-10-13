@@ -1,25 +1,28 @@
 ---
 title: "langgraph-orchestrator-worker"
-description: "The langgraph-orchestrator-worker worked example."
+description: "Scripted orchestrator matrix. Explicit consumer/numerical evidence, not external production qualification."
 sidebar:
   order: 24
 ---
 
-> The langgraph-orchestrator-worker worked example.
+> Scripted orchestrator matrix. Explicit consumer/numerical evidence, not external production qualification.
 
-Run it from `sema/`:
+Classification: **example**. Required assurance: **silver**. These are requirements, not a claim of passing evidence.
 
-```bash
-sema check examples/langgraph-orchestrator-worker
-SEMA_STRICT=1 sema run examples/langgraph-orchestrator-worker
-sema assure examples/langgraph-orchestrator-worker --grade silver
-```
+The [canonical release manifest](https://github.com/Xpitfire/sema/blob/main/scripts/examples-manifest.json) owns admitted source/data, profile environment, package bootstrap and behavioral validators. Portable consumer evidence does not certify real models, clinical decisions, hardware or qualified performance.
 
-## Source
+Read the maintained [project README and prerequisites](https://github.com/Xpitfire/sema/blob/main/examples/langgraph-orchestrator-worker/README.md) before running.
 
-### `src/main.sema`
+## Profiles and prerequisites
 
-```sema
+- **scripted-orchestrator-matrix**: lane `portable`, expected `success`; program arguments `[]`.
+  Explicit profile environment: `{}`.
+
+## Source preview
+
+Named real-context fragment: [`examples/langgraph-orchestrator-worker/src/main.sema`](https://github.com/Xpitfire/sema/blob/main/examples/langgraph-orchestrator-worker/src/main.sema), lines 1–80 of 174. This bounded preview is not a standalone runnable program. Run the admitted whole project; do not paste an excerpt as a demo.
+
+```text
 """LangGraph-parity orchestrator-worker flow over durable native Sema circuits.
 
 The pinned reference (`reference/oracle.py`, langgraph==1.2.9 +
@@ -30,17 +33,16 @@ replay/fork time travel. This fixture expresses the same scenario matrix with
 native agents and circuits; `sema-runtime`'s `langgraph_parity` test compares
 canonical final state, canonical worker event sequences, and counters.
 
-`SCENARIO` selects one lane per process (all spellings are 8 bytes so the
-parity test can swap scenarios and fork completed checkpoints without moving
-source spans):
+`scenario.txt` selects one lane per process. The fixture changes input data,
+never pads or edits source to preserve byte offsets:
 
 - `matrix00` (default): fan-out at 1/3/16/64 workers, retry-with-rollback,
   and the approval-request phase — one canonical JSON line each.
 - `fanout01|fanout03|fanout16|fanout64`, `retry000`: single lanes. Forking the
   completed `fanout03` run from its final checkpoint is the replay lane (all
-  worker leaves reused, zero model calls); applying the planner's
-  `Methods:`->`Results:` edit before another fork is the selective lane
-  (exactly one leaf re-executes).
+  worker leaves reused, zero model calls); changing `middle-section.txt` from
+  `Methods` to `Results` before another fork is the selective-input lane
+  (exactly one pure leaf re-executes). Semantic source edits reject reentry.
 - `approve0`/`approve1`: approval request, then a final-checkpoint fork with
   the decision as typed input (all leaves reused). Sema has no durable typed
   interrupt value yet; the runtime gap is classified in the example README.
@@ -48,12 +50,15 @@ source spans):
 
 assure silver
 
+model scripted_model = model("scripted-model")
+
 TOPIC = "Reliable agent workflows"
-SCENARIO = "matrix00"
+SCENARIO = fs.read("scenario.txt").strip()
+MIDDLE_SECTION = fs.read("middle-section.txt").strip()
 
 def plan_sections(topic: str, count: int):
     if count == 3:
-        return ["Context: " + topic, "Methods: " + topic, "Risks: " + topic]
+        return ["Context: " + topic, MIDDLE_SECTION + ": " + topic, "Risks: " + topic]
     mut sections = []
     for index in range(count):
         sections.append("Part " + str(index) + ": " + topic)
@@ -77,12 +82,12 @@ agent flaky_writer(section: str, attempt: int) -> str by scripted_model:
     ensure len(result) > 0
 
 circuit write_report(topic: str, count: int) -> list[str] !{model.invoke}:
-    budget agents=64, spawn_depth=0, model_calls=64, tokens=16384
+    budget agent_calls=64, model_calls=64, tokens=16384
     sections = plan_sections(topic, count)
     return parallel [section_writer(section) for section in sections]
 
 circuit write_report_retry(topic: str) -> dict[str, any] !{model.invoke, agent.spawn}:
-    budget agents=4, spawn_depth=1, model_calls=4, tokens=1024
+    budget agent_calls=4, spawn_depth=1, model_calls=4, tokens=1024
     sections = plan_sections(topic, 3)
     mut report = []
     mut failed = 0
@@ -97,346 +102,62 @@ circuit write_report_retry(topic: str) -> dict[str, any] !{model.invoke, agent.s
     return {"report": report, "failed": failed}
 
 circuit approved_report(topic: str, approved: bool, note: str) -> dict[str, any] !{model.invoke}:
-    budget agents=3, spawn_depth=0, model_calls=3, tokens=1024
-    sections = plan_sections(topic, 3)
-    report = parallel [section_writer(section) for section in sections]
-    summary = "approve " + str(len(report)) + " sections"
-    if approved:
-        return {"status": "approved", "report": report, "note": note, "summary": summary}
-    return {"status": "awaiting_approval", "report": report, "summary": summary}
-
-def canonical(scenario: str, plan: list[str], sections: list[str], approval: any, interrupt: any, executed: int, reused: int, failed: int):
-    return json.dumps({
-        "scenario": scenario,
-        "final": {"topic": TOPIC, "plan": plan, "sections": sections, "approval": approval},
-        "interrupt": interrupt,
-        "counters": {"executed": executed, "reused": reused, "failed": failed, "model_calls": executed + failed},
-    })
-
-def run_fanout(count: int) !{model.invoke}:
-    mut calls = 0
-    mut report = []
-    with meter as usage:
-        report = write_report(TOPIC, count)
-        calls = usage.total_calls
-    return canonical("fanout_" + str(count), plan_sections(TOPIC, count), report, None, None, calls, count - calls, 0)
-
-def run_retry() !{model.invoke, agent.spawn}:
-    mut calls = 0
-    mut outcome = {}
-    with meter as usage:
-        outcome = write_report_retry(TOPIC)
-        calls = usage.total_calls
-    failed = outcome["failed"]
-    return canonical("retry_rollback", plan_sections(TOPIC, 3), outcome["report"], None, None, calls - failed, 0, failed)
-
-def approval_value(approved: bool, note: str) -> any:
-    if approved:
-        return {"approved": approved, "note": note}
-    return "pending"
-
-def interrupt_value(approved: bool, summary: str) -> any:
-    if approved:
-        return None
-    return {"summary": summary}
-
-def run_approval(approved: bool) !{model.invoke}:
-    mut calls = 0
-    mut outcome = {}
-    with meter as usage:
-        if approved:
-            outcome = approved_report(TOPIC, true, "ship it")
-        else:
-            outcome = approved_report(TOPIC, false, "")
-        calls = usage.total_calls
-    mut note = ""
-    if approved:
-        note = outcome["note"]
-    interrupt = interrupt_value(approved, outcome["summary"])
-    return canonical("approval", plan_sections(TOPIC, 3), outcome["report"], approval_value(approved, note), interrupt, calls, 3 - calls, 0)
-
-test "planner preserves canonical section order":
-    check plan_sections("Sema", 3) == ["Context: Sema", "Methods: Sema", "Risks: Sema"]
-
-test "planner scales to dynamic worker counts":
-    check len(plan_sections("Sema", 64)) == 64
-    check plan_sections("Sema", 2) == ["Part 0: Sema", "Part 1: Sema"]
-
-test "scripted executor drafts deterministically and fails the flaky first attempt":
-    check scripted_executor({"agent": "section_writer", "inputs": {"section": "Context: X"}}) == "drafted:Context: X"
-    check scripted_executor({"agent": "flaky_writer", "inputs": {"section": "Methods: X", "attempt": 0}}) == ""
-    check scripted_executor({"agent": "flaky_writer", "inputs": {"section": "Methods: X", "attempt": 1}}) == "drafted:Methods: X"
-
-def run_single(name: str) !{model.invoke, agent.spawn}:
-    if name == "fanout01":
-        return run_fanout(1)
-    if name == "fanout03":
-        return run_fanout(3)
-    if name == "fanout16":
-        return run_fanout(16)
-    if name == "fanout64":
-        return run_fanout(64)
-    if name == "retry000":
-        return run_retry()
-    if name == "approve0":
-        return run_approval(false)
-    return run_approval(true)
-
-def main() !{model.invoke, agent.spawn}:
-    require SCENARIO in ["matrix00", "fanout01", "fanout03", "fanout16", "fanout64", "retry000", "approve0", "approve1"]
-    mut lines = []
-    if SCENARIO == "matrix00":
-        lines = [run_fanout(1), run_fanout(3), run_fanout(16), run_fanout(64), run_retry(), run_approval(false)]
-    else:
-        lines = [run_single(SCENARIO)]
-    output = "\n".join(lines)
-    print(output)
-    return output
+    budget agent_calls=3, model_calls=3, tokens=1024
 ```
 
-## Reflected API
-
-# `main`
-
-LangGraph-parity orchestrator-worker flow over durable native Sema circuits.
-
-The pinned reference (`reference/oracle.py`, langgraph==1.2.9 +
-langchain-core==1.4.9) EXECUTES LangGraph: reducer-backed state, dynamic
-`Send` worker dispatch, checkpointer persistence, node caching, one retried
-worker whose failed write rolls back, a typed approval interrupt/resume, and
-replay/fork time travel. This fixture expresses the same scenario matrix with
-native agents and circuits; `sema-runtime`'s `langgraph_parity` test compares
-canonical final state, canonical worker event sequences, and counters.
-
-`SCENARIO` selects one lane per process (all spellings are 8 bytes so the
-parity test can swap scenarios and fork completed checkpoints without moving
-source spans):
-
-- `matrix00` (default): fan-out at 1/3/16/64 workers, retry-with-rollback,
-  and the approval-request phase — one canonical JSON line each.
-- `fanout01|fanout03|fanout16|fanout64`, `retry000`: single lanes. Forking the
-  completed `fanout03` run from its final checkpoint is the replay lane (all
-  worker leaves reused, zero model calls); applying the planner's
-  `Methods:`-&gt;`Results:` edit before another fork is the selective lane
-  (exactly one leaf re-executes).
-- `approve0`/`approve1`: approval request, then a final-checkpoint fork with
-  the decision as typed input (all leaves reused). Sema has no durable typed
-  interrupt value yet; the runtime gap is classified in the example README.
-
-# `def plan_sections`
-
-```sema
-def plan_sections(topic: str, count: int)
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `topic` | `str` |
-| `count` | `int` |
-
-# `def scripted_executor`
-
-```sema
-def scripted_executor(packet: dict[str, any]) -> str !{}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `packet` | `dict[str, any]` |
-
-**Returns** `str`
-
-**Effects** `!{}`
-
-# `agent section_writer`
-
-```sema
-agent section_writer(section: str) -> str
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `section` | `str` |
-
-**Returns** `str`
-
-# `agent flaky_writer`
-
-```sema
-agent flaky_writer(section: str, attempt: int) -> str
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `section` | `str` |
-| `attempt` | `int` |
-
-**Returns** `str`
-
-# `circuit write_report`
-
-```sema
-circuit write_report(topic: str, count: int) -> list[str] !{model.invoke}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `topic` | `str` |
-| `count` | `int` |
-
-**Returns** `list[str]`
-
-**Effects** `!{model.invoke}`
-
-# `circuit write_report_retry`
-
-```sema
-circuit write_report_retry(topic: str) -> dict[str, any] !{model.invoke, agent.spawn}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `topic` | `str` |
-
-**Returns** `dict[str, any]`
-
-**Effects** `!{model.invoke, agent.spawn}`
-
-# `circuit approved_report`
-
-```sema
-circuit approved_report(topic: str, approved: bool, note: str) -> dict[str, any] !{model.invoke}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `topic` | `str` |
-| `approved` | `bool` |
-| `note` | `str` |
-
-**Returns** `dict[str, any]`
-
-**Effects** `!{model.invoke}`
-
-# `def canonical`
-
-```sema
-def canonical(scenario: str, plan: list[str], sections: list[str], approval: any, interrupt: any, executed: int, reused: int, failed: int)
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `scenario` | `str` |
-| `plan` | `list[str]` |
-| `sections` | `list[str]` |
-| `approval` | `any` |
-| `interrupt` | `any` |
-| `executed` | `int` |
-| `reused` | `int` |
-| `failed` | `int` |
-
-# `def run_fanout`
-
-```sema
-def run_fanout(count: int) !{model.invoke}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `count` | `int` |
-
-**Effects** `!{model.invoke}`
-
-# `def run_retry`
-
-```sema
-def run_retry() !{model.invoke, agent.spawn}
-```
-
-**Effects** `!{model.invoke, agent.spawn}`
-
-# `def approval_value`
-
-```sema
-def approval_value(approved: bool, note: str) -> any
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `approved` | `bool` |
-| `note` | `str` |
-
-**Returns** `any`
-
-# `def interrupt_value`
-
-```sema
-def interrupt_value(approved: bool, summary: str) -> any
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `approved` | `bool` |
-| `summary` | `str` |
-
-**Returns** `any`
-
-# `def run_approval`
-
-```sema
-def run_approval(approved: bool) !{model.invoke}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `approved` | `bool` |
-
-**Effects** `!{model.invoke}`
-
-# `def run_single`
-
-```sema
-def run_single(name: str) !{model.invoke, agent.spawn}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `name` | `str` |
-
-**Effects** `!{model.invoke, agent.spawn}`
-
-# `def main`
-
-```sema
-def main() !{model.invoke, agent.spawn}
-```
-
-**Effects** `!{model.invoke, agent.spawn}`
-
-
+The complete [source tree](https://github.com/Xpitfire/sema/tree/main/examples/langgraph-orchestrator-worker) contains 1 admitted source files and 2 admitted data files. No source or data is silently treated as optional.
+
+## Reflected module inventory
+
+Generation reflects every admitted project with the current compiler and fails if reflection fails. The gallery is deliberately bounded; read complete declarations in the linked source, and native signatures in the shared [native API](/reference/native-api/native-builtins/).
+
+- `main`
+- `native-agent`
+- `native-binary`
+- `native-clock`
+- `native-code`
+- `native-config`
+- `native-crypto`
+- `native-csv`
+- `native-db`
+- `native-env`
+- `native-event`
+- `native-fs`
+- `native-http`
+- `native-io`
+- `native-json`
+- `native-log`
+- `native-mcp`
+- `native-memory`
+- `native-net`
+- `native-observe`
+- `native-package`
+- `native-path`
+- `native-physics`
+- `native-proc`
+- `native-protocol`
+- `native-receiver-bytes`
+- `native-receiver-code`
+- `native-receiver-dict`
+- `native-receiver-list`
+- `native-receiver-model`
+- `native-receiver-physics-field`
+- `native-receiver-physics-group`
+- `native-receiver-physics-network`
+- `native-receiver-physics-particles`
+- `native-receiver-quantity`
+- `native-receiver-signal`
+- `native-receiver-str`
+- `native-receiver-structtype`
+- `native-receiver-task`
+- `native-receiver-tensor`
+- `native-semantic`
+- `native-simulation`
+- `native-skills`
+- `native-sql`
+- `native-stream`
+- `native-toml`
+- `native-tools`
+- `native-truth`
+- `native-ui`
+- `native-yaml`

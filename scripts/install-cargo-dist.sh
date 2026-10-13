@@ -4,7 +4,7 @@ set -euo pipefail
 
 readonly VERSION="0.32.0"
 readonly RELEASE="https://github.com/axodotdev/cargo-dist/releases/download/v$VERSION"
-readonly BIN_DIR="${CARGO_HOME:-$HOME/.cargo}/bin"
+readonly BIN_DIR="${SEMA_DIST_BIN_DIR:-}"
 
 die() {
   echo "cargo-dist bootstrap: $*" >&2
@@ -50,11 +50,11 @@ platform_asset() {
 
 main() {
   local asset expected format archive extracted candidate destination root version
-  root="${RUNNER_TEMP:?RUNNER_TEMP is required}/cargo-dist-$VERSION"
+  [ -n "$BIN_DIR" ] || die "SEMA_DIST_BIN_DIR must name a caller-owned tool directory"
+  root="$(mktemp -d "${SEMA_DIST_TEMP_ROOT:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}}/cargo-dist-$VERSION.XXXXXX")"
   read -r asset expected format < <(platform_asset)
   archive="$root/$asset"
   extracted="$root/extracted"
-  rm -rf "$root"
   mkdir -p "$extracted" "$BIN_DIR"
   curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error \
     --retry 3 --output "$archive" "$RELEASE/$asset"
@@ -84,7 +84,10 @@ main() {
   version="${version%$'\r'}"
   [ "$version" = "dist $VERSION" ] || [ "$version" = "cargo-dist $VERSION" ] \
     || die "unexpected version: $version"
-  echo "$BIN_DIR" >>"${GITHUB_PATH:?GITHUB_PATH is required}"
+  if [ -n "${GITHUB_PATH:-}" ]; then
+    echo "$BIN_DIR" >>"$GITHUB_PATH"
+  fi
+  printf '%s\n' "$destination"
   echo "cargo-dist bootstrap: verified $version ($asset)"
 }
 

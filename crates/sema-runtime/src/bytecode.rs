@@ -29,6 +29,7 @@ pub struct Chunk {
     code: Vec<Op>,
     consts: Vec<Value>,
     names: Vec<String>,
+    annotations: Vec<Type>,
     n_slots: usize,
     param_slots: Vec<(String, u16)>,
 }
@@ -63,6 +64,9 @@ pub struct FunctionExecutionCoverage {
     pub function: String,
     pub bytecode_calls: u64,
     pub tree_walker_calls: u64,
+    /// Tree-walker dispatches with an actual VM fallback reason at dispatch time.
+    /// Excludes initialization work performed before VM selection.
+    pub vm_fallback_calls: u64,
     pub model_calls: u64,
     pub foreign_calls: u64,
     pub interpreter_only_reason: Option<String>,
@@ -94,7 +98,7 @@ impl ExecutionCoverage {
         let mut counts = std::collections::BTreeMap::new();
         for function in &self.functions {
             if let Some(reason) = &function.interpreter_only_reason {
-                *counts.entry(reason.as_str()).or_insert(0u64) += function.tree_walker_calls;
+                *counts.entry(reason.as_str()).or_insert(0u64) += function.vm_fallback_calls;
             }
         }
         counts
@@ -308,6 +312,7 @@ impl ExecutionCounters {
                 function: function.to_string(),
                 bytecode_calls: 0,
                 tree_walker_calls: 0,
+                vm_fallback_calls: 0,
                 model_calls: 0,
                 foreign_calls: 0,
                 interpreter_only_reason: interpreter_only_reason.map(str::to_string),
@@ -317,7 +322,12 @@ impl ExecutionCounters {
         }
         let calls = match engine {
             ExecutionEngine::Bytecode => &mut entry.bytecode_calls,
-            ExecutionEngine::TreeWalker => &mut entry.tree_walker_calls,
+            ExecutionEngine::TreeWalker => {
+                if interpreter_only_reason.is_some() {
+                    entry.vm_fallback_calls = entry.vm_fallback_calls.saturating_add(1);
+                }
+                &mut entry.tree_walker_calls
+            }
             ExecutionEngine::Model => &mut entry.model_calls,
             ExecutionEngine::Foreign => &mut entry.foreign_calls,
         };
@@ -355,6 +365,7 @@ enum Op {
     Const(u32),
     LoadSlot(u16),
     StoreSlot(u16),
+    CoerceAnnotation(u32),
     LoadGlobal(u32),
     /// Load a name in *call* position, resolved via the tree-walker's
     /// `lookup_callee` (methods/prelude; an undefined callee is a loud NameError).
@@ -400,6 +411,7 @@ struct Compiler {
     code: Vec<Op>,
     consts: Vec<Value>,
     names: Vec<String>,
+    annotations: Vec<Type>,
     locals: HashMap<String, u16>,
     next_slot: u16,
     loops: Vec<LoopCtx>,
@@ -451,6 +463,7 @@ pub(crate) fn try_compile(def: &FnDef, is_global: &dyn Fn(&str) -> bool) -> Comp
         code: Vec::new(),
         consts: Vec::new(),
         names: Vec::new(),
+        annotations: Vec::new(),
         locals: HashMap::new(),
         next_slot: 0,
         loops: Vec::new(),
@@ -468,6 +481,7 @@ pub(crate) fn try_compile(def: &FnDef, is_global: &dyn Fn(&str) -> bool) -> Comp
         code: compiler.code,
         consts: compiler.consts,
         names: compiler.names,
+        annotations: compiler.annotations,
         n_slots: compiler.next_slot as usize,
         param_slots,
     })
@@ -617,6 +631,16 @@ impl Compiler {
         Ok(())
     }
 
+    fn assignment_value(&mut self, value: &Expr, annotation: Option<&Type>) -> CR<()> {
+        self.expr(value)?;
+        if let Some(annotation) = annotation {
+            let index = self.annotations.len() as u32;
+            self.annotations.push(annotation.clone());
+            self.code.push(Op::CoerceAnnotation(index));
+        }
+        Ok(())
+    }
+
     fn stmt(&mut self, s: &Stmt) -> CR<()> {
         match &s.kind {
             StmtKind::Pass => Ok(()),
@@ -635,18 +659,20 @@ impl Compiler {
                 }
                 Ok(())
             }
-            StmtKind::Assign { target, value, .. } => {
+            StmtKind::Assign {
+                target, ty, value, ..
+            } => {
                 match target {
                     AssignTarget::Name(n) => {
-                        self.expr(value)?;
+                        self.assignment_value(value, ty.as_ref())?;
                         let slot = self.local_slot(n);
                         self.code.push(Op::StoreSlot(slot));
                         Ok(())
                     }
                     AssignTarget::Expr(e) => match &e.kind {
                         ExprKind::Index { obj, index } => {
-                            // eval order: value, obj, index (matches tree-walker).
-                            self.expr(value)?;
+                            // Coerce before evaluating the target, as the tree walker does.
+                            self.assignment_value(value, ty.as_ref())?;
                             self.expr(obj)?;
                             self.expr(index)?;
                             self.code.push(Op::StoreIndex);
@@ -1079,6 +1105,12 @@ impl Interp {
                 Op::LoadSlot(s) => stack.push(slots[*s as usize].clone()),
                 Op::StoreSlot(s) => {
                     slots[*s as usize] = stack.pop().unwrap();
+                }
+                Op::CoerceAnnotation(index) => {
+                    let value = stack.pop().unwrap();
+                    stack.push(
+                        self.coerce_binding_annotation(value, &chunk.annotations[*index as usize])?,
+                    );
                 }
                 Op::LoadGlobal(i) => {
                     let name = &chunk.names[*i as usize];

@@ -25,6 +25,47 @@ fn project() -> PathBuf {
 }
 
 #[test]
+fn canonical_stdlib_docs_reflect_supplemental_imports_without_changing_project_shadows() {
+    let root = project();
+    let out = root.join("canonical");
+    let status = Command::new(env!("CARGO_BIN_EXE_sema"))
+        .args(["doc", "--stdlib", "--out"])
+        .arg(&out)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let page = fs::read_to_string(out.join("json.md")).unwrap();
+    assert!(page.contains("json.dumps(value) -> str"), "{page}");
+    assert!(
+        page.contains("encode(value: any) -> str"),
+        "source wrapper lost: {page}"
+    );
+    assert!(
+        !page.contains("json.encode(value) -> str"),
+        "overlap must retain source signature: {page}"
+    );
+    assert!(page.contains("- keywords: Rejected") && page.contains("- positional arity: 1..1"));
+    assert!(page.contains("- effects: `fs.read`") && page.contains("- effects: `pure`"));
+    fs::write(
+        root.join("src/json.sema"),
+        "pub def custom() -> int !{}:\n    return 17\n",
+    )
+    .unwrap();
+    assert!(Command::new(env!("CARGO_BIN_EXE_sema"))
+        .arg("doc")
+        .arg(&root)
+        .status()
+        .unwrap()
+        .success());
+    let shadow = fs::read_to_string(root.join("docs/api/json.md")).unwrap();
+    assert!(
+        shadow.contains("custom") && !shadow.contains("dumps"),
+        "{shadow}"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn doc_emits_native_registry_pages() {
     let root = project();
     let out = root.join("docs/api");
@@ -60,11 +101,10 @@ fn doc_emits_native_registry_pages() {
         "### `dimension(value) -> list[int]`",
         "### `dimension_check(left, right) -> bool`",
         "### `simplify_unit(value) -> str`",
-        "### `equivalent_unit(left, right) -> bool`",
         "### `base_units() -> any`",
         "### `derived_units() -> any`",
         "### `unit_prefix(prefix) -> float`",
-        "### `quantity_uncertainty(center, uncertainty) -> any`",
+        "### `quantity_uncertainty(center, uncertainty) -> tuple[quantity, quantity]`",
         "### `physical_constant(name) -> quantity`",
     ] {
         assert!(
@@ -352,4 +392,58 @@ fn doc_emits_native_registry_pages() {
     }
 
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn doc_reflects_executed_callback_parameter_metadata() {
+    let root = project();
+    let status = Command::new(env!("CARGO_BIN_EXE_sema"))
+        .arg("doc")
+        .arg(&root)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let out = root.join("docs/api");
+    let manifest = fs::read_to_string(out.join("native-signatures.json")).unwrap();
+    let sema_runtime::Value::Dict(manifest) = sema_runtime::parse_json(&manifest).unwrap() else {
+        panic!("manifest object")
+    };
+    let manifest = manifest.borrow();
+    let sema_runtime::Value::List(rows) = manifest.get("signatures").unwrap() else {
+        panic!("signature rows")
+    };
+    let rows = rows.borrow();
+    for (name, expected) in [
+        ("sorted", r#"{"kind":"keyword","name":"key"}"#),
+        (
+            "map",
+            r#"{"index":0,"kind":"positional","name":"callback"}"#,
+        ),
+        (
+            "filter",
+            r#"{"index":0,"kind":"positional","name":"callback"}"#,
+        ),
+        (
+            "stream.map",
+            r#"{"index":1,"kind":"positional","name":"callback"}"#,
+        ),
+        (
+            "Tensor.map",
+            r#"{"index":0,"kind":"positional","name":"callback"}"#,
+        ),
+        ("math.sqrt", "null"),
+    ] {
+        let row = rows
+            .iter()
+            .find_map(|row| {
+                let sema_runtime::Value::Dict(row) = row else {
+                    return None;
+                };
+                let row = row.borrow();
+                (row.get("qualified_name").unwrap().display() == name)
+                    .then(|| row.get("callback_parameter").unwrap().clone())
+            })
+            .unwrap_or_else(|| panic!("missing {name}"));
+        assert_eq!(sema_runtime::encode_json(&row).unwrap(), expected, "{name}");
+    }
 }

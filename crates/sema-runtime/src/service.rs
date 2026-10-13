@@ -360,7 +360,7 @@ fn parse_service_budget(
 ) -> Result<(Duration, usize), String> {
     if !args.is_empty() || body.is_some() {
         return Err(format!(
-            "service `{service}` budget accepts only `deadline=` and `retries=`"
+            "service `{service}` budget accepts only `time=` and `retries=`"
         ));
     }
     let mut timeout = HTTP_TIMEOUT;
@@ -371,18 +371,19 @@ fn parse_service_budget(
             return Err(format!("service `{service}` budget repeats `{name}`"));
         }
         match (name.as_str(), &value.kind) {
-            ("deadline", ExprKind::Lit(Lit::Str(value))) => {
-                timeout = parse_service_duration(value).ok_or_else(|| {
-                    format!("service `{service}` deadline must be 1ms..60s using `ms` or `s`")
-                })?;
-            }
-            ("retries", ExprKind::Lit(Lit::Int(value))) if (0..=5).contains(value) => {
-                retry_limit = *value as usize;
+            // `time` is the shared budget key (§5.54): here a per-request wall
+            // cap, 1ms..60s, under the one millisecond-duration rule.
+            ("time", _) => {
+                timeout = crate::budget::duration_millis(value, Duration::from_secs(60))
+                    .map_err(|message| format!("service `{service}` budget `time=` {message}"))?;
             }
             ("deadline", _) => {
                 return Err(format!(
-                    "service `{service}` deadline must be a duration string"
+                    "service `{service}` budget `deadline=` was renamed: write `time=` with a duration literal (`time=250ms`)"
                 ));
+            }
+            ("retries", ExprKind::Lit(Lit::Int(value))) if (0..=5).contains(value) => {
+                retry_limit = *value as usize;
             }
             ("retries", _) => {
                 return Err(format!(
@@ -391,25 +392,12 @@ fn parse_service_budget(
             }
             _ => {
                 return Err(format!(
-                    "service `{service}` budget has unknown field `{name}`"
+                    "service `{service}` budget has unknown field `{name}`; it takes `time=` and `retries=`"
                 ));
             }
         }
     }
     Ok((timeout, retry_limit))
-}
-
-fn parse_service_duration(value: &str) -> Option<Duration> {
-    let millis = if let Some(number) = value.strip_suffix("ms") {
-        number.parse::<u64>().ok()?
-    } else if let Some(number) = value.strip_suffix('s') {
-        number.parse::<u64>().ok()?.checked_mul(1_000)?
-    } else {
-        return None;
-    };
-    (1..=60_000)
-        .contains(&millis)
-        .then(|| Duration::from_millis(millis))
 }
 
 fn expression_path(expression: &Expr) -> Option<Vec<String>> {
@@ -687,6 +675,7 @@ fn canonical_contract_expr(expression: &Expr) -> Result<String, String> {
             value,
             type_name,
             negated,
+            ..
         } => Ok(format!(
             "is:{negated}:{type_name}:{}",
             canonical_contract_expr(value)?
@@ -1101,6 +1090,7 @@ impl Interp {
             def: definition,
             module,
             captured: None,
+            policies: Vec::new(),
         };
         let value = match self.call_fn(&function, args, Vec::new(), Vec::new()) {
             Ok(value) => value,

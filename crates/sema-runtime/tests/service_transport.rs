@@ -185,7 +185,7 @@ fn success(request: &Request, result: JsonValue) -> JsonValue {
 fn scalar_service(idempotent: bool) -> String {
     let decorator = if idempotent { "    @idempotent\n" } else { "" };
     format!(
-        "service Ranker at endpoints.ranker:\n{decorator}    def score(value: int) -> int\n    budget deadline=\"1s\", retries=1"
+        "service Ranker at endpoints.ranker:\n{decorator}    def score(value: int) -> int\n    budget time=1s, retries=1"
     )
 }
 
@@ -197,7 +197,7 @@ fn typed_service_round_trips_once_per_call_and_handshakes_once_per_run() {
         "service Ranker at endpoints.ranker:\n",
         "    @idempotent\n",
         "    def score(candidate: Candidate) -> Candidate\n",
-        "    budget deadline=\"1s\", retries=1"
+        "    budget time=1s, retries=1"
     );
     let mut schema_digests = Vec::new();
     for vm in [false, true] {

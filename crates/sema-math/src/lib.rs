@@ -13,6 +13,7 @@ mod calculus;
 mod category_type;
 mod complex_linalg;
 mod constraints;
+mod derive;
 mod diff;
 mod discrete;
 mod distribution_inference;
@@ -25,6 +26,7 @@ mod linalg;
 mod mathematical_programming;
 mod matrix;
 mod multivariate;
+pub mod native;
 mod number_theory;
 mod numerics;
 mod optimization;
@@ -71,6 +73,7 @@ pub use constraints::{
     MAX_CONSTRAINT_SEARCH_SPACE, MAX_CONSTRAINT_SOLUTIONS, MAX_CONSTRAINT_VARIABLES,
     MAX_CONSTRAINT_WORK,
 };
+pub use derive::derive_equation;
 pub use discrete::{
     bipartite_matching, combinations, connected_components, finite_difference, graph_laplacian,
     greedy_coloring, integer_partitions, linear_recurrence, max_flow, mobius_inversion, orbit,
@@ -91,7 +94,9 @@ pub use distributions::{
     normal_cdf, normal_logcdf, normal_logpdf, normal_logppf, normal_logsf, normal_pdf, normal_ppf,
     normal_sf,
 };
-pub use eval::{func_val, EvalCtx, FuncTable, ItemOutcome};
+pub use eval::{
+    func_val, is_constant_name, scientific_unary, scoped_func_val, EvalCtx, FuncTable, ItemOutcome,
+};
 pub use geometry::{
     affine_hull, angle, convex_hull_2d, coordinate_transform, curl, distance, divergence, gradient,
     laplacian, simplex_volume, sphere_distance, sphere_exp, sphere_geodesic, sphere_log,

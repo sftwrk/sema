@@ -185,11 +185,10 @@ fn gold_demands_a_row_only_where_the_omission_hides_something() {
     assert_eq!(errs.len(), 2, "exactly those two, got {errs:?}");
 }
 
-/// Two modules declaring the same private name cannot be told apart by the
-/// name-keyed registry the checker resolves callees with, so neither row is
-/// attributed to the other's definition: the call is undetermined instead.
+/// Equal private spellings belong to their defining module. The local helper
+/// remains provably pure even when a sibling declares an effectful helper.
 #[test]
-fn a_name_two_modules_declare_is_undetermined() {
+fn equal_private_names_resolve_the_actual_defining_module() {
     let root = common::fixture_root("einfer_ambiguous");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
@@ -200,7 +199,7 @@ fn a_name_two_modules_declare_is_undetermined() {
     .unwrap();
     fs::write(
         root.join("src/other.sema"),
-        "def helper(x: int) -> int !{}:\n    return x\n",
+        "def helper(x: int) -> int !{fs.read}:\n    ignored = fs.read(\"unused.txt\")\n    return x\n",
     )
     .unwrap();
     let errs: Vec<String> = check_project(&root)
@@ -210,9 +209,7 @@ fn a_name_two_modules_declare_is_undetermined() {
         .map(|diagnostic| diagnostic.message)
         .collect();
     assert!(
-        errs.iter().any(|error| error.contains("use_it()")
-            && error.contains("cannot determine one")
-            && error.contains("could not be resolved statically")),
-        "{errs:?}"
+        errs.is_empty(),
+        "local pure calls must not inherit sibling authority: {errs:?}"
     );
 }

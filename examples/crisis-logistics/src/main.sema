@@ -1,32 +1,27 @@
-from crisis_logistics.dispatch import publish_public_briefing
-from crisis_logistics.domain import Incident, Report, Resource
-from crisis_logistics.policies import CrisisService
-from crisis_logistics.supervision import run_coordination_cycle
+from crisis_logistics.dispatch import PublicationResult, fixture_briefing, publish_fixture_briefing
+from crisis_logistics.inputs import InputProvenance, load_inputs
+from crisis_logistics.supervision import CrisisCycleResult, persist_cycle, persist_quarantine, run_coordination_cycle
 
 assure silver
 
-def fetch_agency_reports(url: str) !{net.connect}:
-    return []
+pub struct FixtureRun:
+    profile: str
+    input_provenance: InputProvenance
+    cycle: CrisisCycleResult
+    publication: PublicationResult
 
-def read_resources(path: str) !{fs.read}:
-    return []
+pub def run_fixture(reports_path: str = "inbound/reports.json", resources_path: str = "config/resources.json", incidents_path: str = "state/incidents.json", routes_path: str = "config/route-risks.json") -> FixtureRun !{fs.read, fs.write}:
+    now_epoch_s = 1760000000
+    inputs = load_inputs(now_epoch_s, reports_path, resources_path, incidents_path, routes_path)
+    ensure len(inputs.reports) > 0 and len(inputs.resources) > 0 and len(inputs.prior_incidents) > 0
+    cycle = run_coordination_cycle(inputs.reports, inputs.resources, inputs.prior_incidents, now_epoch_s, inputs.routes)
+    publication = publish_fixture_briefing(fixture_briefing(cycle.incidents), cycle.incidents)
+    if publication.status == "quarantined":
+        persist_quarantine(publication)
+    persist_cycle(cycle, publication, inputs.provenance)
+    return FixtureRun(profile="fixture-offline", input_provenance=inputs.provenance, cycle=cycle, publication=publication)
 
-def read_incidents(path: str) !{fs.read}:
-    return []
-
-@CrisisService
-def load_inputs() -> tuple[list[Report], list[Resource], list[Incident]] !{fs.read, net.connect}:
-    reports = fetch_agency_reports("https://agency-hub.internal:443/reports")
-    resources = read_resources("config/resources.json")
-    incidents = read_incidents("state/incidents.json")
-    return (reports, resources, incidents)
-
-def main() !{fs.read, fs.write, net.connect, model.invoke, model.embed, ffi.call, code.patch, event.emit, observe.record}:
-    # The root entry point delegates to separate policy scopes. Keeping `main`
-    # undecorated avoids meeting `CrisisService` with `PublicComms`, which would
-    # deny the public-alert publishing path by construction.
-    reports, resources, prior_incidents = load_inputs()
-    result = run_coordination_cycle(reports, resources, prior_incidents, clock.now_epoch_s())
-    publish_public_briefing(result.plan, result.incidents)
-    snapshot = result.snapshot
-    log.info("cycle complete", reports=snapshot.reports_seen, incidents=snapshot.incidents_open)
+def main() -> FixtureRun !{fs.read, fs.write}:
+    # Undecorated root delegates private coordination and public communication
+    # to separate policy scopes, rather than their incompatible policy meet.
+    return run_fixture()

@@ -14,6 +14,7 @@ const grammarDir = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(grammarDir, '..', '..');
 const examplesDir = path.join(repoRoot, 'examples');
 const corpusDir = path.join(grammarDir, 'corpus');
+const stdlibDir = path.join(repoRoot, 'crates', 'sema-runtime', 'assets', 'stdlib', 'sema');
 
 function collectSemaFiles(dir) {
   const out = [];
@@ -36,6 +37,11 @@ const exampleFiles = fs.readdirSync(examplesDir, { withFileTypes: true })
   .flatMap((entry) => collectSemaFiles(path.join(examplesDir, entry.name, 'src')))
   .sort();
 const corpusFiles = collectSemaFiles(corpusDir);
+const stdlibFiles = collectSemaFiles(stdlibDir);
+if (stdlibFiles.length === 0) {
+  console.error(`No .sema files found under ${stdlibDir}`);
+  process.exit(2);
+}
 if (exampleFiles.length === 0) {
   console.error(`No .sema files found under ${examplesDir}`);
   process.exit(2);
@@ -50,6 +56,7 @@ if (corpusFiles.length === 0) {
 const files = [
   ...exampleFiles.map((file) => ({ file, group: 'example' })),
   ...corpusFiles.map((file) => ({ file, group: 'corpus' })),
+  ...stdlibFiles.map((file) => ({ file, group: 'stdlib' })),
 ];
 
 const treeSitterBin = path.join(
@@ -106,6 +113,7 @@ function run(configDir) {
   const stats = {
     example: { ok: 0, total: 0 },
     corpus: { ok: 0, total: 0 },
+    stdlib: { ok: 0, total: 0 },
   };
   for (const { file, group } of files) {
     const rel = path.relative(repoRoot, file);
@@ -153,6 +161,7 @@ function run(configDir) {
   console.log('-'.repeat(width + 6));
   console.log(`${stats.example.ok}/${stats.example.total} example files parsed without ERROR/MISSING nodes`);
   console.log(`${stats.corpus.ok}/${stats.corpus.total} grammar corpus files parsed without ERROR/MISSING nodes`);
+  console.log(`${stats.stdlib.ok}/${stats.stdlib.total} stdlib files parsed without ERROR/MISSING nodes`);
   console.log(`${files.length - failures}/${files.length} total files parsed without ERROR/MISSING nodes`);
 
   return failures === 0 ? 0 : 1;

@@ -328,6 +328,9 @@ pub struct Config {
     /// (in-process, ephemeral) | `persistent` (in-process + durable ledger). A
     /// loud, explicit opt-in — the frontier. `[heal] apply = "..."`.
     pub heal_apply: HealApply,
+    /// `[policy] root = "Name"`: the project policy attached program-wide
+    /// before `main()` runs (§5.8). Resolved against the loaded modules.
+    pub policy_root: Option<String>,
     /// Flattened `section.key -> value` for `config.get`.
     pub values: BTreeMap<String, String>,
 }
@@ -367,6 +370,7 @@ impl Default for Config {
             source_capture: false,
             retention_days: DEFAULT_RETENTION_DAYS,
             heal_apply: HealApply::Staged,
+            policy_root: None,
             values: BTreeMap::new(),
         }
     }
@@ -411,6 +415,20 @@ impl Config {
                         .map_err(|_| format!("sema.toml setting '{key}' exceeds u32"))?;
                 }
                 "heal.apply" => cfg.heal_apply = heal_apply(key, value)?,
+                "policy.root" => {
+                    let name = string_value(key, value)?;
+                    if name.is_empty() {
+                        return Err("sema.toml setting 'policy.root' must name a policy".into());
+                    }
+                    cfg.policy_root = Some(name.to_string());
+                }
+                // `[policy]` governs authority, so an unread key there is an
+                // error, not a silently ignored setting (D152).
+                unknown if is_security_setting(unknown, "policy") => {
+                    return Err(format!(
+                        "unknown security-critical sema.toml setting '{unknown}' (the [policy] table has one key, `root`)"
+                    ));
+                }
                 unknown if is_security_setting(unknown, "journal") => {
                     return Err(format!(
                         "unknown security-critical sema.toml setting '{unknown}'"
@@ -670,7 +688,7 @@ impl Scalar {
     }
 }
 
-fn read_config(root: &Path) -> Result<Option<String>, String> {
+pub(crate) fn read_config(root: &Path) -> Result<Option<String>, String> {
     let root_metadata = fs::symlink_metadata(root)
         .map_err(|error| format!("cannot inspect project root {}: {error}", root.display()))?;
     if is_link(&root_metadata) || !root_metadata.is_dir() {
@@ -893,12 +911,25 @@ fn same_file_identity(left: &Metadata, right: &Metadata) -> bool {
         && left.modified().ok() == right.modified().ok()
 }
 
+/// Manifest-only configuration for static tools: never opens model artifacts,
+/// credential stores, or environment-selected runtime resources.
+pub(crate) fn static_values(root: &Path) -> Result<BTreeMap<String, String>, String> {
+    let Some(text) = read_config(root)? else {
+        return Ok(BTreeMap::new());
+    };
+    Ok(parse_config(&text)?
+        .into_iter()
+        .map(|(key, value)| (key, value.text()))
+        .collect())
+}
+
 fn parse_config(text: &str) -> Result<BTreeMap<String, Scalar>, String> {
     let mut flat = BTreeMap::new();
     let mut tables = BTreeSet::new();
     let mut explicit_tables = BTreeSet::new();
     let mut section = Vec::new();
     let mut entries = 0;
+    let mut lint_validated = false;
     for (line_index, raw) in text.lines().enumerate() {
         let line_number = line_index + 1;
         let line = strip_comment(raw, line_number)?.trim();
@@ -913,6 +944,10 @@ fn parse_config(text: &str) -> Result<BTreeMap<String, Scalar>, String> {
         }
         if line.starts_with('[') {
             section = parse_section(line, line_number)?;
+            if section.first().is_some_and(|name| name == "lint") && !lint_validated {
+                crate::lint::LintOptions::from_toml(text)?;
+                lint_validated = true;
+            }
             register_table(
                 &section,
                 true,
@@ -924,9 +959,19 @@ fn parse_config(text: &str) -> Result<BTreeMap<String, Scalar>, String> {
             continue;
         }
 
+        if section.first().is_some_and(|name| name == "lint") {
+            continue;
+        }
         let (key, value) = split_assignment(line, line_number)?;
         let mut path = section.clone();
         path.extend(parse_path(key, line_number)?);
+        if path.first().is_some_and(|name| name == "lint") {
+            if !lint_validated {
+                crate::lint::LintOptions::from_toml(text)?;
+                lint_validated = true;
+            }
+            continue;
+        }
         if path.len().saturating_sub(1) > CONFIG_MAX_NESTING {
             return Err(format!(
                 "sema.toml exceeds maximum nesting depth {CONFIG_MAX_NESTING} at line {line_number}"

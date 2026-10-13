@@ -1,0 +1,80 @@
+[
+  {
+    "report": {
+      "id": "r1",
+      "source": "agency",
+      "body": "SYNTHETIC exercise: life_safety medical assistance in Synthetic district A",
+      "received_epoch_s": 1759999970,
+      "location_hint": "Synthetic district A",
+      "attachments": []
+    },
+    "incident": {
+      "id": "incident-a",
+      "kind": "medical",
+      "severity": "life_safety",
+      "location": {
+        "lat": 48.2,
+        "lon": 16.4,
+        "label": "Synthetic district A"
+      },
+      "summary": "Synthetic medical assistance request in Synthetic district A",
+      "evidence_report_ids": [
+        "r1"
+      ],
+      "opened_epoch_s": 1759999970,
+      "updated_epoch_s": 1759999970
+    }
+  },
+  {
+    "report": {
+      "id": "r2",
+      "source": "agency",
+      "body": "SYNTHETIC exercise: urgent medical assistance in Synthetic district A",
+      "received_epoch_s": 1759999980,
+      "location_hint": "Synthetic district A",
+      "attachments": []
+    },
+    "incident": {
+      "id": "incident-a",
+      "kind": "medical",
+      "severity": "urgent",
+      "location": {
+        "lat": 48.2,
+        "lon": 16.4,
+        "label": "Synthetic district A"
+      },
+      "summary": "Synthetic medical assistance request in Synthetic district A",
+      "evidence_report_ids": [
+        "r2"
+      ],
+      "opened_epoch_s": 1759999980,
+      "updated_epoch_s": 1759999980
+    }
+  },
+  {
+    "report": {
+      "id": "r3",
+      "source": "agency",
+      "body": "SYNTHETIC exercise: critical medical assistance in Synthetic district B",
+      "received_epoch_s": 1759999990,
+      "location_hint": "Synthetic district B",
+      "attachments": []
+    },
+    "incident": {
+      "id": "incident-b",
+      "kind": "medical",
+      "severity": "critical",
+      "location": {
+        "lat": 48.205,
+        "lon": 16.405,
+        "label": "Synthetic district B"
+      },
+      "summary": "Synthetic medical assistance request in Synthetic district B",
+      "evidence_report_ids": [
+        "r3"
+      ],
+      "opened_epoch_s": 1759999990,
+      "updated_epoch_s": 1759999990
+    }
+  }
+]

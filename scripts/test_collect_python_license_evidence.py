@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import base64
+import contextlib
+import copy
 import hashlib
 import io
 import json
@@ -9,6 +11,8 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 import collect_python_license_evidence as collect
 
@@ -344,6 +348,179 @@ class CollectFetchPathTest(unittest.TestCase):
             collect.sdist_license_evidence(
                 entry, "demo", "1.0", collect.PYPI_REGISTRY, self.fetch_dir, "2026-07-12", "x"
             )
+
+
+class CollectorReviewDatesTest(unittest.TestCase):
+    def test_invalid_windows_fail_before_collection(self):
+        today = datetime.now(timezone.utc).date()
+        cases = [
+            ("-", today.isoformat(), today.isoformat()),
+            ("reviewer", "2026-1-01", today.isoformat()),
+            ("reviewer", (today + timedelta(days=1)).isoformat(), (today + timedelta(days=2)).isoformat()),
+            ("reviewer", today.isoformat(), (today - timedelta(days=1)).isoformat()),
+            ("reviewer", (today - timedelta(days=2)).isoformat(), (today - timedelta(days=1)).isoformat()),
+            ("reviewer", today.isoformat(), (today + timedelta(days=93)).isoformat()),
+        ]
+        for reviewer, reviewed, expires in cases:
+            with self.subTest(values=(reviewer, reviewed, expires)), \
+                 mock.patch("sys.argv", ["collector", "--reviewer", reviewer, "--reviewed", reviewed, "--expires", expires]), \
+                 mock.patch.object(collect, "lock_identities", side_effect=AssertionError("collection started")), \
+                 self.assertRaises(collect.CollectionError):
+                collect.main()
+
+
+class CacheRecoveryMainTest(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name)
+        self.filename = "demo-1.0-py3-none-any.whl"
+        self.wheel = build_wheel()
+        self.entry = entry_for({self.filename: self.wheel})
+        today = datetime.now(timezone.utc).date()
+        self.today = today.isoformat()
+        self.expiry = (today + timedelta(days=30)).isoformat()
+        self.row = dict(zip(collect.HEADER, (
+            "demo", "1.0", collect.PYPI_REGISTRY, "sha256:" + "a" * 64, "MIT",
+            f"uv-cache:{self.filename}!demo-1.0.dist-info/licenses/LICENSE",
+            "sha256:" + hashlib.sha256(b"MIT license text\n").hexdigest(),
+            "primary-artifact-hash-verified", "original-reviewer", self.today, self.expiry,
+            "historical authenticated review",
+        )))
+        self.key = tuple(self.row[column] for column in collect.HEADER[:4])
+        self.output = self.directory / "recovery-output.json"
+        self.prior = self.directory / "recovery-input.json"
+
+    def invoke(self, row=None, recover=False, fetch=False, entry=None, expiry=None):
+        argv = ["collector", "--reviewer", "new-reviewer", "--reviewed", self.today,
+                "--expires", expiry or self.expiry, "--recovery-evidence", str(self.prior)]
+        if fetch or recover:
+            argv.append("--fetch-missing")
+        if recover:
+            argv.extend(("--recover-cached", "--recovery-output", str(self.output)))
+        self.stdout = io.StringIO()
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch("sys.argv", argv))
+            stack.enter_context(mock.patch.object(collect, "uv_cache_root", return_value=None))
+            stack.enter_context(mock.patch.object(collect, "lock_identities", return_value={self.key: entry or self.entry}))
+            stack.enter_context(mock.patch.object(collect, "read_evidence_rows", return_value=[copy.deepcopy(row or self.row)]))
+            stack.enter_context(mock.patch.object(collect, "FETCH_DIR", self.directory))
+            network = stack.enter_context(mock.patch.object(collect, "_urlopen", return_value=StubResponse(self.wheel)))
+            stack.enter_context(contextlib.redirect_stdout(self.stdout))
+            stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+            collect.main()
+            if not fetch and not recover:
+                network.assert_not_called()
+        return dict(zip(collect.HEADER, self.stdout.getvalue().splitlines()[1].split("\t")))
+
+    def test_missing_cache_offline_and_fetch_only_fail_without_partial_output(self):
+        for fetch in (False, True):
+            with self.subTest(fetch=fetch), mock.patch.object(collect, "fetch_locked_artifact", side_effect=AssertionError("network")):
+                with self.assertRaises(collect.CollectionError):
+                    self.invoke(fetch=fetch)
+                self.assertEqual(self.stdout.getvalue(), "")
+                self.assertFalse(self.output.exists())
+
+    def test_exact_recovery_retains_provenance_and_attribution_and_is_idempotent(self):
+        result = self.invoke(recover=True)
+        for column in collect.HEADER[:-1]:
+            self.assertEqual(result[column], self.row[column])
+        prior_rows = collect.policy.read_recovery_rows(self.output)
+        self.assertIsNotNone(collect.policy.recovery_binding(result, prior_rows))
+        self.output.rename(self.prior)
+        repeated = self.invoke(row=result, recover=True)
+        self.assertEqual(repeated, result)
+        renewed = self.invoke(row=result, recover=True, expiry=(datetime.now(timezone.utc).date() + timedelta(days=31)).isoformat())
+        self.assertEqual(renewed["reviewer"], "new-reviewer")
+        self.assertNotEqual(collect.policy.digest(list(result.values())), collect.policy.digest(list(renewed.values())))
+
+    def test_stronger_cache_binding_requires_opt_in_and_retains_historical_kind(self):
+        row = {**self.row, "evidence_kind": "primary-artifact-url-locked"}
+        stronger = {column: self.row[column] for column in ("evidence_source", "evidence_sha256", "evidence_kind")}
+        with mock.patch.object(collect, "authenticate", return_value=stronger):
+            with self.assertRaises(collect.CollectionError):
+                self.invoke(row=row, fetch=True)
+            self.assertEqual(self.stdout.getvalue(), "")
+            result = self.invoke(row=row, recover=True)
+        for column in collect.HEADER[:-1]:
+            self.assertEqual(result[column], row[column])
+        binding = collect.policy.recovery_binding(result, collect.policy.read_recovery_rows(self.output))
+        self.assertIsNotNone(binding)
+
+    def test_stronger_kind_does_not_mask_changed_license_or_member(self):
+        row = {**self.row, "evidence_kind": "primary-artifact-url-locked"}
+        for changed in (
+            {"evidence_sha256": "sha256:" + "c" * 64},
+            {"evidence_source": self.row["evidence_source"] + ".changed"},
+        ):
+            stronger = {column: self.row[column] for column in ("evidence_source", "evidence_sha256", "evidence_kind")}
+            stronger.update(changed)
+            with self.subTest(changed=changed), mock.patch.object(collect, "authenticate", return_value=stronger), \
+                 mock.patch.object(collect, "recover_cached", side_effect=AssertionError("integrity downgraded")):
+                with self.assertRaises(collect.CollectionError):
+                    self.invoke(row=row, recover=True)
+            self.assertEqual(self.stdout.getvalue(), "")
+            self.assertFalse(self.output.exists())
+
+    def test_alternative_cached_wheel_still_recovers_original(self):
+        alternative = {column: self.row[column] for column in ("evidence_source", "evidence_sha256", "evidence_kind")}
+        alternative["evidence_source"] = alternative["evidence_source"].replace(self.filename, "demo-1.0-cp312-win_amd64.whl")
+        with mock.patch.object(collect, "authenticate", return_value=alternative):
+            result = self.invoke(recover=True)
+        self.assertEqual(result["evidence_source"], self.row["evidence_source"])
+
+    def test_cache_integrity_error_is_not_a_recoverable_miss(self):
+        with mock.patch.object(collect, "authenticate", side_effect=collect.CollectionError("RECORD integrity")), \
+             mock.patch.object(collect, "recover_cached", side_effect=AssertionError("integrity downgraded")):
+            with self.assertRaisesRegex(collect.CollectionError, "RECORD integrity"):
+                self.invoke(recover=True)
+        self.assertEqual(self.stdout.getvalue(), "")
+        self.assertFalse(self.output.exists())
+
+    def test_alternative_platform_cannot_replace_original(self):
+        entry = entry_for({"demo-1.0-cp312-win_amd64.whl": self.wheel})
+        with self.assertRaises(collect.CollectionError):
+            self.invoke(recover=True, entry=entry)
+        self.assertEqual(self.stdout.getvalue(), "")
+        self.assertFalse(self.output.exists())
+
+    def test_changed_member_license_hash_and_lock_hash_are_fatal(self):
+        for change in ("member", "license", "lock", "record", "metadata", "absent"):
+            with self.subTest(change=change):
+                row = dict(self.row)
+                entry = copy.deepcopy(self.entry)
+                if change == "member":
+                    row["evidence_source"] = row["evidence_source"].replace("licenses/LICENSE", "LICENSE")
+                elif change == "license":
+                    row["evidence_sha256"] = "sha256:" + "b" * 64
+                elif change == "lock":
+                    entry["files"][self.filename] = ("b" * 64, f"{HOST}/{self.filename}")
+                else:
+                    self.wheel = build_wheel(
+                        with_license=change != "absent",
+                        metadata_version="2.0" if change == "metadata" else None,
+                        extra_members={"demo-1.0.dist-info/licenses/LICENSE": b"altered"} if change == "record" else None,
+                    )
+                    entry = entry_for({self.filename: self.wheel})
+                (self.directory / self.filename).unlink(missing_ok=True)
+                with self.assertRaises(collect.CollectionError):
+                    self.invoke(row=row, recover=True, entry=entry)
+                self.assertEqual(self.stdout.getvalue(), "")
+                self.assertFalse(self.output.exists())
+
+    def test_missing_prior_row_is_fatal(self):
+        result = self.invoke(recover=True)
+        self.output.unlink()
+        with self.assertRaisesRegex(collect.CollectionError, "audit binding"):
+            self.invoke(row=result, recover=True)
+        self.assertEqual(self.stdout.getvalue(), "")
+
+    def test_recovery_requires_explicit_network_opt_in(self):
+        with mock.patch("sys.argv", ["collector", "--reviewer", "reviewer", "--reviewed", self.today,
+                                   "--expires", self.expiry, "--recover-cached",
+                                   "--recovery-output", str(self.output)]), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                collect.main()
 
 
 if __name__ == "__main__":

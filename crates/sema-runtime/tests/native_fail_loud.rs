@@ -50,7 +50,7 @@ fn python_present() -> bool {
 fn plain_ported_def_never_uses_a_named_kernel_or_synthesized_result() {
     let root = project(
         "missing-port",
-        "ported def haversine_km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 from \"missing.py\":\n    ensure result >= 0.0\n    differential against source\n\ndef main() -> f64 !{ffi.call}:\n    return haversine_km(0.0, 0.0, 0.0, 1.0)\n",
+        "ported def haversine_km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 from \"missing.py\":\n    ensure result >= 0.0\n\ndef main() -> f64 !{ffi.call}:\n    return haversine_km(0.0, 0.0, 0.0, 1.0)\n",
     );
     for error in errors(&root) {
         assert!(error.contains("PortedError"), "{error}");

@@ -3,6 +3,9 @@ pub model library_editor = model(
     rev="sha256:5151c0ffee00112233445566778899aabbccddeeff001122334455667788aa",
     quant="q4_k_m",
     role=generator,
+    # Complete-Book reserve; request + reserve + all checks must fit 4096.
+    # This ceiling is not inferred from a copied input and never truncates output.
+    max_tokens=512,
 )
 
 pub model claim_judge = model(
@@ -10,6 +13,8 @@ pub model claim_judge = model(
     rev="sha256:6161c0ffee00112233445566778899aabbccddeeff001122334455667788bb",
     role=verifier,
     calibration="calsets/document-claim-grounding@v2",
+    request_tokens=512,
+    max_tokens=16,
 )
 
 pub model coherence_judge = model(
@@ -17,6 +22,8 @@ pub model coherence_judge = model(
     rev="sha256:7171c0ffee00112233445566778899aabbccddeeff001122334455667788cc",
     role=verifier,
     calibration="calsets/long-document-coherence@v1",
+    request_tokens=768,
+    max_tokens=16,
 )
 
 pub model document_embedder = model(

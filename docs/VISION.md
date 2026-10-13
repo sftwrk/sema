@@ -231,48 +231,48 @@ The killer scenario end to end (illustrative; canonical syntax per [LANGUAGE.md]
 # device — verified at generation, never trusted on faith.
 
 policy edge_autonomy:
-    allow model.invoke where model.tier == local  # on-device engines only; net egress denied
-    allow code.exec("dynamics_sandbox")           # generated code runs only in the sandbox
+    allow model.invoke(models.dynamics)        # the on-device engine only; net egress denied
+    allow code.exec("dynamics_sandbox")        # generated code runs only in the sandbox
     forbid cap:
         fs.write                 # proposals cannot touch the codebase
     examples:
         deny:
-            proc.spawn("curl", ...)   # compile-time-checked example
+            proc.spawn("curl")   # compile-time-checked example
         allow:
-            model.embed(sensor_window)
+            model.invoke(models.dynamics)
 
 with policy(edge_autonomy):
 
     simulate def terrain_model(window: SensorWindow) -> OdeSystem by models.dynamics:
-        sem "Ordinary differential equations relating commanded wheel
-             torque to realized acceleration on the current terrain."
+        sem """Ordinary differential equations relating commanded wheel
+             torque to realized acceleration on the current terrain."""
         check semantics("physically plausible: dissipative, bounded gains")
         ensure stable_under(window.operating_envelope)
 
     def predict(state: State, dt: Millis) -> State:
         return integrate(terrain_model.current, state, dt)
 
-    monitor prediction_drift on predict:
-        # residual distribution captured from verification runs and shipped
-        # in the artifact; runtime drift => typed three-valued verdict,
-        # never a silent wrong answer
-        capture result
-        baseline from assure
-        test conformal_martingale(alpha=0.01)
-        on drifted: alert("terrain model drifting")   # prelude event; healing below
+    def drive(state: State, dt: Millis) -> State:
+        supervise terrain_estimation:
+            restart limit=3, window=10min
+            heal attempts=3, window=10min:
+                # regenerate the ODEs from live sensor context — descriptor-space
+                # regeneration at the `simulate` site; the candidate must pass
+                # replayed traces + contracts + regenerated verification + a
+                # monitor recheck before canary rollout — or it never existed
+                require passes(pre_patch_assure)
+                require passes(new_obligations)
+                require replay(failing_trace)
+                require monitors.conforming_after_burnin
+                rollout shadow -> canary -> full
+            return predict(state, dt)
 
-    supervise terrain_estimation:
-        restart limit=3, window="10m"
-        heal budget=3, window="10m", scope=patch:
-            # regenerate the ODEs from live sensor context — descriptor-space
-            # regeneration at the `simulate` site; the candidate must pass
-            # replayed traces + contracts + regenerated verification + a
-            # monitor recheck before canary rollout — or it never existed
-            require passes(pre_patch_assure)
-            require passes(new_obligations)
-            require replay(failing_trace)
-            require monitors.conforming_after_burnin
-            rollout shadow -> canary -> full
+monitor prediction_drift on predict:
+    # runtime drift against the stream's own history => typed three-valued
+    # verdict, never a silent wrong answer
+    capture result
+    test conformal_martingale(alpha=0.01)
+    on drifted: alert("terrain model drifting")   # prelude event; healing above
 ```
 
 Every step of this loop exists today only as disconnected, cloud-era machinery, and none of it survives the trip to an embedded target. In Sema it is one program: generation under grammar+type constraints on a resident quantized model, contracts as gates, drift as a typed language event, repair as a governed transaction with provenance in the journal. This is the workload no incumbent language, DSL, or harness can express (§5) — and it is deliberately the *hardest* target, so that server-side workloads inherit the discipline for free rather than the reverse.

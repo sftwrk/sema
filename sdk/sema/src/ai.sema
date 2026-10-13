@@ -1,0 +1,121 @@
+"""
+Canonical sema_sdk.ai capability surface, maintained in this package only.
+
+Text generation and tool loops use the configured generation provider/model;
+embedding operations use the configured embedding provider/model. Explicit
+scripted example providers establish consumer protocol behavior, not real model
+inference or semantic accuracy. Genuine model profiles require their configured
+assets and a compatible real-model executable; unavailable models fail closed.
+
+caption, vqa, ocr, transcribe and speak call fixed sema_lang_sdk Python modules.
+They require the admitted Python interpreter, installed adapter dependencies,
+licensed model assets and genuine backend availability. Interpreter/model
+configuration does not silently substitute fixture implementations. The example
+multimodal fixture bridge is a separately named, explicitly selected consumer.
+
+transcribe uses the Python speech adapter; transcribe_streaming uses the native
+streaming speech builtin with an admitted native model or a genuine transcribe
+provider. A provider emits its completed transcript as one segment; it is not
+misrepresented as native Whisper window streaming. speak_streaming splits
+sentences and invokes the Python speak adapter for each output file. chat_mm and
+voice_reply compose native multimodal inputs with configured generation; they
+require the corresponding genuine image/audio model capabilities as well.
+The software real-SDK lane uses supported Python-backed caption/transcribe/embed
+providers and native manifest-bound text generation; disabled repository-ID
+native model loading is not re-enabled or claimed as qualification.
+
+Generate package documentation with `sema doc sdk/sema --skills`.
+"""
+
+
+import python
+import tools
+
+# ---- text ----------------------------------------------------------------
+
+pub def chat(prompt: str) -> str !{model.invoke, model.load, fs.read, ffi.call}:
+    sem "Generate a natural-language response with the configured text model"
+    return tools.run(prompt, []).get("answer")
+
+pub def ask(question: str, toolset: list) -> str !{model.invoke, model.load, fs.read, ffi.call}:
+    sem "Answer a question, letting the model call the given Sema functions as tools"
+    return tools.run(question, toolset).get("answer")
+
+pub def complete(prompt: str, max_tokens: int) -> str !{model.invoke, model.load, fs.read}:
+    sem "Raw text completion with the configured model (no tools)"
+    return generate(prompt, max_tokens)
+
+pub def chat_stream(prompt: str, max_tokens: int) -> list[str] !{model.invoke, model.load, fs.read}:
+    sem "Stream a completion token-by-token; prints live and returns the chunks"
+    return generate_stream(prompt, max_tokens)
+
+pub def chat_batch(prompts: list, max_tokens: int) -> list[str] !{model.invoke, model.load, fs.read}:
+    sem "Answer many prompts at once; auto-distributed across model resources"
+    return generate_batch(prompts, max_tokens)
+
+# ---- embeddings ----------------------------------------------------------
+
+pub def embed_text(text: str) -> list[f64] !{model.embed, proc.run, fs.read, ffi.call}:
+    sem "Embed text into a vector with the configured embedding model"
+    return embed(text)
+
+pub def similarity(a: str, b: str) -> f64 !{model.embed, proc.run, fs.read, ffi.call}:
+    sem "Cosine similarity of two texts' embeddings"
+    return (a ~= b).score
+
+# ---- vision (reuses a small HF caption/vision model) ---------------------
+
+pub def caption(image_path: str) -> str !{proc.run, fs.read, ffi.call}:
+    sem "Describe an image in natural language"
+    return python.call("sema_lang_sdk.vision", "caption", [image_path])
+
+pub def vqa(image_path: str, question: str) -> str !{proc.run, fs.read, ffi.call}:
+    sem "Answer a question about an image"
+    return python.call("sema_lang_sdk.vision", "vqa", [image_path, question])
+
+# ---- OCR -----------------------------------------------------------------
+
+pub def ocr(image_path: str) -> str !{proc.run, fs.read, ffi.call}:
+    sem "Extract text from an image (OCR)"
+    return python.call("sema_lang_sdk.ocr", "read", [image_path])
+
+# ---- speech --------------------------------------------------------------
+
+pub def transcribe(audio_path: str) -> str !{proc.run, fs.read, ffi.call}:
+    sem "Transcribe speech from an audio file to text (STT)"
+    return python.call("sema_lang_sdk.stt", "transcribe", [audio_path])
+
+pub def speak(text: str, out_path: str) -> str !{proc.run, fs.write, ffi.call}:
+    sem "Synthesize speech audio from text (TTS); returns the output path"
+    return python.call("sema_lang_sdk.tts", "speak", [text, out_path])
+
+pub def transcribe_streaming(audio_path: str) -> list[str] !{model.invoke, proc.run, fs.read, ffi.call}:
+    sem "Transcribe audio progressively, one 30s window at a time (native Whisper)"
+    return transcribe_stream(audio_path)
+
+pub def speak_streaming(text: str, out_dir: str) -> list[str] !{proc.run, fs.write, ffi.call}:
+    sem "Stream TTS sentence-by-sentence so playback can start on the first one"
+    mut paths: list[str] = []
+    mut i = 0
+    for sentence in text.split("."):
+        if sentence.strip() != "":
+            out = out_dir + "/seg_" + str(i) + ".wav"
+            speak(sentence.strip(), out)
+            paths.append(out)
+            i = i + 1
+    return paths
+
+# ---- multimodal chat (§5.49) --------------------------------------------
+# A text model can still "see" and "hear": compose() resolves image/audio parts
+# to text via the configured vision/STT models before the model call.
+
+pub def chat_mm(messages: list) -> str !{model.invoke, model.load, proc.run, fs.read, ffi.call}:
+    sem "Chat with a list of multimodal messages; resolves image/audio to text"
+    return generate(compose(messages), 256)
+
+pub def voice_reply(audio_in: str, reply_wav: str) -> str !{model.invoke, model.load, proc.run, fs.read, fs.write, ffi.call}:
+    sem "Speech-to-speech: transcribe audio in, generate a reply, synthesize it out"
+    said = compose([message("user", [audio(audio_in)])])
+    answer = generate(said, 256)
+    speak(answer, reply_wav)
+    return answer

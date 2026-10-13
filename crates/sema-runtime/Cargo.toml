@@ -10,6 +10,10 @@ exclude = ["tests/fixtures/**/out/**"]
 sema-core.workspace = true
 sema-syntax.workspace = true
 sema-math = { path = "../sema-math" }
+# Native kernels for f64-lane equations (§5.28 "Native kernels"): Cranelift JIT.
+sema-kernel = { path = "../sema-kernel" }
+# Native physics engines behind `import physics` (docs/PHYSICS.md, D160).
+sema-physics = { path = "../sema-physics" }
 # Real HTTP(S) client for `net.*` (§3.6): blocking, rustls-backed so https works
 # with no system TLS library to install.
 ureq = "2"
@@ -49,4 +53,4 @@ real-model = ["dep:sema-model"]
 no-journal = []
 
 [dev-dependencies]
-serde_json = "1"
+serde_json = { version = "1", features = ["float_roundtrip"] }

@@ -308,12 +308,12 @@ pub def replay(trace: Trajectory, step: fn, invariant: fn) -> Trajectory !{}:
 
 def replay_prefix(trace: Trajectory, steps: int, step: fn, invariant: fn):
     require steps >= 0 and steps <= len(trace.transitions)
-    mut result = start(trace.initial, trace.bounds, invariant)
+    mut replayed = start(trace.initial, trace.bounds, invariant)
     for index in range(steps):
         expected = trace.transitions[index]
-        result = advance(result, expected.action, step, invariant)
-        ensure same_transition(result.transitions[index], expected)
-    return result
+        replayed = advance(replayed, expected.action, step, invariant)
+        ensure same_transition(replayed.transitions[index], expected)
+    return replayed
 
 
 def actions(trace: Trajectory):
@@ -346,11 +346,11 @@ pub def shrink(trace: Trajectory, step: fn, invariant: fn, fails: fn) -> ShrinkR
             retained = actions(candidate)
         else:
             index = index + 1
-    result = run(trace.initial, retained, trace.bounds, step, invariant)
-    ensure fails(result)
+    minimized = run(trace.initial, retained, trace.bounds, step, invariant)
+    ensure fails(minimized)
     complete = index >= len(retained)
     return ShrinkResult(
-        trajectory=result,
+        trajectory=minimized,
         attempts=attempts,
         minimal=complete,
         exhausted=not complete and attempts >= trace.bounds.max_shrink_attempts,
@@ -408,8 +408,8 @@ pub def fork(
     invariant: fn,
 ) -> World !{}:
     require branch_id != "root" and not has_branch(item, branch_id)
+    require fork_step >= 0 and fork_step <= len(branch_trajectory(item, parent_id).transitions)
     parent = branch_trajectory(item, parent_id)
-    require fork_step >= 0 and fork_step <= len(parent.transitions)
     if item.exhausted or len(item.branches) >= item.bounds.max_branches:
         return World(root=item.root, branches=item.branches, bounds=item.bounds, exhausted=true)
     prefix = replay_prefix(parent, fork_step, step, invariant)
@@ -442,15 +442,19 @@ def trajectory_view(trace: Trajectory):
     return result
 
 
+# Projection fields belong to positional journal detail dictionaries. Namespace
+# keywords are rejected rather than silently disappearing from the projection.
 def project_transition(item: Transition) !{observe.record}:
     simulation.transition(
         transition_view(item),
-        tick=item.state.tick,
-        accepted=item.accepted,
-        terminal=item.terminal.done,
-        reward=item.reward.value,
-        clock_id=item.state.clock_id,
-        rng_id=item.state.rng_id,
+        {
+            "tick": item.state.tick,
+            "accepted": item.accepted,
+            "terminal": item.terminal.done,
+            "reward": item.reward.value,
+            "clock_id": item.state.clock_id,
+            "rng_id": item.state.rng_id,
+        },
     )
 
 
@@ -461,28 +465,34 @@ pub def project_trajectory(trace: Trajectory) -> None !{observe.record}:
 
 pub def project_replay(original: Trajectory, replayed: Trajectory) -> None !{observe.record}:
     simulation.replay(
-        source_steps=len(original.transitions),
-        replayed_steps=len(replayed.transitions),
-        exact=same_value(trajectory_view(original), trajectory_view(replayed)),
-        exhausted=replayed.exhausted,
+        {
+            "source_steps": len(original.transitions),
+            "replayed_steps": len(replayed.transitions),
+            "exact": same_value(trajectory_view(original), trajectory_view(replayed)),
+            "exhausted": replayed.exhausted,
+        },
     )
 
 
 pub def project_world(item: World) -> None !{observe.record}:
     for branch in item.branches:
         simulation.branch(
-            branch_id=branch.id,
-            parent_id=branch.parent_id,
-            fork_step=branch.fork_step,
-            steps=len(branch.trajectory.transitions),
-            terminal=is_terminal(branch.trajectory),
+            {
+                "branch_id": branch.id,
+                "parent_id": branch.parent_id,
+                "fork_step": branch.fork_step,
+                "steps": len(branch.trajectory.transitions),
+                "terminal": is_terminal(branch.trajectory),
+            },
         )
 
 
 pub def project_shrink(item: ShrinkResult) -> None !{observe.record}:
     simulation.shrink(
-        steps=len(item.trajectory.transitions),
-        attempts=item.attempts,
-        minimal=item.minimal,
-        exhausted=item.exhausted,
+        {
+            "steps": len(item.trajectory.transitions),
+            "attempts": item.attempts,
+            "minimal": item.minimal,
+            "exhausted": item.exhausted,
+        },
     )

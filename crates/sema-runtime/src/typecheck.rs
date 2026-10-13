@@ -20,6 +20,7 @@ use sema_core::math_ast::{
     BigOpKind, EqItem, EqItemKind, EquationDef, MathBin, MathExpr, MathKind, MathUnary, OptKind,
 };
 use sema_core::typed_ir::StaticType as Base;
+use sema_core::units;
 
 use crate::effect_infer::EffectSummary;
 
@@ -50,11 +51,73 @@ struct StructField {
 #[derive(Clone, Default)]
 struct TypeEnv {
     locals: BTreeMap<String, Base>,
+    native_values: BTreeMap<String, NativeValue>,
+    bound_methods: BTreeMap<String, (String, String)>,
+    /// A merged method value retains its proven return/effect type, but its
+    /// lowered function type does not prove keyword names or required arity.
+    erased_bound_methods: BTreeSet<String>,
+    method_receiver: Option<Base>,
     allowed_effects: Option<std::collections::BTreeSet<String>>,
     local_services: BTreeSet<String>,
     ignored_effect_callee: Option<String>,
     /// Installed only while effect inference walks the bodies; see [`Recorder`].
     recorder: Option<Recorder>,
+}
+
+/// Defining source identity, resolved against the registry at the point of use.
+/// Never snapshot signatures before return/effect inference has converged.
+#[derive(PartialEq, Eq)]
+struct SourceCallable {
+    module: usize,
+    name: String,
+}
+impl SourceCallable {
+    fn signature<'r>(&self, reg: &'r Registry) -> Option<&'r FnSig> {
+        reg.module_fns.get(&self.module)?.get(&self.name)
+    }
+}
+
+#[derive(Clone)]
+enum NativeValue {
+    Namespace(crate::native_registry::NativeModule),
+    Callable(
+        &'static crate::native_registry::NativeSignature,
+        Option<std::rc::Rc<Base>>,
+    ),
+    /// Closed embedded export surface; source wrappers retain their own contracts.
+    Embedded(std::rc::Rc<BTreeMap<String, Option<NativeValue>>>),
+    Source(std::rc::Rc<SourceCallable>),
+}
+
+impl NativeValue {
+    fn source_type(&self, reg: &Registry) -> Option<Base> {
+        let Self::Source(source) = self else {
+            return None;
+        };
+        let signature = source.signature(reg)?;
+        Some(Base::Function {
+            params: signature
+                .params
+                .iter()
+                .filter(|(_, _, _, kind)| *kind == ParamKind::Normal)
+                .map(|(_, ty, _, _)| ty.clone())
+                .collect(),
+            ret: Box::new(signature.ret.clone()),
+            effects: signature.effects.clone()?,
+        })
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Namespace(a), Self::Namespace(b)) => a == b,
+            (Self::Embedded(a), Self::Embedded(b)) => std::rc::Rc::ptr_eq(a, b),
+            (Self::Source(a), Self::Source(b)) => a == b,
+            (Self::Callable(a, receiver), Self::Callable(b, other_receiver)) => {
+                std::ptr::eq(*a, *b) && receiver == other_receiver
+            }
+            _ => false,
+        }
+    }
 }
 
 /// Effect inference reuses this checker's own callee resolution instead of
@@ -67,6 +130,7 @@ struct Recorder {
     /// `FnDef::span.start` -> graph node for every callable of the module being
     /// walked. Spans are per-module byte offsets, so this is rebuilt per module.
     nodes: std::rc::Rc<BTreeMap<u32, usize>>,
+    module: usize,
     /// The node whose body is being walked right now. A nested `def` is its own
     /// node: its calls are demand of the nested body, not of the function that
     /// merely defines it. `None` at module top level, which is not a callable
@@ -75,12 +139,14 @@ struct Recorder {
     sink: std::rc::Rc<std::cell::RefCell<Vec<Recorded>>>,
 }
 
-/// One demand the recorder captured: `(node, callee, demand, span)`.
+/// One recorded demand, including defining source identity for stored aliases.
 type Recorded = (
+    usize,
     usize,
     String,
     crate::effect_demand::EffectDemand,
     sema_core::span::Span,
+    Option<std::rc::Rc<SourceCallable>>,
 );
 
 impl TypeEnv {
@@ -89,7 +155,11 @@ impl TypeEnv {
     }
 
     fn set(&mut self, name: impl Into<String>, ty: Base) {
-        self.locals.insert(name.into(), ty);
+        let name = name.into();
+        self.native_values.remove(&name);
+        self.bound_methods.remove(&name);
+        self.erased_bound_methods.remove(&name);
+        self.locals.insert(name, ty);
     }
 }
 
@@ -121,6 +191,17 @@ fn check_required_effects(
     env: &TypeEnv,
     findings: &mut Vec<Finding>,
 ) {
+    check_required_effects_from(span, callee, demand, None, env, findings);
+}
+
+fn check_required_effects_from(
+    span: sema_core::span::Span,
+    callee: &str,
+    demand: &crate::effect_demand::EffectDemand,
+    source: Option<std::rc::Rc<SourceCallable>>,
+    env: &TypeEnv,
+    findings: &mut Vec<Finding>,
+) {
     if env.ignored_effect_callee.as_deref() == Some(callee) {
         return;
     }
@@ -130,10 +211,14 @@ fn check_required_effects(
     // `declared ⊇ inferred` can be checked at all.
     if let Some(recorder) = &env.recorder {
         if let Some(node) = recorder.node {
-            recorder
-                .sink
-                .borrow_mut()
-                .push((node, callee.to_string(), demand.clone(), span));
+            recorder.sink.borrow_mut().push((
+                node,
+                recorder.module,
+                callee.to_string(),
+                demand.clone(),
+                span,
+                source,
+            ));
         }
         return;
     }
@@ -191,9 +276,15 @@ fn effect_row_contains(allowed: &std::collections::BTreeSet<String>, required: &
 
 /// Everything the checker knows about the program's declared types.
 struct Registry {
+    /// Shared synthetic service-call signatures; ordinary callables are scoped.
     fns: BTreeMap<String, FnSig>,
+    module_fns: BTreeMap<usize, BTreeMap<String, FnSig>>,
+    function_module: std::cell::Cell<usize>,
     operators: Vec<OperatorSig>,
     structs: BTreeMap<String, Vec<StructField>>,
+    /// Suite field shapes do not make suites ordinary struct constructors.
+    suite_fields: BTreeMap<String, Vec<StructField>>,
+    suites: BTreeMap<String, SuiteKind>,
     services: BTreeMap<String, BTreeMap<String, FnSig>>,
     service_infos: BTreeMap<String, crate::service::ServiceInfo>,
     container_local_services: BTreeMap<String, BTreeSet<String>>,
@@ -243,9 +334,43 @@ struct Registry {
     /// Spans are per-module byte offsets, which is why this is swapped per
     /// module rather than held whole-project. Empty during inference itself.
     inferred_rows: std::cell::RefCell<BTreeMap<u32, BTreeSet<String>>>,
+    /// Dimension-carrying callables the module being walked imports by name
+    /// from a module outside `fns` (see [`ImportedTypes`]). Swapped per module
+    /// like `namespaces`, because imports are per module.
+    imported_fns: std::cell::RefCell<BTreeMap<String, FnSig>>,
 }
 
 impl Registry {
+    fn function(&self, name: &str) -> Option<&FnSig> {
+        self.module_fns
+            .get(&self.function_module.get())
+            .and_then(|functions| functions.get(name))
+            .or_else(|| self.fns.get(name))
+    }
+
+    fn function_mut(&mut self, name: &str) -> Option<&mut FnSig> {
+        let shared = &mut self.fns;
+        self.module_fns
+            .get_mut(&self.function_module.get())
+            .and_then(|functions| functions.get_mut(name))
+            .or_else(|| shared.get_mut(name))
+    }
+
+    fn register_function_scope(&mut self, module: &Module) {
+        let types = &self.types;
+        let traits = &self.traits;
+        self.module_fns
+            .entry(module_identity(module))
+            .or_insert_with(|| {
+                module
+                    .decls
+                    .iter()
+                    .filter_map(declared_callable)
+                    .map(|function| (function.name.clone(), fn_signature(function, types, traits)))
+                    .collect()
+            });
+    }
+
     /// Whether concrete type `ty` conforms to trait `tr`, following the declared
     /// conformance set and supertrait chains (mirrors the runtime, §3.9).
     fn conforms(&self, ty: &str, tr: &str) -> bool {
@@ -280,38 +405,61 @@ type ReturnSite = (sema_core::span::Span, Option<Base>);
 /// each to the right file — module spans are per-module (start at 0), so they
 /// must not be matched across modules.
 pub fn check(modules: &[&Module]) -> Vec<Vec<Finding>> {
-    check_and_infer(modules).0
+    check_and_infer(modules, &[]).0
 }
 
 /// [`check`], plus the effect rows inference derived for every callable, so
 /// governance (`crate::check`) can tell a provably pure module-private helper
-/// from one whose row it could not determine.
-pub fn check_and_infer(modules: &[&Module]) -> (Vec<Vec<Finding>>, EffectSummary) {
+/// from one whose row it could not determine. `imports[i]` is what module
+/// `i` imports by name (missing entries import nothing typed).
+pub fn check_and_infer(
+    modules: &[&Module],
+    imports: &[ImportedNames],
+) -> (Vec<Vec<Finding>>, EffectSummary) {
     let Inference {
         mut reg,
         mut per_module,
-        returns,
+        imported,
         effects,
-    } = infer(modules);
+    } = infer(modules, imports);
     // Installing the inferred rows is what turns an omitted row from
     // "unchecked" into "checked against the row it actually needs", at every
     // call site and at every caller.
-    install_inferred_effects(&mut reg, &effects);
-    for (index, ((module, out), local)) in modules
+    install_inferred_effects(&mut reg, modules, &effects);
+    for (index, ((module, out), imported)) in modules
         .iter()
         .zip(&mut per_module)
-        .zip(&returns)
+        .zip(&imported)
         .enumerate()
     {
-        activate_native_namespaces(&reg, module);
-        *reg.namespaces.borrow_mut() = namespace_bindings(module);
+        activate_module_context(&reg, module);
         *reg.inferred_rows.borrow_mut() = effects.proven(index);
-        let restore = install_returns(&mut reg, local);
-        let mut env = TypeEnv::default();
+        imported.install(&reg);
+        for (alias, signature) in reg.imported_fns.borrow_mut().iter_mut() {
+            if signature.effects.is_some() {
+                continue;
+            }
+            if let Some((provider, name)) = imports
+                .get(index)
+                .and_then(|imports| imports.get(alias))
+                .and_then(ImportedOrigin::source)
+            {
+                if let (Some(home), Some(def)) = (
+                    modules
+                        .iter()
+                        .position(|module| std::ptr::eq(*module, provider)),
+                    named_callable(provider, name),
+                ) {
+                    signature.effects = effects
+                        .row(home, def.span)
+                        .and_then(|row| row.proven().cloned());
+                }
+            }
+        }
+        let mut env = imported.env();
         for decl in &module.decls {
             check_decl(decl, &reg, &mut env, out);
         }
-        install_returns(&mut reg, &restore);
     }
     (per_module, effects)
 }
@@ -325,7 +473,14 @@ pub fn check_and_infer(modules: &[&Module]) -> (Vec<Vec<Finding>>, EffectSummary
 /// and it made `sema assure` demand rows on callers `sema check` was happy with
 /// the moment a module-private `-> T` was omitted.
 pub fn infer_effects(modules: &[&Module]) -> EffectSummary {
-    infer(modules).effects
+    infer(modules, &[]).effects
+}
+
+pub(crate) fn infer_effects_with_imports(
+    modules: &[&Module],
+    imports: &[ImportedNames],
+) -> EffectSummary {
+    infer(modules, imports).effects
 }
 
 /// Everything the two inference passes produce, in the order they run.
@@ -334,8 +489,8 @@ struct Inference {
     /// Findings from return-type inference, per module. Row-only callers drop
     /// them; `check_and_infer` keeps walking into the same vectors.
     per_module: Vec<Vec<Finding>>,
-    /// Inferred `-> T` per module, keyed by bare callable name.
-    returns: Vec<BTreeMap<String, Base>>,
+    /// Dimension facts each module imports, resolved once.
+    imported: Vec<ImportedTypes>,
     effects: EffectSummary,
 }
 
@@ -349,35 +504,110 @@ struct Inference {
 /// `Unknown` is exactly what governance turns into "declare a row here". A
 /// second copy of this ordering elsewhere would be free to drift; there is no
 /// second copy.
-fn infer(modules: &[&Module]) -> Inference {
+fn infer(modules: &[&Module], imports: &[ImportedNames]) -> Inference {
     let mut reg = build_registry(modules);
-    // Return types stay per module and are installed only while that module is
-    // walked: the registry is keyed by bare name, so a module-private helper
-    // must not leak its type into a sibling that declares the same name.
-    let mut per_module: Vec<Vec<Finding>> = Vec::with_capacity(modules.len());
-    let mut returns: Vec<BTreeMap<String, Base>> = Vec::with_capacity(modules.len());
-    for module in modules {
-        activate_native_namespaces(&reg, module);
-        // The inference walk is the ordinary body walk, so it resolves receivers
-        // against the same per-module namespace bindings the real pass uses.
-        *reg.namespaces.borrow_mut() = namespace_bindings(module);
-        let mut out = Vec::new();
-        returns.push(infer_module_returns(module, &mut reg, &mut out));
-        per_module.push(out);
+    // Callable signatures and inferred returns belong to their defining module.
+    // Imported providers outside the checked project still get a separate scope.
+    for names in imports {
+        for origin in names.values() {
+            origin.register_functions(&mut reg);
+        }
+    }
+    let module_indices = modules
+        .iter()
+        .enumerate()
+        .map(|(index, module)| (module_identity(module), index))
+        .collect::<BTreeMap<_, _>>();
+    let mut per_module = vec![Vec::new(); modules.len()];
+    let mut imported = modules
+        .iter()
+        .enumerate()
+        .map(|(index, _)| ImportedTypes::resolve_functions(imports.get(index), &reg))
+        .collect::<Vec<_>>();
+    let mut globals = vec![None; modules.len()];
+    let mut external_globals = BTreeMap::new();
+    for index in import_dependency_order(modules.len(), imports, &module_indices) {
+        let module = modules[index];
+        let values = ImportedTypes::resolve_values(
+            imports.get(index),
+            &reg,
+            &module_indices,
+            &globals,
+            &mut external_globals,
+        );
+        imported[index].values = values;
+        activate_module_context(&reg, module);
+        imported[index].install(&reg);
+        infer_module_returns(module, &mut reg, &imported[index], &mut per_module[index]);
+        // Provider globals see their own imports and newly inferred local returns.
+        let mut env = imported[index].env();
+        let mut discarded = Vec::new();
+        for declaration in &module.decls {
+            if let DeclKind::Stmt(statement) = &declaration.kind {
+                check_stmt(statement, &reg, None, &mut env, &mut discarded);
+            }
+        }
+        globals[index] = Some(env);
     }
     // Effect inference then walks every body once with the same registry and
     // the same return types, recording the demand each call resolves to
     // (§3.6; the lattice lives in `crate::effect_infer`).
-    let effects = infer_effect_rows(modules, &mut reg, &returns);
+    let effects = infer_effect_rows(modules, &mut reg, &imported, imports);
     Inference {
         reg,
         per_module,
-        returns,
+        imported,
         effects,
     }
 }
 
-fn activate_native_namespaces(reg: &Registry, module: &Module) {
+/// Providers precede consumers; cycles are diagnosed separately and retain
+/// unknown value types instead of borrowing an unrelated module's binding.
+fn import_dependency_order(
+    count: usize,
+    imports: &[ImportedNames],
+    indices: &BTreeMap<usize, usize>,
+) -> Vec<usize> {
+    let mut incoming = vec![0; count];
+    let mut consumers = vec![Vec::new(); count];
+    for (index, names) in imports.iter().take(count).enumerate() {
+        let providers = names
+            .values()
+            .filter_map(ImportedOrigin::source)
+            .filter_map(|(provider, _)| indices.get(&module_identity(provider)).copied())
+            .collect::<BTreeSet<_>>();
+        for provider in providers {
+            incoming[index] += 1;
+            consumers[provider].push(index);
+        }
+    }
+    let mut ready = incoming
+        .iter()
+        .enumerate()
+        .filter_map(|(index, degree)| (*degree == 0).then_some(index))
+        .collect::<std::collections::VecDeque<_>>();
+    let mut order = Vec::with_capacity(count);
+    while let Some(index) = ready.pop_front() {
+        order.push(index);
+        for consumer in &consumers[index] {
+            incoming[*consumer] -= 1;
+            if incoming[*consumer] == 0 {
+                ready.push_back(*consumer);
+            }
+        }
+    }
+    order.extend(
+        incoming
+            .iter()
+            .enumerate()
+            .filter_map(|(index, degree)| (*degree != 0).then_some(index)),
+    );
+    order
+}
+
+fn activate_module_context(reg: &Registry, module: &Module) {
+    reg.function_module.set(module_identity(module));
+    *reg.namespaces.borrow_mut() = namespace_bindings(module);
     reg.native_math.set(native_math_active(module));
     reg.native_lean.set(native_lean_active(module));
     reg.native_smt.set(native_smt_active(module));
@@ -400,7 +630,8 @@ fn activate_native_namespaces(reg: &Registry, module: &Module) {
 fn infer_effect_rows(
     modules: &[&Module],
     reg: &mut Registry,
-    returns: &[BTreeMap<String, Base>],
+    imported: &[ImportedTypes],
+    imports: &[ImportedNames],
 ) -> crate::effect_infer::EffectSummary {
     use crate::effect_infer::{EffectSummary, Graph};
 
@@ -411,17 +642,19 @@ fn infer_effect_rows(
         .collect::<Vec<_>>();
 
     let sink = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    for ((module, nodes), local) in modules.iter().zip(&per_module).zip(returns) {
-        activate_native_namespaces(reg, module);
-        *reg.namespaces.borrow_mut() = namespace_bindings(module);
-        let restore = install_returns(reg, local);
+    for (module_index, ((module, nodes), imported)) in
+        modules.iter().zip(&per_module).zip(imported).enumerate()
+    {
+        activate_module_context(reg, module);
+        imported.install(reg);
         let mut env = TypeEnv {
             recorder: Some(Recorder {
                 nodes: std::rc::Rc::new(nodes.clone()),
+                module: module_index,
                 node: None,
                 sink: std::rc::Rc::clone(&sink),
             }),
-            ..TypeEnv::default()
+            ..imported.env()
         };
         // The findings of this walk belong to the ordinary pass, which reports
         // them once against the real environment; only the demands matter here.
@@ -429,11 +662,52 @@ fn infer_effect_rows(
         for decl in &module.decls {
             record_decl(decl, reg, &mut env, &mut discard);
         }
-        install_returns(reg, &restore);
     }
 
-    for (node, callee, demand, span) in sink.borrow().iter() {
-        graph.record(*node, callee, demand, *span);
+    for (node, module, callee, demand, span, source) in sink.borrow().iter() {
+        // Stored aliases retain their defining callable, even before its row is
+        // inferred. Lexical alias names are not graph identities.
+        let target = if let Some(source) = source {
+            modules
+                .iter()
+                .enumerate()
+                .find(|(_, provider)| module_identity(provider) == source.module)
+                .and_then(|(index, provider)| {
+                    named_callable(provider, &source.name)
+                        .and_then(|def| per_module[index].get(&def.span.start).copied())
+                })
+        } else {
+            let (provider, name) = imports
+                .get(*module)
+                .and_then(|imports| imports.get(callee))
+                .and_then(ImportedOrigin::source)
+                .unwrap_or((modules[*module], callee.as_str()));
+            named_callable(provider, name).and_then(|def| {
+                let index = modules
+                    .iter()
+                    .position(|module| std::ptr::eq(*module, provider))?;
+                per_module[index].get(&def.span.start).copied()
+            })
+        };
+        if source.is_some()
+            && target.is_none()
+            && matches!(
+                demand,
+                crate::effect_demand::EffectDemand::Unknown(
+                    crate::effect_demand::UnknownReason::InferredRow
+                )
+            )
+        {
+            // The defining provider is outside this graph. Neither the lexical
+            // alias nor Graph's global by-name index may substitute a homonym.
+            graph.seal(
+                *node,
+                crate::effect_demand::UnknownReason::DynamicDispatch,
+                *span,
+            );
+            continue;
+        }
+        graph.record_resolved(*node, callee, demand, *span, target);
     }
     let rows = graph.solve();
     EffectSummary::new(
@@ -462,7 +736,30 @@ fn infer_effect_rows(
 /// is precisely what makes a caller of it undetermined as well. A declared row
 /// is never overwritten: it is the ceiling, and `declared ⊇ inferred` is what
 /// the demand sites then check.
-fn install_inferred_effects(reg: &mut Registry, effects: &crate::effect_infer::EffectSummary) {
+fn install_inferred_effects(
+    reg: &mut Registry,
+    modules: &[&Module],
+    effects: &crate::effect_infer::EffectSummary,
+) {
+    for (index, module) in modules.iter().enumerate() {
+        let functions = reg
+            .module_fns
+            .get_mut(&module_identity(module))
+            .expect("checked modules have a callable scope");
+        for function in module.decls.iter().filter_map(declared_callable) {
+            if let Some(row) = effects
+                .row(index, function.span)
+                .and_then(|row| row.proven())
+            {
+                let signature = functions
+                    .get_mut(&function.name)
+                    .expect("module callable was registered");
+                if !signature.foreign {
+                    signature.effects.get_or_insert_with(|| row.clone());
+                }
+            }
+        }
+    }
     for (name, inferred) in effects.named() {
         let Some(row) = inferred.proven() else {
             continue;
@@ -505,13 +802,24 @@ fn collect_effect_nodes(
         match &declaration.kind {
             // `provide` has no row slot in the grammar (§5.15); its node exists
             // so a provider body's demand is not lost, not to be annotated.
-            DeclKind::Def(function) | DeclKind::Provide(function) => {
+            DeclKind::Def(function) | DeclKind::Provide(function, _) => {
                 add_effect_node(graph, &mut nodes, function, Some(function.name.clone()));
                 collect_nested_effect_nodes(&function.body, None, graph, &mut nodes);
             }
             DeclKind::Agent(agent) => {
                 let callable = &agent.callable;
-                add_effect_node(graph, &mut nodes, callable, Some(callable.name.clone()));
+                let node = graph.add();
+                nodes.insert(callable.span.start, node);
+                graph.bind(callable.name.clone(), node);
+                graph.record(
+                    node,
+                    "model.invoke",
+                    &crate::effect_demand::required_effects(&crate::effect_demand::Callee::Native(
+                        &["model.invoke"],
+                    )),
+                    callable.span,
+                );
+                add_default_effect_nodes(graph, &mut nodes, callable, node);
                 collect_nested_effect_nodes(&callable.body, None, graph, &mut nodes);
             }
             DeclKind::Circuit(circuit) => {
@@ -550,7 +858,8 @@ fn collect_effect_nodes(
                 &mut nodes,
             ),
             DeclKind::Suite(suite) => {
-                collect_nested_effect_nodes(&suite.body, None, graph, &mut nodes)
+                let owner = (suite.kw == SuiteKind::Component).then_some(suite.name.as_str());
+                collect_nested_effect_nodes(&suite.body, owner, graph, &mut nodes)
             }
             DeclKind::Bridge(bridge) => {
                 collect_nested_effect_nodes(&bridge.items, None, graph, &mut nodes)
@@ -583,6 +892,7 @@ fn add_effect_node(
     if let Some(name) = name {
         graph.bind(name, node);
     }
+    add_default_effect_nodes(graph, nodes, function, node);
     // Bodies nothing can analyse: `ported def ... from "..."` is foreign,
     // `sig_only` declares no body here, and `simulate`/`by <model>` is generated
     // at run time. Whatever they declared stands; undeclared, they are
@@ -593,6 +903,28 @@ fn add_effect_node(
             crate::effect_demand::UnknownReason::ForeignBoundary,
             function.span,
         );
+    }
+}
+fn add_default_effect_nodes(
+    graph: &mut crate::effect_infer::Graph,
+    nodes: &mut BTreeMap<u32, usize>,
+    function: &FnDef,
+    owner: usize,
+) {
+    for param in &function.params {
+        if let Some(default) = &param.default {
+            let node = graph.add();
+            nodes.insert(default.span.start, node);
+            graph.record_resolved(
+                owner,
+                "<parameter default>",
+                &crate::effect_demand::EffectDemand::Unknown(
+                    crate::effect_demand::UnknownReason::InferredRow,
+                ),
+                default.span,
+                Some(node),
+            );
+        }
     }
 }
 
@@ -647,18 +979,22 @@ fn collect_nested_effect_nodes(
 }
 
 /// [`check_decl`] for the inference walk. Agent, `provide`, bridge, `test` and
-/// non-service suite bodies are not type-checked today, but the calls in them
-/// are real demand, so inference walks them. Their findings are discarded by
+/// suites other than services/components are not type-checked today, but calls
+/// in them are real demand, so inference walks them. Findings are discarded by
 /// the caller, so this widens inference without widening what is reported.
 fn record_decl(decl: &Decl, reg: &Registry, env: &mut TypeEnv, out: &mut Vec<Finding>) {
     match &decl.kind {
         DeclKind::Agent(agent) => {
             check_fn_body(&agent.callable, &agent.callable.body, reg, None, env, out)
         }
-        DeclKind::Provide(provider) => check_fn_body(provider, &provider.body, reg, None, env, out),
+        DeclKind::Provide(provider, _) => {
+            check_fn_body(provider, &provider.body, reg, None, env, out)
+        }
         DeclKind::Bridge(bridge) => check_block(&bridge.items, reg, None, &mut env.clone(), out),
         DeclKind::Test { body, .. } => check_block(body, reg, None, &mut env.clone(), out),
-        DeclKind::Suite(suite) if suite.kw != SuiteKind::Service => {
+        DeclKind::Suite(suite)
+            if !matches!(suite.kw, SuiteKind::Service | SuiteKind::Component) =>
+        {
             check_block(&suite.body, reg, None, &mut env.clone(), out)
         }
         _ => check_decl(decl, reg, env, out),
@@ -696,7 +1032,12 @@ fn namespace_bindings(module: &Module) -> BTreeMap<String, String> {
                 let stem = match path.as_slice() {
                     [stem] => stem,
                     [package, stem] if package == "std" => stem,
-                    _ => continue,
+                    _ => {
+                        if let Some(local) = alias.as_ref().or_else(|| path.last()) {
+                            shadow(local, &mut shadowed);
+                        }
+                        continue;
+                    }
                 };
                 let local = alias.clone().unwrap_or_else(|| stem.clone());
                 match crate::prelude::is_stdlib_module(stem) {
@@ -706,7 +1047,7 @@ fn namespace_bindings(module: &Module) -> BTreeMap<String, String> {
                     false => shadow(&local, &mut shadowed),
                 }
             }
-            DeclKind::Def(function) | DeclKind::Provide(function) => {
+            DeclKind::Def(function) | DeclKind::Provide(function, _) => {
                 shadow(&function.name, &mut shadowed)
             }
             DeclKind::Agent(agent) => shadow(&agent.callable.name, &mut shadowed),
@@ -737,10 +1078,106 @@ fn namespace_bindings(module: &Module) -> BTreeMap<String, String> {
 /// binds the name. Mirrors the runtime's order: a binding always wins over the
 /// ambient namespace, and only unbound names reach the prelude.
 fn resolved_namespace(name: &str, env: &TypeEnv, reg: &Registry) -> Option<String> {
+    if let Some(NativeValue::Namespace(module)) = env.native_values.get(name) {
+        return Some(module.label().to_string());
+    }
     if env.locals.contains_key(name) {
         return None;
     }
     reg.namespaces.borrow().get(name).cloned()
+}
+
+fn known_native_value(value: &Expr, env: &TypeEnv, reg: &Registry) -> Option<NativeValue> {
+    use crate::native_registry as native;
+    match &value.kind {
+        ExprKind::Name(name) => {
+            if let Some(value) = env.native_values.get(name) {
+                return Some(value.clone());
+            }
+            if env.locals.contains_key(name)
+                || reg.function(name).is_some()
+                || reg.types.contains(name)
+                || reg.imported_fns.borrow().contains_key(name)
+            {
+                return None;
+            }
+            if let Some(row) = native::builtin_member(name) {
+                return Some(NativeValue::Callable(row, None));
+            }
+            let namespace = resolved_namespace(name, env, reg)?;
+            native::all()
+                .find(|row| {
+                    row.module.label() == namespace
+                        && !matches!(
+                            row.module,
+                            native::NativeModule::Receiver(_)
+                                | native::NativeModule::Builtin
+                                | native::NativeModule::Equation
+                        )
+                })
+                .map(|row| NativeValue::Namespace(row.module))
+        }
+        ExprKind::Attr { obj, name } => {
+            match known_native_value(obj, env, reg) {
+                Some(NativeValue::Namespace(module)) => {
+                    return native::namespace_member(module.label(), name)
+                        .map(|row| NativeValue::Callable(row, None))
+                }
+                Some(NativeValue::Embedded(members)) => {
+                    return members.get(name).cloned().flatten()
+                }
+                _ => {}
+            }
+            if let Some(qualified) = callable_name(value, env) {
+                if let Some(value) = env.native_values.get(qualified.as_ref()) {
+                    return Some(value.clone());
+                }
+            }
+            if let ExprKind::Name(ty) = &obj.kind {
+                if name == "parse" && !env.locals.contains_key(ty) && reg.structs.contains_key(ty) {
+                    return native::receiver_member("StructType", name)
+                        .map(|row| NativeValue::Callable(row, None));
+                }
+            }
+            let ty = infer_expr(obj, reg, env);
+            if matches!(ty, Base::Tensor { .. }) {
+                return native::receiver_member("Tensor", name)
+                    .map(|row| NativeValue::Callable(row, None));
+            }
+            let receiver = match &ty {
+                Base::Str => "str",
+                Base::Bytes => "bytes",
+                Base::List | Base::ListOf(_) => "list",
+                Base::Dict | Base::DictOf(_, _) => "dict",
+                Base::Quantity(_) => "Quantity",
+                Base::Named(name) if name.starts_with("Task[") => "Task",
+                Base::Named(name) if !reg.structs.contains_key(name) => name,
+                _ => return None,
+            };
+            native::receiver_member(receiver, name).map(|row| NativeValue::Callable(row, None))
+        }
+        _ => None,
+    }
+}
+
+/// Capture only stored bound values: direct-call lookups do not allocate an
+/// extra receiver type, while aliases retain the type at binding time.
+fn capture_native_value(value: &Expr, env: &TypeEnv, reg: &Registry) -> Option<NativeValue> {
+    let native = known_native_value(value, env, reg)?;
+    match (&value.kind, native) {
+        (ExprKind::Attr { obj, .. }, NativeValue::Callable(row, _))
+            if matches!(
+                row.module,
+                crate::native_registry::NativeModule::Receiver(_)
+            ) =>
+        {
+            Some(NativeValue::Callable(
+                row,
+                Some(std::rc::Rc::new(infer_expr(obj, reg, env))),
+            ))
+        }
+        (_, native) => Some(native),
+    }
 }
 
 /// Which method table `obj.m(...)` dispatches to, from the receiver's static
@@ -761,6 +1198,7 @@ enum MethodOwner<'a> {
 fn method_owner(ty: &Base) -> MethodOwner<'_> {
     match ty {
         Base::Str
+        | Base::Bytes
         | Base::List
         | Base::ListOf(_)
         | Base::TraitList(_)
@@ -780,6 +1218,8 @@ fn method_owner(ty: &Base) -> MethodOwner<'_> {
         | Base::Result(..)
         | Base::Signal(_) => MethodOwner::Builtin,
         Base::Named(name) | Base::Trait(name) => MethodOwner::Named(name),
+        // Quantity methods are native (`crate::domains`), not a declared table.
+        Base::Quantity(_) => MethodOwner::Named("quantity"),
         // A type variable with exactly one bound can only be that trait, so its
         // methods are that trait's. More than one bound names no single table.
         Base::TypeVar { bounds, .. } => match bounds.as_slice() {
@@ -836,32 +1276,14 @@ fn check_method_effects(
 // registry and `infer_expr` so there is exactly one type lattice in the tree.
 // ----------------------------------------------------------------------------
 
-/// Point every named signature at the given return type, and give back the
-/// types they had. Applying the result restores the registry, which is how a
-/// module's inferred returns stay visible for exactly that module's walk.
-fn install_returns(reg: &mut Registry, returns: &BTreeMap<String, Base>) -> BTreeMap<String, Base> {
-    let mut previous = BTreeMap::new();
-    for (name, ret) in returns {
-        let Some(signature) = reg.fns.get_mut(name) else {
-            continue;
-        };
-        previous.insert(
-            name.clone(),
-            std::mem::replace(&mut signature.ret, ret.clone()),
-        );
-    }
-    previous
-}
-
-/// Resolve every top-level `def` in `module` that omits `-> T`, reporting the
-/// ones whose annotation is mandatory and returning the types inferred for the
-/// rest. The registry is restored before returning: the caller re-installs the
-/// result while it walks this module and nowhere else.
+/// Resolve every top-level `def` that omits `-> T`. Inferred returns remain in
+/// that module's own signature table for effect inference and final checking.
 fn infer_module_returns(
     module: &Module,
     reg: &mut Registry,
+    imported: &ImportedTypes,
     out: &mut Vec<Finding>,
-) -> BTreeMap<String, Base> {
+) {
     use crate::return_inference::{classify, required_message, Inferability, Required};
 
     let surface = crate::visibility::surface(module);
@@ -882,7 +1304,7 @@ fn infer_module_returns(
         }
     }
     if candidates.is_empty() {
-        return BTreeMap::new();
+        return;
     }
 
     let (order, recursive) = inference_order(&candidates);
@@ -899,7 +1321,7 @@ fn infer_module_returns(
     // the same type the ordinary pass would give it. Collected up front rather
     // than incrementally, because inference visits callees before callers and
     // therefore does not follow source order.
-    let mut globals = TypeEnv::default();
+    let mut globals = imported.env();
     let mut discarded = Vec::new();
     for declaration in &module.decls {
         if let DeclKind::Stmt(statement) = &declaration.kind {
@@ -907,12 +1329,7 @@ fn infer_module_returns(
         }
     }
 
-    // Callees first, each published before its callers are inferred, so a chain
-    // of un-annotated helpers resolves in one pass. The registry is put back
-    // exactly as it was afterwards, so a sibling module that declares the same
-    // bare name is unaffected.
-    let mut resolved = BTreeMap::new();
-    let mut previous = BTreeMap::new();
+    // Callees first, with each return published only in its defining scope.
     for name in order {
         let function = candidates
             .iter()
@@ -921,16 +1338,10 @@ fn infer_module_returns(
         let Some(ret) = infer_def_return(function, reg, &globals, out) else {
             continue;
         };
-        if let Some(signature) = reg.fns.get_mut(&name) {
-            previous.insert(
-                name.clone(),
-                std::mem::replace(&mut signature.ret, ret.clone()),
-            );
-        }
-        resolved.insert(name, ret);
+        reg.function_mut(&name)
+            .expect("module callable was registered before return inference")
+            .ret = ret;
     }
-    install_returns(reg, &previous);
-    resolved
 }
 
 /// Split the candidates into an inference order (callees before callers) and
@@ -1098,29 +1509,138 @@ fn incompatible(left: &Base, right: &Base) -> bool {
     left.conflicts_with(right) && right.conflicts_with(left)
 }
 
-/// Register a callable's signature, keeping the registry's existing last-wins
-/// rule for everything except the effect row.
-///
-/// The registry is keyed by bare name across the whole project, so two modules
-/// declaring the same private name collapse onto one entry. Silently keeping
-/// the last row would let one module's `!{}` answer a call in the other, whose
-/// definition may not be pure at all — so a homonym with a *different* row is
-/// recorded as *no* row: undetermined, and a human has to say which
-/// (`crate::effect_infer`).
-fn insert_signature(fns: &mut BTreeMap<String, FnSig>, name: String, mut signature: FnSig) {
-    if let Some(existing) = fns.get(&name) {
-        if existing.effects != signature.effects {
-            signature.effects = None;
+/// AST identity is private to this checking pass; it is not a persisted ID.
+fn module_identity(module: &Module) -> usize {
+    module as *const Module as usize
+}
+
+fn declared_callable(declaration: &Decl) -> Option<&FnDef> {
+    match &declaration.kind {
+        DeclKind::Def(function) => Some(function),
+        DeclKind::Agent(agent) => Some(&agent.callable),
+        DeclKind::Circuit(circuit) => Some(&circuit.callable),
+        _ => None,
+    }
+}
+
+/// Preserve the native suite field layout, including nested config groups.
+/// Schemaless configs deliberately have no closed member set.
+fn register_suite_fields(
+    owner: &str,
+    kind: SuiteKind,
+    body: &[Stmt],
+    types: &BTreeSet<String>,
+    traits: &BTreeSet<String>,
+    shapes: &mut BTreeMap<String, Vec<StructField>>,
+) {
+    let mut fields = Vec::new();
+    for statement in body {
+        match &statement.kind {
+            StmtKind::Field(field) => fields.push(StructField {
+                name: field.name.clone(),
+                ty: base_of(&field.ty, types, traits),
+                has_default: field.default.is_some(),
+            }),
+            StmtKind::Directive {
+                name: Directive::Inject,
+                body: Some(injected),
+                ..
+            } if kind == SuiteKind::Component => {
+                for statement in injected {
+                    if let StmtKind::Field(field) = &statement.kind {
+                        fields.push(StructField {
+                            name: field.name.clone(),
+                            ty: base_of(&field.ty, types, traits),
+                            has_default: false,
+                        });
+                    }
+                }
+            }
+            StmtKind::Assign {
+                target: AssignTarget::Name(name),
+                ty,
+                value,
+                ..
+            } if matches!(kind, SuiteKind::Config | SuiteKind::Args) => {
+                fields.push(StructField {
+                    name: name.clone(),
+                    ty: ty
+                        .as_ref()
+                        .map(|ty| base_of(ty, types, traits))
+                        .unwrap_or_else(|| match &value.kind {
+                            ExprKind::Lit(lit) => base_of_lit(lit),
+                            _ => Base::Any,
+                        }),
+                    has_default: true,
+                });
+            }
+            StmtKind::Directive {
+                name,
+                body: Some(group),
+                ..
+            } if matches!(kind, SuiteKind::Config | SuiteKind::Args) && name.is_config_group() => {
+                let nested = format!("{owner}.{}", name.as_str());
+                register_suite_fields(&nested, kind, group, types, traits, shapes);
+                fields.push(StructField {
+                    name: name.as_str().to_string(),
+                    ty: Base::Named(nested),
+                    has_default: true,
+                });
+            }
+            _ => {}
         }
     }
-    fns.insert(name, signature);
+    if kind != SuiteKind::Config
+        || !fields.is_empty()
+        || body
+            .iter()
+            .any(|statement| matches!(statement.kind, StmtKind::Require(_)))
+    {
+        shapes.insert(owner.to_string(), fields);
+    }
+}
+
+/// Keep bound component signatures through local aliases, including keyword
+/// names and defaults that the general function type intentionally erases.
+fn known_bound_method<'a>(
+    expr: &Expr,
+    env: &TypeEnv,
+    reg: &'a Registry,
+) -> Option<(&'a str, &'a str, &'a FnSig)> {
+    let (owner, method) = match &expr.kind {
+        ExprKind::Name(name) => {
+            let (owner, method) = env.bound_methods.get(name)?;
+            (std::borrow::Cow::Borrowed(owner.as_str()), method.as_str())
+        }
+        ExprKind::Attr { obj, name } => {
+            let Base::Named(owner) = infer_expr(obj, reg, env) else {
+                return None;
+            };
+            if reg.suites.get(&owner) != Some(&SuiteKind::Component)
+                || reg
+                    .suite_fields
+                    .get(&owner)
+                    .is_some_and(|fields| fields.iter().any(|field| field.name == *name))
+            {
+                return None;
+            }
+            (std::borrow::Cow::Owned(owner), name.as_str())
+        }
+        _ => return None,
+    };
+    let (owner, methods) = reg.methods.get_key_value(owner.as_ref())?;
+    let (method, signature) = methods.get_key_value(method)?;
+    Some((owner, method, signature))
 }
 
 fn build_registry(modules: &[&Module]) -> Registry {
     let wire_catalog = crate::service::WireCatalog::from_modules(modules.iter().copied());
     let mut fns = BTreeMap::new();
+    let mut module_fns = BTreeMap::new();
     let mut operators = Vec::new();
     let mut structs = BTreeMap::new();
+    let mut suite_fields = BTreeMap::new();
+    let mut suites = BTreeMap::new();
     let mut enums = BTreeMap::new();
     let mut services = BTreeMap::new();
     let mut service_infos = BTreeMap::new();
@@ -1158,6 +1678,15 @@ fn build_registry(modules: &[&Module]) -> Registry {
                             .collect(),
                     );
                 }
+                DeclKind::Suite(suite)
+                    if matches!(
+                        suite.kw,
+                        SuiteKind::Component | SuiteKind::Config | SuiteKind::Args
+                    ) =>
+                {
+                    types.insert(suite.name.clone());
+                    suites.insert(suite.name.clone(), suite.kw);
+                }
                 DeclKind::Trait(trait_) => {
                     traits.insert(trait_.name.clone());
                     if let Some(parents) = &trait_.on {
@@ -1179,54 +1708,16 @@ fn build_registry(modules: &[&Module]) -> Registry {
     }
 
     for module in modules {
+        let local_fns = module_fns
+            .entry(module_identity(module))
+            .or_insert_with(BTreeMap::new);
         for declaration in &module.decls {
-            let callable = match &declaration.kind {
-                DeclKind::Def(function) => Some(&**function),
-                DeclKind::Agent(agent) => Some(&agent.callable),
-                DeclKind::Circuit(circuit) => Some(&circuit.callable),
-                _ => None,
-            };
+            let callable = declared_callable(declaration);
             if let Some(function) = callable {
-                let bounds = function
-                    .type_params
-                    .iter()
-                    .map(|parameter| (parameter.name.clone(), parameter.bounds.clone()))
-                    .collect::<BTreeMap<_, _>>();
-                let injected = crate::decorator::inject_targets(function)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|(index, _)| index)
-                    .collect::<std::collections::BTreeSet<_>>();
-                let params = function
-                    .params
-                    .iter()
-                    .enumerate()
-                    .map(|(index, parameter)| {
-                        (
-                            parameter.name.clone(),
-                            parameter
-                                .ty
-                                .as_ref()
-                                .map(|ty| param_base(ty, &bounds, &types, &traits))
-                                .unwrap_or(Base::Any),
-                            parameter.default.is_some() || injected.contains(&index),
-                            parameter.kind,
-                        )
-                    })
-                    .collect();
-                let ret = function
-                    .ret
-                    .as_ref()
-                    .map(|ty| param_base(ty, &bounds, &types, &traits))
-                    .unwrap_or(Base::Any);
-                let effects = canonical_row(&function.effects);
-                let signature = FnSig {
-                    params,
-                    ret,
-                    effects,
-                    foreign: function.from.is_some(),
-                };
-                insert_signature(&mut fns, function.name.clone(), signature);
+                local_fns.insert(
+                    function.name.clone(),
+                    fn_signature(function, &types, &traits),
+                );
                 continue;
             }
 
@@ -1267,6 +1758,21 @@ fn build_registry(modules: &[&Module]) -> Registry {
                                 has_default: field.default.is_some(),
                             })
                             .collect(),
+                    );
+                }
+                DeclKind::Suite(suite)
+                    if matches!(
+                        suite.kw,
+                        SuiteKind::Component | SuiteKind::Config | SuiteKind::Args
+                    ) =>
+                {
+                    register_suite_fields(
+                        &suite.name,
+                        suite.kw,
+                        &suite.body,
+                        &types,
+                        &traits,
+                        &mut suite_fields,
                     );
                 }
                 DeclKind::Enum(enum_) => {
@@ -1448,6 +1954,9 @@ fn build_registry(modules: &[&Module]) -> Registry {
                 DeclKind::Enum(enumeration) => {
                     (Some(enumeration.name.as_str()), &enumeration.items)
                 }
+                DeclKind::Suite(suite) if suite.kw == SuiteKind::Component => {
+                    (Some(suite.name.as_str()), &suite.body)
+                }
                 DeclKind::Impl(implementation) => match &implementation.for_type.kind {
                     TypeKind::Named { path, .. } => {
                         (path.last().map(String::as_str), &implementation.items)
@@ -1461,6 +1970,22 @@ fn build_registry(modules: &[&Module]) -> Registry {
                 let StmtKind::Def(method) = &statement.kind else {
                     continue;
                 };
+                if suites.get(owner) == Some(&SuiteKind::Component) {
+                    let mut signature = fn_signature(method, &types, &traits);
+                    signature.foreign |= method.sig_only;
+                    if method
+                        .params
+                        .first()
+                        .is_some_and(|param| param.name == "self")
+                    {
+                        signature.params.remove(0);
+                    }
+                    methods
+                        .entry(owner.to_string())
+                        .or_default()
+                        .insert(method.name.clone(), signature);
+                    continue;
+                }
                 methods.entry(owner.to_string()).or_default().insert(
                     method.name.clone(),
                     FnSig {
@@ -1497,8 +2022,14 @@ fn build_registry(modules: &[&Module]) -> Registry {
 
     Registry {
         fns,
+        module_fns,
+        function_module: std::cell::Cell::new(
+            modules.first().map_or(0, |module| module_identity(module)),
+        ),
         operators,
         structs,
+        suite_fields,
+        suites,
         services,
         service_infos,
         container_local_services,
@@ -1521,6 +2052,209 @@ fn build_registry(modules: &[&Module]) -> Registry {
         methods,
         namespaces: std::cell::RefCell::new(BTreeMap::new()),
         inferred_rows: std::cell::RefCell::new(BTreeMap::new()),
+        imported_fns: std::cell::RefCell::new(BTreeMap::new()),
+    }
+}
+
+/// The checker's view of a callable's declared signature.
+fn fn_signature(function: &FnDef, types: &NameSet, traits: &NameSet) -> FnSig {
+    let bounds = function
+        .type_params
+        .iter()
+        .map(|parameter| (parameter.name.clone(), parameter.bounds.clone()))
+        .collect::<BTreeMap<_, _>>();
+    let injected = crate::decorator::inject_targets(function)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(index, _)| index)
+        .collect::<std::collections::BTreeSet<_>>();
+    let params = function
+        .params
+        .iter()
+        .enumerate()
+        .map(|(index, parameter)| {
+            (
+                parameter.name.clone(),
+                parameter
+                    .ty
+                    .as_ref()
+                    .map(|ty| param_base(ty, &bounds, types, traits))
+                    .unwrap_or(Base::Any),
+                parameter.default.is_some() || injected.contains(&index),
+                parameter.kind,
+            )
+        })
+        .collect();
+    let ret = function
+        .ret
+        .as_ref()
+        .map(|ty| param_base(ty, &bounds, types, traits))
+        .unwrap_or(Base::Any);
+    FnSig {
+        params,
+        ret,
+        effects: canonical_row(&function.effects),
+        foreign: function.from.is_some(),
+    }
+}
+
+/// What one module's `from M import N [as A]` statements bind: local name ->
+/// its resolved source binding, supplemental native signature, or embedded
+/// namespace surface. Import resolution belongs to `crate::check`; spelling
+/// alone never establishes a supplemental native identity.
+#[derive(Clone)]
+pub enum ImportedOrigin<'a> {
+    Source(&'a Module, String),
+    Native(&'static crate::native_registry::NativeSignature),
+    Namespace(std::rc::Rc<BTreeMap<String, ImportedOrigin<'a>>>),
+}
+impl<'a> ImportedOrigin<'a> {
+    fn register_functions(&self, reg: &mut Registry) {
+        match self {
+            Self::Source(provider, _) => reg.register_function_scope(provider),
+            Self::Namespace(members) => {
+                for value in members.values() {
+                    value.register_functions(reg);
+                }
+            }
+            Self::Native(_) => {}
+        }
+    }
+    fn source(&self) -> Option<(&'a Module, &str)> {
+        match self {
+            Self::Source(module, name) => Some((module, name)),
+            _ => None,
+        }
+    }
+}
+pub type ImportedNames<'a> = BTreeMap<String, ImportedOrigin<'a>>;
+
+/// Resolved module-local imports: quantity-bearing values and complete callable
+/// signatures. Other imported values stay conservatively unknown.
+#[derive(Default)]
+struct ImportedTypes {
+    values: BTreeMap<String, Base>,
+    fns: BTreeMap<String, FnSig>,
+    native: BTreeMap<String, NativeValue>,
+}
+
+fn named_callable<'a>(module: &'a Module, name: &str) -> Option<&'a FnDef> {
+    module.decls.iter().rev().find_map(|decl| match &decl.kind {
+        DeclKind::Def(def) | DeclKind::Provide(def, _) if def.name == name => Some(def.as_ref()),
+        DeclKind::Agent(agent) if agent.callable.name == name => Some(&agent.callable),
+        DeclKind::Circuit(circuit) if circuit.callable.name == name => Some(&circuit.callable),
+        _ => None,
+    })
+}
+
+impl ImportedTypes {
+    fn resolve_functions(imports: Option<&ImportedNames>, reg: &Registry) -> Self {
+        let mut imported = Self::default();
+        fn value(origin: &ImportedOrigin) -> Option<NativeValue> {
+            match origin {
+                ImportedOrigin::Native(row) => Some(NativeValue::Callable(row, None)),
+                ImportedOrigin::Namespace(members) => {
+                    Some(NativeValue::Embedded(std::rc::Rc::new(
+                        members
+                            .iter()
+                            .map(|(name, origin)| (name.clone(), value(origin)))
+                            .collect(),
+                    )))
+                }
+                ImportedOrigin::Source(provider, name) => {
+                    named_callable(provider, name).map(|_| {
+                        NativeValue::Source(std::rc::Rc::new(SourceCallable {
+                            module: module_identity(provider),
+                            name: name.clone(),
+                        }))
+                    })
+                }
+            }
+        }
+        for (local, origin) in imports.into_iter().flatten() {
+            if let Some((provider, name)) = origin.source() {
+                if let Some(function) = named_callable(provider, name) {
+                    imported.fns.insert(
+                        local.clone(),
+                        fn_signature(function, &reg.types, &reg.traits),
+                    );
+                }
+            }
+            if let Some(value) = value(origin) {
+                imported.native.insert(local.clone(), value);
+            }
+        }
+        imported
+    }
+
+    fn resolve_values(
+        imports: Option<&ImportedNames>,
+        reg: &Registry,
+        module_indices: &BTreeMap<usize, usize>,
+        globals: &[Option<TypeEnv>],
+        external_globals: &mut BTreeMap<usize, TypeEnv>,
+    ) -> BTreeMap<String, Base> {
+        let mut values = BTreeMap::new();
+        for (local, origin) in imports.into_iter().flatten() {
+            let Some((provider, name)) = origin.source() else {
+                continue;
+            };
+            if named_callable(provider, name).is_some() {
+                continue;
+            }
+            let key = module_identity(provider);
+            let ty = if let Some(index) = module_indices.get(&key) {
+                globals[*index]
+                    .as_ref()
+                    .map(|env| env.get(name))
+                    .unwrap_or(Base::Any)
+            } else {
+                // Embedded providers are not checked project modules. Their
+                // direct globals still use their own declarations/native scope.
+                let env = external_globals.entry(key).or_insert_with(|| {
+                    activate_module_context(reg, provider);
+                    Self::default().install(reg);
+                    let mut env = TypeEnv::default();
+                    let mut discarded = Vec::new();
+                    for declaration in &provider.decls {
+                        if let DeclKind::Stmt(statement) = &declaration.kind {
+                            check_stmt(statement, reg, None, &mut env, &mut discarded);
+                        }
+                    }
+                    env
+                });
+                env.get(name)
+            };
+            if mentions_quantity(&ty) {
+                values.insert(local.clone(), ty);
+            }
+        }
+        values
+    }
+
+    /// A module's top-level environment before its own declarations run.
+    fn env(&self) -> TypeEnv {
+        TypeEnv {
+            locals: self
+                .values
+                .iter()
+                .map(|(name, ty)| (name.clone(), ty.clone()))
+                .chain(
+                    self.native
+                        .iter()
+                        .filter(|(name, _)| !name.contains('.'))
+                        .map(|(name, _)| (name.clone(), Base::Any)),
+                )
+                .collect(),
+            native_values: self.native.clone(),
+            ..TypeEnv::default()
+        }
+    }
+
+    /// Make these callables the ones the registry answers for the module about
+    /// to be walked.
+    fn install(&self, reg: &Registry) {
+        *reg.imported_fns.borrow_mut() = self.fns.clone();
     }
 }
 
@@ -1595,6 +2329,7 @@ fn lower_type(
                 "QQ" | "Rational" | "rational" => Base::Rational,
                 "float" | "f8" | "f16" | "bf16" | "f32" | "f64" | "Real" => Base::Float,
                 "str" => Base::Str,
+                "bytes" => Base::Bytes,
                 "bool" => Base::Bool,
                 "list" => match args.first() {
                     Some(_) => match argument(0) {
@@ -1628,6 +2363,17 @@ fn lower_type(
                     Base::Result(Box::new(argument(0)), Box::new(argument(1)))
                 }
                 "Signal" if args.len() == 1 => Base::Signal(Box::new(argument(0))),
+                // Quantities carry their dimension (§5.55). The unit expression
+                // only names dimensions, so `Quantity[nm]` is `Quantity[m]`;
+                // bare `Quantity` is a quantity of unknown dimension; `duration`
+                // is a time quantity. Like `int`, these are builtin names the
+                // runtime's annotation check never lets a declaration shadow.
+                "Quantity" | "quantity" => match args.as_slice() {
+                    [] => Base::Quantity(None),
+                    [unit] => quantity_annotation(unit),
+                    _ => Base::Any,
+                },
+                "duration" => Base::Quantity(Some(units::TIME)),
                 other if traits.contains(other) => Base::Trait(other.to_string()),
                 other if types.contains(other) => Base::Named(other.to_string()),
                 _ => Base::Any,
@@ -1802,9 +2548,457 @@ fn base_of_lit(l: &Lit) -> Base {
     match l {
         Lit::Int(_) | Lit::BigInt(_) => Base::Int,
         Lit::Float(_) => Base::Float,
+        Lit::Quantity { unit, .. } => {
+            units::literal_unit(unit).map_or(Base::Quantity(None), |(_, dims)| quantity_of(dims))
+        }
         Lit::Str(_) => Base::Str,
         Lit::Bool(_) => Base::Bool,
         Lit::NoneLit => Base::None,
+    }
+}
+
+// ----------------------------------------------------------------------------
+// §5.55 static dimension checking
+//
+// A quantity's static type carries its dimension vector wherever the checker
+// can establish it: literals (`2.5nm`), `Quantity(x, "unit")` with a literal
+// unit, `physical_constant("k_B")`, `Quantity[...]` annotations, and the
+// arithmetic over those. Every rule mirrors the runtime (`crate::domains`), a
+// dimensionless result is a plain `float` exactly as the runtime collapses it,
+// and an unknown dimension never produces a finding.
+// ----------------------------------------------------------------------------
+
+/// The static type of a value of these dimensions.
+fn quantity_of(dims: units::Dims) -> Base {
+    if dims == units::DIMENSIONLESS {
+        Base::Float
+    } else {
+        Base::Quantity(Some(dims))
+    }
+}
+
+/// `Quantity[<unit expr>]`: the parser stores the (validated) unit expression
+/// as the argument's single path segment.
+fn quantity_annotation(unit: &Type) -> Base {
+    match &unit.kind {
+        TypeKind::Named { path, args } if args.is_empty() && path.len() == 1 => {
+            units::dims_of(&path[0]).map_or(Base::Quantity(None), quantity_of)
+        }
+        _ => Base::Quantity(None),
+    }
+}
+
+/// `Some(dims)` for a type that is certainly a quantity (`dims` itself `None`
+/// when unknown); `None` for anything else.
+fn quantity_dims(ty: &Base) -> Option<Option<units::Dims>> {
+    match ty {
+        Base::Quantity(dims) => Some(*dims),
+        _ => None,
+    }
+}
+
+fn plain_number(ty: &Base) -> bool {
+    matches!(ty, Base::Int | Base::Rational | Base::Float)
+}
+
+/// Whether a type mentions a quantity anywhere, so a typed import can only
+/// ever add dimension facts, never retype an unrelated value.
+fn mentions_quantity(ty: &Base) -> bool {
+    match ty {
+        Base::Quantity(_) => true,
+        Base::ListOf(item)
+        | Base::SetOf(item)
+        | Base::Option(item)
+        | Base::Signal(item)
+        | Base::Tensor { element: item, .. } => mentions_quantity(item),
+        Base::DictOf(key, value) | Base::Result(key, value) => {
+            mentions_quantity(key) || mentions_quantity(value)
+        }
+        Base::TupleOf(items) | Base::Union(items) => items.iter().any(mentions_quantity),
+        Base::Function { params, ret, .. } => {
+            params.iter().any(mentions_quantity) || mentions_quantity(ret)
+        }
+        _ => false,
+    }
+}
+
+fn string_literal(expression: &Expr) -> Option<&str> {
+    match &expression.kind {
+        ExprKind::Lit(Lit::Str(text)) => Some(text),
+        _ => None,
+    }
+}
+
+/// An `int`/`float` literal, through unary minus: the exponents `**` can be
+/// judged against statically.
+fn literal_number(expression: &Expr) -> Option<f64> {
+    match &expression.kind {
+        ExprKind::Lit(Lit::Int(value)) => Some(*value as f64),
+        ExprKind::Lit(Lit::Float(value)) => Some(*value),
+        ExprKind::Unary {
+            op: UnaryOp::Neg,
+            expr,
+        } => literal_number(expr).map(|value| -value),
+        _ => None,
+    }
+}
+
+/// Why a static dimension computation has no result.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum DimsFailure {
+    /// An exponent would leave the integers (`1m ** 0.5`).
+    NonIntegral,
+    /// An exponent would exceed ±[`units::MAX_EXPONENT`] — the runtime's
+    /// `ResourceLimit`.
+    Range,
+}
+
+fn bounded_exponent(exponent: i16) -> Result<i16, DimsFailure> {
+    if exponent.unsigned_abs() <= units::MAX_EXPONENT.unsigned_abs() {
+        Ok(exponent)
+    } else {
+        Err(DimsFailure::Range)
+    }
+}
+
+/// `dims * power` — the runtime's `quantity_root` rule for `**` and
+/// `math.sqrt`.
+fn scaled_dims(dims: units::Dims, power: f64) -> Result<units::Dims, DimsFailure> {
+    let mut scaled = [0i16; 7];
+    for (target, exponent) in scaled.iter_mut().zip(dims) {
+        let exact = f64::from(exponent) * power;
+        let rounded = exact.round();
+        if (exact - rounded).abs() > 1e-9 {
+            return Err(DimsFailure::NonIntegral);
+        }
+        if rounded.abs() > f64::from(units::MAX_EXPONENT) {
+            return Err(DimsFailure::Range);
+        }
+        *target = rounded as i16;
+    }
+    Ok(scaled)
+}
+
+/// `left + sign * right` per exponent: the dimensions of a product (`sign` 1)
+/// or quotient (`sign` -1).
+fn combined_dims(
+    left: units::Dims,
+    right: units::Dims,
+    sign: i16,
+) -> Result<units::Dims, DimsFailure> {
+    let mut combined = left;
+    for (target, exponent) in combined.iter_mut().zip(right) {
+        let sum = i32::from(*target) + i32::from(exponent) * i32::from(sign);
+        *target = bounded_exponent(i16::try_from(sum).map_err(|_| DimsFailure::Range)?)?;
+    }
+    Ok(combined)
+}
+
+/// The static type of `left <op> right` when a quantity takes part, or `None`
+/// to leave the pair to [`binary_type`].
+///
+/// A product or quotient involving an unknown dimension is `any`: it may cancel
+/// to a plain `float` at runtime, so claiming "quantity" would be a guess.
+fn quantity_binary_type(op: BinOp, left: &Base, right: &Base, exponent: &Expr) -> Option<Base> {
+    let (left_dims, right_dims) = (quantity_dims(left), quantity_dims(right));
+    if left_dims.is_none() && right_dims.is_none() {
+        return None;
+    }
+    Some(match op {
+        BinOp::Add | BinOp::Sub => match (left_dims, right_dims) {
+            (Some(left), Some(right)) => Base::Quantity(left.or(right)),
+            (Some(dims), None) if plain_number(right) => Base::Quantity(dims),
+            (None, Some(dims)) if plain_number(left) => Base::Quantity(dims),
+            _ => return None,
+        },
+        BinOp::Mul | BinOp::Div => {
+            let sign = if op == BinOp::Mul { 1 } else { -1 };
+            match (left_dims, right_dims) {
+                (Some(Some(left)), Some(Some(right))) => {
+                    combined_dims(left, right, sign).map_or(Base::Any, quantity_of)
+                }
+                (Some(_), Some(_)) => Base::Any,
+                (Some(dims), None) if plain_number(right) => Base::Quantity(dims),
+                (None, Some(dims)) if plain_number(left) => Base::Quantity(
+                    dims.and_then(|dims| combined_dims(units::DIMENSIONLESS, dims, sign).ok()),
+                ),
+                _ => return None,
+            }
+        }
+        BinOp::Pow => match left_dims? {
+            Some(dims) => literal_number(exponent)
+                .and_then(|power| scaled_dims(dims, power).ok())
+                .map_or(Base::Any, quantity_of),
+            None => Base::Any,
+        },
+        _ => return None,
+    })
+}
+
+/// The `DimensionError` the runtime raises for `left <op> right`, reported
+/// only when every dimension involved is statically known.
+fn quantity_operand_error(op: BinOp, left: &Base, right: &Base, exponent: &Expr) -> Option<String> {
+    let (left_dims, right_dims) = (quantity_dims(left), quantity_dims(right));
+    let plain = |dims: units::Dims, verb: &str, preposition: &str| {
+        format!(
+            "cannot {verb} a plain number {preposition} {}; a number has no dimension (write `2 * 1s`, not `2 + 1s`, or compare magnitudes with `.value_in(\"s\")`)",
+            units::describe_dims(dims)
+        )
+    };
+    match op {
+        BinOp::Add | BinOp::Sub => {
+            let (verb, preposition) = if op == BinOp::Add {
+                ("add", "to")
+            } else {
+                ("subtract", "from")
+            };
+            match (left_dims, right_dims) {
+                (Some(Some(left)), Some(Some(right))) if left != right => {
+                    Some(crate::domains::dimension_mismatch(verb, left, right))
+                }
+                (Some(Some(dims)), None) if plain_number(right) => {
+                    Some(plain(dims, verb, preposition))
+                }
+                (None, Some(Some(dims))) if plain_number(left) => {
+                    Some(plain(dims, verb, preposition))
+                }
+                _ => None,
+            }
+        }
+        BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq | BinOp::Eq | BinOp::NotEq => {
+            let plain = |dims| {
+                format!(
+                    "cannot compare {} with a plain number; compare against a quantity (`t < 2s`) or a converted magnitude (`t.value_in(\"s\") < 2`)",
+                    units::describe_dims(dims)
+                )
+            };
+            match (left_dims, right_dims) {
+                (Some(Some(left)), Some(Some(right))) if left != right => {
+                    Some(crate::domains::dimension_mismatch("compare", left, right))
+                }
+                (Some(Some(dims)), None) if plain_number(right) => Some(plain(dims)),
+                (None, Some(Some(dims))) if plain_number(left) => Some(plain(dims)),
+                _ => None,
+            }
+        }
+        BinOp::Pow => {
+            let (Some(Some(dims)), Some(power)) = (left_dims, literal_number(exponent)) else {
+                return None;
+            };
+            match scaled_dims(dims, power) {
+                Ok(_) => None,
+                Err(DimsFailure::NonIntegral) => Some(format!(
+                    "** {power} of {} leaves a non-integral dimension exponent",
+                    units::describe_dims(dims)
+                )),
+                Err(DimsFailure::Range) => Some(exponent_range_error(&format!(
+                    "** {power} of {}",
+                    units::describe_dims(dims)
+                ))),
+            }
+        }
+        BinOp::Mul | BinOp::Div => {
+            let sign = if op == BinOp::Mul { 1 } else { -1 };
+            let (Some(Some(left)), Some(Some(right))) = (left_dims, right_dims) else {
+                return None;
+            };
+            combined_dims(left, right, sign).err().map(|_| {
+                exponent_range_error(&format!(
+                    "{} {} {}",
+                    units::describe_dims(left),
+                    if op == BinOp::Mul { "*" } else { "/" },
+                    units::describe_dims(right)
+                ))
+            })
+        }
+        _ => None,
+    }
+}
+
+/// The runtime's `ResourceLimit` wording for a dimension exponent past the bound.
+fn exponent_range_error(operation: &str) -> String {
+    format!(
+        "{operation} exceeds the dimension exponent bound ±{}",
+        units::MAX_EXPONENT
+    )
+}
+
+/// How a slot mismatch reads when a known dimension is at stake, mirroring the
+/// runtime's annotation check: `(actual, expected)` wording, or `None` to keep
+/// the ordinary type wording.
+fn dimension_conflict(actual: &Base, expected: &Base) -> Option<(String, String)> {
+    let Base::Quantity(Some(expected_dims)) = expected else {
+        return None;
+    };
+    let actual = match actual {
+        Base::Quantity(Some(dims)) if dims != expected_dims => units::describe_dims(*dims),
+        Base::Int | Base::Rational | Base::Float => {
+            format!("`{}`, which has no dimension", show(actual))
+        }
+        _ => return None,
+    };
+    Some((
+        actual,
+        format!(
+            "`{}` — {}",
+            show(expected),
+            units::describe_dims(*expected_dims)
+        ),
+    ))
+}
+
+/// `Quantity(x, "unit")` and
+/// `physical_constant("name")` with a literal string: builtins whose result
+/// dimension the call spells out. `None` leaves the call to its registry row,
+/// which answers a quantity of unknown dimension.
+fn quantity_builtin_type(name: &str, args: &CallArgs) -> Option<Base> {
+    match name {
+        "Quantity" => {
+            let unit = args.args.get(1).and_then(string_literal)?;
+            units::dims_of(unit.trim()).ok().map(quantity_of)
+        }
+        "physical_constant" => {
+            let name = args.args.first().and_then(string_literal)?;
+            units::constant_named(name).map(|constant| quantity_of(constant.dims))
+        }
+        _ => None,
+    }
+}
+
+/// `math.<name>` members the runtime evaluates only on a dimensionless
+/// argument: a quantity with a dimension is a `DimensionError`.
+const DIMENSIONLESS_MATH: &[&str] = &[
+    "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh",
+    "exp", "exp2", "expm1", "ln", "log", "log2", "log10", "log1p", "erf", "erfc", "gamma",
+    "lgamma",
+];
+
+/// The static type of a one-argument `math.<name>(q)` over a quantity, or
+/// `None` to leave it to the registry row.
+fn quantity_math_type(name: &str, args: &CallArgs, reg: &Registry, env: &TypeEnv) -> Option<Base> {
+    let [argument] = args.args.as_slice() else {
+        return None;
+    };
+    let dims = quantity_dims(&infer_expr(argument, reg, env))?;
+    if name == "sqrt" {
+        return Some(
+            dims.and_then(|dims| scaled_dims(dims, 0.5).ok())
+                .map_or(Base::Any, quantity_of),
+        );
+    }
+    Some(if DIMENSIONLESS_MATH.contains(&name) {
+        Base::Float
+    } else {
+        Base::Any
+    })
+}
+
+fn check_quantity_math_call(
+    name: &str,
+    args: &CallArgs,
+    env: &TypeEnv,
+    reg: &Registry,
+    out: &mut Vec<Finding>,
+) {
+    if crate::prelude::math_rejects_quantity(name, args.args.len()) {
+        let quantity = args.args.iter().find_map(|argument| {
+            match quantity_dims(&infer_expr(argument, reg, env)) {
+                Some(Some(dims)) => Some((argument.span, dims)),
+                _ => None,
+            }
+        });
+        if let Some((span, dims)) = quantity {
+            out.push((
+                span,
+                format!(
+                    "math.{name} requires a dimensionless argument, got {}; divide by a reference quantity first (`math.{name}(x / 1nm)`)",
+                    units::describe_dims(dims)
+                ),
+            ));
+        }
+        return;
+    }
+    let [argument] = args.args.as_slice() else {
+        return;
+    };
+    let Some(Some(dims)) = quantity_dims(&infer_expr(argument, reg, env)) else {
+        return;
+    };
+    if name == "sqrt" && scaled_dims(dims, 0.5).is_err() {
+        out.push((
+            argument.span,
+            format!(
+                "math.sqrt of {} leaves a non-integral dimension exponent",
+                units::describe_dims(dims)
+            ),
+        ));
+    } else if DIMENSIONLESS_MATH.contains(&name) {
+        out.push((
+            argument.span,
+            format!(
+                "math.{name} requires a dimensionless argument, got {}; divide by a reference quantity first (`math.{name}(x / 1nm)`)",
+                units::describe_dims(dims)
+            ),
+        ));
+    }
+}
+
+/// The static type of `q.<method>(...)` on a quantity receiver, or `None` for
+/// a method this rule does not type.
+fn quantity_method_type(
+    receiver: Option<units::Dims>,
+    method: &str,
+    args: &CallArgs,
+) -> Option<Base> {
+    match method {
+        // The result keeps the receiver's dimension, which the unit names when
+        // the receiver's is unknown (any other unit is a runtime error).
+        "to" => Some(match receiver {
+            Some(dims) => Base::Quantity(Some(dims)),
+            None => args
+                .args
+                .first()
+                .and_then(string_literal)
+                .and_then(|unit| units::dims_of(unit).ok())
+                .map_or(Base::Quantity(None), quantity_of),
+        }),
+        "value_in" | "to_celsius" => Some(Base::Float),
+        _ => None,
+    }
+}
+
+/// Conversion findings for `q.to("u")`, `q.value_in("u")`, `q.to_celsius()`.
+/// A unit spelling the table does not resolve is left to the runtime.
+fn check_quantity_method(
+    span: sema_core::span::Span,
+    receiver: units::Dims,
+    method: &str,
+    args: &CallArgs,
+    out: &mut Vec<Finding>,
+) {
+    match method {
+        "to" | "value_in" => {
+            let Some(unit) = args.args.first() else {
+                return;
+            };
+            let Some(Ok(target)) = string_literal(unit).map(units::dims_of) else {
+                return;
+            };
+            if target != receiver {
+                out.push((
+                    unit.span,
+                    crate::domains::dimension_mismatch("convert", receiver, target),
+                ));
+            }
+        }
+        "to_celsius" if receiver != units::TEMPERATURE => out.push((
+            span,
+            format!(
+                "to_celsius needs a temperature (K), got {}",
+                units::describe_dims(receiver)
+            ),
+        )),
+        _ => {}
     }
 }
 
@@ -1837,7 +3031,7 @@ fn check_decl(decl: &Decl, reg: &Registry, env: &mut TypeEnv, out: &mut Vec<Find
             if let Err(error) = crate::decorator::inject_targets(function) {
                 out.push((function.span, error));
             }
-            let ret = reg.fns.get(&function.name).map(|signature| &signature.ret);
+            let ret = reg.function(&function.name).map(|signature| &signature.ret);
             check_fn_body(function, &function.body, reg, ret, env, out);
         }
         DeclKind::Operator(operator) => {
@@ -1853,8 +3047,7 @@ fn check_decl(decl: &Decl, reg: &Registry, env: &mut TypeEnv, out: &mut Vec<Find
         }
         DeclKind::Circuit(circuit) => {
             let ret = reg
-                .fns
-                .get(&circuit.callable.name)
+                .function(&circuit.callable.name)
                 .map(|signature| &signature.ret);
             check_fn_body(
                 &circuit.callable,
@@ -1888,6 +3081,29 @@ fn check_decl(decl: &Decl, reg: &Registry, env: &mut TypeEnv, out: &mut Vec<Find
         DeclKind::Suite(service) if service.kw == SuiteKind::Service => {
             if let Err(error) = crate::service::build_service_info(service, &reg.wire_catalog) {
                 out.push((decl.span, format!("invalid service declaration: {error}")));
+            }
+        }
+        DeclKind::Suite(suite) if suite.kw == SuiteKind::Component => {
+            let mut method_env = env.clone();
+            method_env.set("self", Base::Named(suite.name.clone()));
+            method_env.method_receiver = Some(Base::Named(suite.name.clone()));
+            if let Some(fields) = reg.suite_fields.get(&suite.name) {
+                for field in fields {
+                    method_env.set(&field.name, field.ty.clone());
+                }
+            }
+            for statement in &suite.body {
+                if let StmtKind::Def(method) = &statement.kind {
+                    if method.simulate || method.from.is_some() || method.sig_only {
+                        continue;
+                    }
+                    let ret = reg
+                        .methods
+                        .get(&suite.name)
+                        .and_then(|methods| methods.get(&method.name))
+                        .map(|signature| &signature.ret);
+                    check_fn_body(method, &method.body, reg, ret, &method_env, out);
+                }
             }
         }
         DeclKind::Equation(equation) => check_equation(equation, reg, out),
@@ -1975,6 +3191,7 @@ fn check_fn_body(
         .map(|parameter| (parameter.name.clone(), parameter.bounds.clone()))
         .collect::<BTreeMap<_, _>>();
     let mut env = parent_env.clone();
+    let receiver = env.method_receiver.take();
     // A nested `def` is its own inference node: its calls are demand of the
     // nested body, not of the function that merely defines it.
     if let Some(recorder) = &mut env.recorder {
@@ -1990,7 +3207,23 @@ fn check_fn_body(
             .get(&function.span.start)
             .cloned()
     });
-    for parameter in &function.params {
+    for (index, parameter) in function.params.iter().enumerate() {
+        if index == 0 && parameter.name == "self" {
+            if let Some(receiver) = &receiver {
+                env.set("self", receiver.clone());
+                continue;
+            }
+        }
+        if let Some(default) = &parameter.default {
+            let previous = env.recorder.as_ref().and_then(|recorder| recorder.node);
+            if let Some(recorder) = &mut env.recorder {
+                recorder.node = recorder.nodes.get(&default.span.start).copied();
+            }
+            check_expr(default, reg, &env, out);
+            if let Some(recorder) = &mut env.recorder {
+                recorder.node = previous;
+            }
+        }
         let ty = parameter
             .ty
             .as_ref()
@@ -2058,6 +3291,10 @@ fn check_stmt(
             target, ty, value, ..
         } => {
             check_expr(value, reg, env, out);
+            let native = capture_native_value(value, env, reg);
+            let bound_method = known_bound_method(value, env, reg)
+                .map(|(owner, method, _)| (owner.to_string(), method.to_string()));
+            let erased_bound = matches!(&value.kind, ExprKind::Name(name) if env.erased_bound_methods.contains(name));
             let actual = infer_expr(value, reg, env);
             let binding = match ty {
                 Some(annotation) => {
@@ -2065,14 +3302,17 @@ fn check_stmt(
                     if has_trait_constraints(&expected) {
                         check_slot(value, &expected, reg, "the binding's type", out);
                     } else if annotation_conflicts(&actual, &expected) {
-                        out.push((
-                            value.span,
-                            format!(
+                        let message = match dimension_conflict(&actual, &expected) {
+                            Some((actual, expected)) => {
+                                format!("binding expects {expected}, got {actual}")
+                            }
+                            None => format!(
                                 "binding expects `{}`, got `{}`",
                                 show(&expected),
                                 show(&actual)
                             ),
-                        ));
+                        };
+                        out.push((value.span, message));
                     }
                     expected
                 }
@@ -2088,6 +3328,17 @@ fn check_stmt(
                 }
             }
             bind_assign_target(target, binding, reg, env);
+            if let (AssignTarget::Name(name), Some(native)) = (target, native) {
+                env.native_values.insert(name.clone(), native);
+            }
+            if let (AssignTarget::Name(name), Some(method)) = (target, bound_method) {
+                env.bound_methods.insert(name.clone(), method);
+            }
+            if let AssignTarget::Name(name) = target {
+                if erased_bound {
+                    env.erased_bound_methods.insert(name.clone());
+                }
+            }
         }
         StmtKind::Return(value) => {
             let actual = match value {
@@ -2111,14 +3362,17 @@ fn check_stmt(
                     if has_trait_constraints(expected) {
                         check_slot(expression, expected, reg, "the return type", out);
                     } else if annotation_conflicts(&actual, expected) {
-                        out.push((
-                            expression.span,
-                            format!(
+                        let message = match dimension_conflict(&actual, expected) {
+                            Some((actual, expected)) => format!(
+                                "returns {actual} but the function's return type is {expected}"
+                            ),
+                            None => format!(
                                 "returns `{}` but the function's return type is `{}`",
                                 show(&actual),
                                 show(expected)
                             ),
-                        ));
+                        };
+                        out.push((expression.span, message));
                     }
                 } else if annotation_conflicts(&actual, expected) {
                     out.push((
@@ -2223,6 +3477,25 @@ fn check_stmt(
                 }
                 WithHead::Expr { value, as_ } => {
                     check_expr(value, reg, env, out);
+                    let intrinsic = matches!(&value.kind, ExprKind::Name(name) if name == "meter")
+                        || matches!(&value.kind, ExprKind::Call { func, .. } if matches!(&func.kind, ExprKind::Name(name) if name == "budget" || name == "pipeline"));
+                    if !intrinsic {
+                        match infer_expr(value, reg, env) {
+                            Base::Named(name) if reg.structs.contains_key(&name) || reg.methods.contains_key(&name) => {
+                                match reg.methods.get(&name).and_then(|methods| methods.get("release")) {
+                                    Some(method) if method.effects.is_some() && (method.params.is_empty()
+                                        || matches!(method.params.as_slice(), [(name, _, _, _)] if name == "self")) => {
+                                        check_required_effects(value.span, &format!("{name}.release"),
+                                            &crate::effect_demand::required_effects(&crate::effect_demand::Callee::user_fn(method.effects.as_ref(), method.foreign)),
+                                            env, out);
+                                    }
+                                    _ => out.push((value.span, "with resource requires Scoped.release() with an explicit effect row".to_string())),
+                                }
+                            }
+                            Base::Any | Base::Named(_) => {}
+                            _ => out.push((value.span, "with resource requires Scoped.release() with an explicit effect row".to_string())),
+                        }
+                    }
                     if let ExprKind::Name(container_name) = &value.kind {
                         if let Some(local_services) =
                             reg.container_local_services.get(container_name)
@@ -2293,8 +3566,63 @@ fn check_stmt(
         }
         StmtKind::EquationBlock(items) => check_equation_items(items, out),
         StmtKind::Directive {
-            args, kwargs, body, ..
+            name,
+            args,
+            kwargs,
+            body,
+            ..
         } => {
+            if *name == Directive::Use
+                && matches!(args.first().map(|expr| &expr.kind), Some(ExprKind::Name(kind)) if kind == "tools")
+            {
+                if let Some(Expr {
+                    kind: ExprKind::List(tools),
+                    ..
+                }) = args.get(1)
+                {
+                    for tool in tools {
+                        let Some(name) = callable_name(tool, env) else {
+                            check_required_effects(
+                                tool.span,
+                                "<agent tool>",
+                                &crate::effect_demand::EffectDemand::Unknown(
+                                    crate::effect_demand::UnknownReason::DynamicDispatch,
+                                ),
+                                env,
+                                out,
+                            );
+                            continue;
+                        };
+                        let imported = reg.imported_fns.borrow();
+                        let signature = if env.locals.contains_key(name.as_ref()) {
+                            None
+                        } else {
+                            imported
+                                .get(name.as_ref())
+                                .or_else(|| reg.function(name.as_ref()))
+                        };
+                        let demand = match signature {
+                            Some(signature) => crate::effect_demand::required_effects(
+                                &crate::effect_demand::Callee::user_fn(
+                                    signature.effects.as_ref(),
+                                    signature.foreign,
+                                ),
+                            ),
+                            None => match infer_expr(tool, reg, env) {
+                                Base::Function { effects, .. } => {
+                                    crate::effect_demand::required_effects(
+                                        &crate::effect_demand::Callee::function_value(&effects),
+                                    )
+                                }
+                                _ => crate::effect_demand::EffectDemand::Unknown(
+                                    crate::effect_demand::UnknownReason::DynamicDispatch,
+                                ),
+                            },
+                        };
+                        check_required_effects(tool.span, name.as_ref(), &demand, env, out);
+                    }
+                }
+            }
             for argument in args {
                 check_expr(argument, reg, env, out);
             }
@@ -2643,6 +3971,7 @@ fn iterable_item(ty: Base) -> Base {
             rank: rank.map(|rank| rank.saturating_sub(1)),
         },
         Base::Str => Base::Str,
+        Base::Bytes => Base::Int,
         _ => Base::Any,
     }
 }
@@ -2652,16 +3981,43 @@ fn merge_branch_envs(env: &mut TypeEnv, branches: &[TypeEnv]) {
         return;
     };
     let mut merged = first.locals.clone();
-    merged.retain(|name, ty| {
-        for branch in &branches[1..] {
-            let Some(other) = branch.locals.get(name) else {
-                return false;
-            };
-            *ty = Base::join(ty.clone(), other.clone());
+    for branch in &branches[1..] {
+        for (name, ty) in &mut merged {
+            *ty = Base::join(ty.clone(), branch.get(name));
         }
-        true
-    });
+        for name in branch.locals.keys() {
+            // A binding on any path shadows the ambient name. Missing paths
+            // make its type unknown, not a resurrected prelude callable.
+            merged.entry(name.clone()).or_insert(Base::Any);
+        }
+    }
     env.locals = merged;
+    env.native_values = first.native_values.clone();
+    env.native_values.retain(|name, value| {
+        branches[1..].iter().all(|branch| {
+            branch
+                .native_values
+                .get(name)
+                .is_some_and(|other| value.same(other))
+        })
+    });
+    env.bound_methods = first.bound_methods.clone();
+    env.bound_methods.retain(|name, method| {
+        branches[1..]
+            .iter()
+            .all(|branch| branch.bound_methods.get(name) == Some(method))
+    });
+    env.erased_bound_methods = branches
+        .iter()
+        .flat_map(|branch| {
+            branch
+                .bound_methods
+                .keys()
+                .chain(branch.erased_bound_methods.iter())
+        })
+        .filter(|name| !env.bound_methods.contains_key(*name))
+        .cloned()
+        .collect();
 }
 
 fn merge_loop_env(env: &mut TypeEnv, body: &TypeEnv) {
@@ -2670,6 +4026,23 @@ fn merge_loop_env(env: &mut TypeEnv, body: &TypeEnv) {
             *original = Base::join(original.clone(), updated.clone());
         }
     }
+    for name in body.locals.keys() {
+        env.locals.entry(name.clone()).or_insert(Base::Any);
+    }
+    env.native_values.retain(|name, value| {
+        body.native_values
+            .get(name)
+            .is_some_and(|other| value.same(other))
+    });
+    env.erased_bound_methods
+        .extend(body.erased_bound_methods.iter().cloned());
+    for name in env.bound_methods.keys().chain(body.bound_methods.keys()) {
+        if env.bound_methods.get(name) != body.bound_methods.get(name) {
+            env.erased_bound_methods.insert(name.clone());
+        }
+    }
+    env.bound_methods
+        .retain(|name, method| body.bound_methods.get(name) == Some(method));
 }
 
 fn check_match_exhaustiveness(
@@ -2763,11 +4136,22 @@ fn infer_expr(expression: &Expr, reg: &Registry, env: &TypeEnv) -> Base {
     match &expression.kind {
         ExprKind::Lit(literal) => base_of_lit(literal),
         ExprKind::Name(name) => {
-            let local = env.get(name);
-            if local != Base::Any {
-                return local;
+            if let Some(ty) = env
+                .native_values
+                .get(name)
+                .and_then(|value| value.source_type(reg))
+            {
+                return ty;
             }
-            if let Some(signature) = reg.fns.get(name) {
+            if let Some(local) = env.locals.get(name) {
+                return local.clone();
+            }
+            let imported = reg.imported_fns.borrow();
+            if let Some(signature) = imported.get(name).or_else(|| reg.function(name)) {
+                let Some(effects) = &signature.effects else {
+                    // A callable value with an unknown row is not proven pure.
+                    return Base::Any;
+                };
                 return Base::Function {
                     params: signature
                         .params
@@ -2776,7 +4160,7 @@ fn infer_expr(expression: &Expr, reg: &Registry, env: &TypeEnv) -> Base {
                         .map(|(_, ty, _, _)| ty.clone())
                         .collect(),
                     ret: Box::new(signature.ret.clone()),
-                    effects: signature.effects.clone().unwrap_or_default(),
+                    effects: effects.clone(),
                 };
             }
             if reg.types.contains(name) {
@@ -2807,6 +4191,13 @@ fn infer_expr(expression: &Expr, reg: &Registry, env: &TypeEnv) -> Base {
             Base::DictOf(Box::new(key), Box::new(value))
         }
         ExprKind::Attr { obj, name } => {
+            if let Some(NativeValue::Embedded(members)) = known_native_value(obj, env, reg) {
+                return members
+                    .get(name)
+                    .and_then(Option::as_ref)
+                    .and_then(|value| value.source_type(reg))
+                    .unwrap_or(Base::Any);
+            }
             if let ExprKind::Name(namespace) = &obj.kind {
                 if namespace == "math" && reg.native_math.get() {
                     if let Some(signature) = crate::native_registry::math_member(name) {
@@ -2819,7 +4210,11 @@ fn infer_expr(expression: &Expr, reg: &Registry, env: &TypeEnv) -> Base {
                     }
                 }
             }
-            if let Base::Signal(payload) = infer_expr(obj, reg, env) {
+            let receiver = infer_expr(obj, reg, env);
+            if name == "value_si" && quantity_dims(&receiver).is_some() {
+                return Base::Float;
+            }
+            if let Base::Signal(payload) = receiver {
                 if name == "wait" {
                     return Base::Function {
                         params: Vec::new(),
@@ -2832,9 +4227,29 @@ fn infer_expr(expression: &Expr, reg: &Registry, env: &TypeEnv) -> Base {
                 if let Some(field) = reg
                     .structs
                     .get(&type_name)
+                    .or_else(|| reg.suite_fields.get(&type_name))
                     .and_then(|fields| fields.iter().find(|field| field.name == *name))
                 {
                     return field.ty.clone();
+                }
+                if reg.suites.get(&type_name) == Some(&SuiteKind::Component) {
+                    if let Some(signature) = reg
+                        .methods
+                        .get(&type_name)
+                        .and_then(|methods| methods.get(name))
+                    {
+                        if let Some(effects) = &signature.effects {
+                            return Base::Function {
+                                params: signature
+                                    .params
+                                    .iter()
+                                    .map(|(_, ty, _, _)| ty.clone())
+                                    .collect(),
+                                ret: Box::new(signature.ret.clone()),
+                                effects: effects.clone(),
+                            };
+                        }
+                    }
                 }
             }
             Base::Any
@@ -2855,6 +4270,7 @@ fn infer_expr(expression: &Expr, reg: &Registry, env: &TypeEnv) -> Base {
                     rank: rank.map(|rank| rank.saturating_sub(1)),
                 },
                 Base::Str => Base::Str,
+                Base::Bytes => Base::Int,
                 _ => Base::Any,
             }
         }
@@ -2865,9 +4281,10 @@ fn infer_expr(expression: &Expr, reg: &Registry, env: &TypeEnv) -> Base {
             UnaryOp::Neg | UnaryOp::BitNot => infer_expr(expr, reg, env),
         },
         ExprKind::Binary { op, left, right } => {
-            let left = infer_expr(left, reg, env);
-            let right = infer_expr(right, reg, env);
-            binary_type(*op, left, right, reg)
+            let left_type = infer_expr(left, reg, env);
+            let right_type = infer_expr(right, reg, env);
+            quantity_binary_type(*op, &left_type, &right_type, right)
+                .unwrap_or_else(|| binary_type(*op, left_type, right_type, reg))
         }
         ExprKind::Sim { .. } | ExprKind::Is { .. } | ExprKind::Semantics(_) => Base::Bool,
         ExprKind::Tap { value, .. } => infer_expr(value, reg, env),
@@ -2912,7 +4329,7 @@ fn infer_expr(expression: &Expr, reg: &Registry, env: &TypeEnv) -> Base {
                 _ => Base::Any,
             };
             if *stream {
-                return Base::Named("Stream".into());
+                return Base::Any; // admission rejects the unsupported stream spelling
             }
             match op.as_str() {
                 "map" => match input {
@@ -2988,12 +4405,143 @@ fn infer_collection(
     wrap(Box::new(item_type))
 }
 
+fn callable_name<'a>(expr: &'a Expr, env: &TypeEnv) -> Option<std::borrow::Cow<'a, str>> {
+    match &expr.kind {
+        ExprKind::Name(name) => Some(std::borrow::Cow::Borrowed(name)),
+        ExprKind::Attr { obj, name } => match &obj.kind {
+            ExprKind::Name(root) if !env.locals.contains_key(root) => {
+                Some(std::borrow::Cow::Owned(format!("{root}.{name}")))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Direct calls and captured native callables share semantic return inference.
+fn native_semantic_return(
+    row: &crate::native_registry::NativeSignature,
+    receiver: Option<&Base>,
+    args: &CallArgs,
+    reg: &Registry,
+    env: &TypeEnv,
+) -> Base {
+    if let Some(receiver) = receiver {
+        if let Some(result) = native_receiver_return(receiver, row.name, args, reg, env) {
+            return result;
+        }
+    }
+    if row.module == crate::native_registry::NativeModule::Builtin {
+        if let Some(result) = quantity_builtin_type(row.name, args) {
+            return result;
+        }
+    }
+    if row.module == crate::native_registry::NativeModule::Math {
+        if let Some(result) = quantity_math_type(row.name, args, reg, env) {
+            return result;
+        }
+    }
+    native_call_return(row, args, reg, env)
+}
+
+fn native_receiver_return(
+    receiver: &Base,
+    name: &str,
+    args: &CallArgs,
+    reg: &Registry,
+    env: &TypeEnv,
+) -> Option<Base> {
+    match (receiver, name) {
+        (Base::Str, "encode") => return Some(Base::Bytes),
+        (Base::Bytes, "decode") => return Some(Base::Str),
+        _ => {}
+    }
+    if let Some(result) =
+        quantity_dims(receiver).and_then(|dims| quantity_method_type(dims, name, args))
+    {
+        return Some(result);
+    }
+    if let Base::Tensor { element, rank } = receiver {
+        if name == "map" {
+            let output = args
+                .args
+                .first()
+                .map(|callback| match infer_expr(callback, reg, env) {
+                    Base::Function { ret, .. } => *ret,
+                    _ => Base::Any,
+                })
+                .unwrap_or(Base::Any);
+            return Some(Base::Tensor {
+                element: Box::new(output),
+                rank: *rank,
+            });
+        }
+        // Receiver slots are absent from the public call arguments. Every
+        // positional argument is an extra operand; axis/keepdims still apply.
+        return Some(
+            tensor_reduction_member(name)
+                .and_then(|signature| ReductionElement::of(signature.returns))
+                .and_then(|kind| {
+                    tensor_reduction_type(
+                        kind.apply((**element).clone()),
+                        *rank,
+                        args.args.len(),
+                        args,
+                    )
+                })
+                .unwrap_or(Base::Any),
+        );
+    }
+    None
+}
+
 fn infer_call(func: &Expr, args: &CallArgs, reg: &Registry, env: &TypeEnv) -> Base {
+    let imported = match &func.kind {
+        ExprKind::Name(name) => env.native_values.get(name).cloned(),
+        ExprKind::Attr { obj, name } => match known_native_value(obj, env, reg) {
+            Some(NativeValue::Embedded(members)) => members.get(name).cloned().flatten(),
+            _ => match known_native_value(func, env, reg) {
+                Some(value @ NativeValue::Source(_)) => Some(value),
+                _ => None,
+            },
+        },
+        _ => None,
+    };
+    match imported {
+        Some(NativeValue::Callable(row, receiver)) => {
+            return native_semantic_return(row, receiver.as_deref(), args, reg, env)
+        }
+        Some(NativeValue::Source(source)) => {
+            if let Some(signature) = source.signature(reg) {
+                return infer_function_return(signature, args, reg, env);
+            }
+        }
+        _ => {}
+    }
+    if let Some((_, _, signature)) = known_bound_method(func, env, reg) {
+        return infer_function_return(signature, args, reg, env);
+    }
+    if let Some(name) = callable_name(func, env) {
+        if !env.locals.contains_key(name.as_ref()) {
+            if let Some(signature) = reg.imported_fns.borrow().get(name.as_ref()) {
+                return infer_function_return(signature, args, reg, env);
+            }
+        }
+    }
     if let ExprKind::Name(name) = &func.kind {
+        if env.locals.contains_key(name) {
+            if let Some(NativeValue::Callable(row, receiver)) = env.native_values.get(name) {
+                return native_semantic_return(row, receiver.as_deref(), args, reg, env);
+            }
+            return match env.get(name) {
+                Base::Function { ret, .. } => *ret,
+                _ => Base::Any,
+            };
+        }
         // Runtime name lookup resolves declared callables and types before the
         // prelude. Keep static inference aligned so user declarations may
         // intentionally shadow constructor-like builtins such as `signal`.
-        if let Some(signature) = reg.fns.get(name) {
+        if let Some(signature) = reg.function(name) {
             return infer_function_return(signature, args, reg, env);
         }
         if reg.types.contains(name) {
@@ -3048,6 +4596,12 @@ fn infer_call(func: &Expr, args: &CallArgs, reg: &Registry, env: &TypeEnv) -> Ba
                 };
             }
             "signal" => return Base::Signal(Box::new(Base::Any)),
+            "bytes" => return Base::Bytes,
+            "list"
+                if args.args.len() == 1 && infer_expr(&args.args[0], reg, env) == Base::Bytes =>
+            {
+                return Base::ListOf(Box::new(Base::Int))
+            }
             "QQ" | "Rational" | "rational" => return Base::Rational,
             "FiniteSet" | "set" => {
                 return Base::SetOf(Box::new(
@@ -3059,17 +4613,28 @@ fn infer_call(func: &Expr, args: &CallArgs, reg: &Registry, env: &TypeEnv) -> Ba
             }
             _ => {}
         }
+        // A local binding of the name wins at runtime, so neither an imported
+        // callable nor a quantity builtin answers for it then.
+        if !env.locals.contains_key(name) {
+            if let Some(signature) = reg.imported_fns.borrow().get(name) {
+                return infer_function_return(signature, args, reg, env);
+            }
+            if let Some(ty) = quantity_builtin_type(name, args) {
+                return ty;
+            }
+        }
         if let Some(signature) = crate::native_registry::builtin_member(name) {
             return native_call_return(signature, args, reg, env);
         }
     }
     if let ExprKind::Attr { obj, name } = &func.kind {
-        if let ExprKind::Name(namespace) = &obj.kind {
-            if namespace == "math" && reg.native_math.get() {
-                if let Some(signature) = crate::native_registry::math_member(name) {
-                    return native_call_return(signature, args, reg, env);
-                }
+        if let Some(NativeValue::Namespace(module)) = known_native_value(obj, env, reg) {
+            if let Some(signature) = crate::native_registry::namespace_member(module.label(), name)
+            {
+                return native_semantic_return(signature, None, args, reg, env);
             }
+        }
+        if let ExprKind::Name(namespace) = &obj.kind {
             if let Some(signature) = reg
                 .services
                 .get(namespace)
@@ -3083,31 +4648,9 @@ fn infer_call(func: &Expr, args: &CallArgs, reg: &Registry, env: &TypeEnv) -> Ba
                 }
             }
         }
-        if let Base::Tensor { element, rank } = infer_expr(obj, reg, env) {
-            if name == "map" {
-                let output = args
-                    .args
-                    .first()
-                    .map(|callback| match infer_expr(callback, reg, env) {
-                        Base::Function { ret, .. } => *ret,
-                        _ => Base::Any,
-                    })
-                    .unwrap_or(Base::Any);
-                return Base::Tensor {
-                    element: Box::new(output),
-                    rank,
-                };
-            }
-            // A reduction method reuses the registry row of its free-function
-            // spelling, so `t.sum()` and `sum(t)` answer with one rule. The
-            // receiver is the reduced tensor, so every positional argument is
-            // an extra operand.
-            return tensor_reduction_member(name)
-                .and_then(|signature| ReductionElement::of(signature.returns))
-                .and_then(|kind| {
-                    tensor_reduction_type(kind.apply(element), rank, args.args.len(), args)
-                })
-                .unwrap_or(Base::Any);
+        let receiver = infer_expr(obj, reg, env);
+        if let Some(result) = native_receiver_return(&receiver, name, args, reg, env) {
+            return result;
         }
     }
     match infer_expr(func, reg, env) {
@@ -3188,10 +4731,10 @@ impl ReductionElement {
     }
 
     /// Result element type for a tensor cell or list element of type `element`.
-    fn apply(self, element: Box<Base>) -> Base {
+    fn apply(self, element: Base) -> Base {
         match self {
-            Self::Input => *element,
-            Self::Exact => match *element {
+            Self::Input => element,
+            Self::Exact => match element {
                 Base::Int => Base::Rational,
                 element => element,
             },
@@ -3278,11 +4821,11 @@ fn native_call_return(
             // The reduced tensor is `args[0]`; anything after it is an extra
             // operand the runtime rejects, exactly as for the receiver form.
             let extra = args.args.len().saturating_sub(1);
-            tensor_reduction_type(kind.apply(element), rank, extra, args).unwrap_or(Base::Any)
+            tensor_reduction_type(kind.apply(*element), rank, extra, args).unwrap_or(Base::Any)
         }
         (Some(kind), input) if iterable_row => {
             match sequence_reduction_element(signature, &input, args, reg, env) {
-                Some(element) => kind.apply(Box::new(element)),
+                Some(element) => kind.apply(element),
                 None => native_return_from_input(signature.returns, input),
             }
         }
@@ -3451,6 +4994,13 @@ fn native_return_from_input(returns: crate::native_registry::ReturnKind, input: 
         ReturnKind::SymmetricEigenPair => Base::TupleOf(vec![vector(), matrix()]),
         ReturnKind::NumberPair => Base::TupleOf(vec![Base::Any, Base::Any]),
         ReturnKind::ExactIntPair => Base::TupleOf(vec![Base::Int, Base::Int]),
+        ReturnKind::QuantityPair => {
+            let quantity = match input {
+                Base::Quantity(dims) => Base::Quantity(dims),
+                _ => Base::Quantity(None),
+            };
+            Base::TupleOf(vec![quantity.clone(), quantity])
+        }
         ReturnKind::TopologySummary => Base::TupleOf(vec![
             Base::ListOf(Box::new(Base::Int)),
             Base::ListOf(Box::new(Base::Int)),
@@ -3467,6 +5017,7 @@ fn native_return_from_input(returns: crate::native_registry::ReturnKind, input: 
         | ReturnKind::ApproxVector
         | ReturnKind::LinearProgram
         | ReturnKind::OptimizationProgram => Base::Named(returns.display().into()),
+        ReturnKind::Domain("quantity") => Base::Quantity(None),
         ReturnKind::Domain(name) => Base::Named(name.into()),
         ReturnKind::FiniteSet => Base::FiniteSet,
     }
@@ -3718,15 +5269,27 @@ fn infer_equation_expr(expression: &MathExpr, env: &TypeEnv) -> Base {
                 },
                 _ => None,
             };
-            name.and_then(|name| crate::native_registry::equation_member(&name))
-                .map(|signature| {
-                    let input = args
-                        .first()
-                        .map(|argument| infer_equation_expr(argument, env))
-                        .unwrap_or(Base::Any);
-                    native_return_from_input(signature.returns, input)
-                })
-                .unwrap_or(Base::Any)
+            name.and_then(|name| {
+                crate::native_registry::equation_member(&name).map(|signature| (name, signature))
+            })
+            .map(|(name, signature)| {
+                let input = args
+                    .first()
+                    .map(|argument| infer_equation_expr(argument, env))
+                    .unwrap_or(Base::Any);
+                // `solve(matrix, rhs)` shares its name with symbolic
+                // `solve(expr, var)` (LANGUAGE §5 symbolic verbs). A first
+                // argument that is not matrix-shaped selects the symbolic verb,
+                // whose result this registry row does not describe, so the
+                // checker claims nothing about it.
+                if name == "solve"
+                    && !matches!(input, Base::Tensor { .. } | Base::ListOf(_) | Base::List)
+                {
+                    return Base::Any;
+                }
+                native_return_from_input(signature.returns, input)
+            })
+            .unwrap_or(Base::Any)
         }
         MathKind::List(items) => Base::ListOf(Box::new(Base::union(
             items.iter().map(|item| infer_equation_expr(item, env)),
@@ -3868,7 +5431,7 @@ fn check_equation_expr(expression: &MathExpr, out: &mut Vec<Finding>) {
                 return;
             }
             for (index, argument) in args.iter().enumerate() {
-                let domain = signature.param_domain(index);
+                let domain = signature.call_param_domain(index, args.len());
                 if equation_literal_outside_domain(domain, argument) {
                     out.push((
                         argument.span,
@@ -4069,6 +5632,24 @@ fn equation_literal_name(expression: &MathExpr) -> &'static str {
 fn check_expr(expression: &Expr, reg: &Registry, env: &TypeEnv, out: &mut Vec<Finding>) {
     match &expression.kind {
         ExprKind::Call { func, args } => {
+            if let ExprKind::Attr { obj, name } = &func.kind {
+                if matches!(infer_expr(obj, reg, env), Base::Named(task) if task.starts_with("Task["))
+                {
+                    if !matches!(name.as_str(), "join" | "cancel" | "status") {
+                        out.push((
+                            func.span,
+                            format!(
+                                "Task has no method `{name}`; use join() -> Result[T, TaskError]"
+                            ),
+                        ));
+                    } else if !args.args.is_empty() || !args.kwargs.is_empty() {
+                        out.push((
+                            expression.span,
+                            "Task methods take no arguments".to_string(),
+                        ));
+                    }
+                }
+            }
             check_expr(func, reg, env, out);
             for argument in &args.args {
                 check_expr(argument, reg, env, out);
@@ -4103,50 +5684,26 @@ fn check_expr(expression: &Expr, reg: &Registry, env: &TypeEnv, out: &mut Vec<Fi
         | ExprKind::Spawn(expr)
         | ExprKind::Spread(expr) => check_expr(expr, reg, env, out),
         ExprKind::Attr { obj, name } => {
-            if reg.native_math.get() {
-                if let ExprKind::Name(namespace) = &obj.kind {
-                    if namespace == "math" && crate::native_registry::math_member(name).is_none() {
-                        out.push((expression.span, unknown_math_member_message(name)));
-                    }
+            if let Some(NativeValue::Embedded(members)) = known_native_value(obj, env, reg) {
+                if !members.contains_key(name) {
+                    out.push((
+                        expression.span,
+                        format!("embedded module has no exported member `{name}`"),
+                    ));
                 }
             }
-            if reg.native_lean.get() {
-                if let ExprKind::Name(namespace) = &obj.kind {
-                    if namespace == "lean" && crate::native_registry::lean_member(name).is_none() {
-                        out.push((expression.span, format!("`lean` has no member `{name}`")));
-                    }
+            if let Some(NativeValue::Namespace(module)) = known_native_value(obj, env, reg) {
+                if crate::native_registry::namespace_member(module.label(), name).is_none() {
+                    let message = if module == crate::native_registry::NativeModule::Math {
+                        unknown_math_member_message(name)
+                    } else {
+                        format!("`{}` has no member `{name}`", module.label())
+                    };
+                    out.push((expression.span, message));
                 }
             }
-            if reg.native_smt.get() {
-                if let ExprKind::Name(namespace) = &obj.kind {
-                    if namespace == "smt" && crate::native_registry::smt_member(name).is_none() {
-                        out.push((expression.span, format!("`smt` has no member `{name}`")));
-                    }
-                }
-            }
-            if reg.native_cas.get() {
-                if let ExprKind::Name(namespace) = &obj.kind {
-                    if namespace == "cas" && crate::native_registry::cas_member(name).is_none() {
-                        out.push((expression.span, format!("`cas` has no member `{name}`")));
-                    }
-                }
-            }
-            if reg.native_latex.get() {
-                if let ExprKind::Name(namespace) = &obj.kind {
-                    if namespace == "latex" && crate::native_registry::latex_member(name).is_none()
-                    {
-                        out.push((expression.span, format!("`latex` has no member `{name}`")));
-                    }
-                }
-            }
-            if reg.native_python.get() {
-                if let ExprKind::Name(namespace) = &obj.kind {
-                    if namespace == "python"
-                        && crate::native_registry::python_member(name).is_none()
-                    {
-                        out.push((expression.span, format!("`python` has no member `{name}`")));
-                    }
-                }
+            if let Some(message) = unknown_member(obj, name, reg, env) {
+                out.push((expression.span, message));
             }
             check_expr(obj, reg, env, out);
         }
@@ -4162,7 +5719,8 @@ fn check_expr(expression: &Expr, reg: &Registry, env: &TypeEnv, out: &mut Vec<Fi
                 | Base::Tuple
                 | Base::TupleOf(_)
                 | Base::Tensor { .. }
-                | Base::Str => Some(Base::Int),
+                | Base::Str
+                | Base::Bytes => Some(Base::Int),
                 _ => None,
             };
             if let Some(expected) = expected {
@@ -4235,7 +5793,6 @@ fn check_expr(expression: &Expr, reg: &Registry, env: &TypeEnv, out: &mut Vec<Fi
             iterable,
             init,
             lambda,
-            by,
             opts,
             ..
         } => {
@@ -4244,11 +5801,10 @@ fn check_expr(expression: &Expr, reg: &Registry, env: &TypeEnv, out: &mut Vec<Fi
                 check_expr(init, reg, env, out);
             }
             check_expr(lambda, reg, env, out);
-            if let Some(by) = by {
-                check_expr(by, reg, env, out);
-            }
-            for (_, option) in opts {
-                check_expr(option, reg, env, out);
+            for (key, option) in opts {
+                if key != "on_error" {
+                    check_expr(option, reg, env, out);
+                }
             }
         }
         ExprKind::Comprehension {
@@ -4293,7 +5849,194 @@ fn check_expr(expression: &Expr, reg: &Registry, env: &TypeEnv, out: &mut Vec<Fi
     }
 }
 
+/// `obj.name` where `obj`'s static type is a struct or enum declared in view
+/// and `name` is none of its members — the runtime's `AttributeError`
+/// (`Interp::eval_attr`), reported before execution.
+///
+/// A struct's members are its fields and its methods (struct body, `impl`
+/// blocks, and the defaults of every trait it conforms to); an enum value's
+/// are `name` and its methods. Nothing is reported unless every source of
+/// members is in view: a receiver of unknown or erased type, a bare type name
+/// (`Color.red`, `Point.parse(...)` — the type, not an instance), or a type
+/// conforming to a trait declared out of view (an imported `std.*` trait can
+/// graft defaults the checker cannot see) is left to the runtime.
+fn unknown_member(obj: &Expr, name: &str, reg: &Registry, env: &TypeEnv) -> Option<String> {
+    if let ExprKind::Name(bare) = &obj.kind {
+        if env.get(bare) == Base::Any && reg.types.contains(bare) {
+            return None;
+        }
+    }
+    let receiver = infer_expr(obj, reg, env);
+    if receiver == Base::Bytes {
+        return (name != "decode")
+            .then(|| format!("`bytes` has no method `{name}`; its one method is `decode`"));
+    }
+    let Base::Named(type_name) = receiver else {
+        return None;
+    };
+    let mut members: BTreeSet<&str> = BTreeSet::new();
+    if let Some(fields) = reg
+        .structs
+        .get(&type_name)
+        .or_else(|| reg.suite_fields.get(&type_name))
+    {
+        members.extend(fields.iter().map(|field| field.name.as_str()));
+    } else if reg.enums.contains_key(&type_name) {
+        members.insert("name");
+    } else {
+        return None;
+    }
+    let mut owners = vec![type_name.clone()];
+    let mut queue: Vec<String> = reg
+        .conformances
+        .get(&type_name)
+        .cloned()
+        .unwrap_or_default();
+    while let Some(trait_name) = queue.pop() {
+        if owners.contains(&trait_name) {
+            continue;
+        }
+        if !reg.traits.contains(&trait_name) {
+            return None;
+        }
+        queue.extend(
+            reg.supertraits
+                .get(&trait_name)
+                .cloned()
+                .unwrap_or_default(),
+        );
+        owners.push(trait_name);
+    }
+    for owner in &owners {
+        if let Some(methods) = reg.methods.get(owner) {
+            members.extend(methods.keys().map(String::as_str));
+        }
+    }
+    if members.contains(name) {
+        return None;
+    }
+    let kind = if reg.structs.contains_key(&type_name) {
+        "struct"
+    } else if reg.suite_fields.contains_key(&type_name) {
+        "suite"
+    } else {
+        "enum"
+    };
+    let suggestion = crate::resolve::did_you_mean(name, members.iter().copied())
+        .map(|best| format!(" — did you mean `{best}`?"))
+        .unwrap_or_default();
+    Some(format!(
+        "{kind} `{type_name}` has no field or method `{name}`{suggestion}"
+    ))
+}
+
 fn check_call(func: &Expr, args: &CallArgs, env: &TypeEnv, reg: &Registry, out: &mut Vec<Finding>) {
+    if let Some(NativeValue::Source(source)) = known_native_value(func, env, reg) {
+        if let Some(signature) = source.signature(reg) {
+            let name = callable_name(func, env)
+                .map(|name| name.into_owned())
+                .unwrap_or_else(|| source.name.clone());
+            check_required_effects_from(
+                func.span,
+                &name,
+                &crate::effect_demand::required_effects(&crate::effect_demand::Callee::user_fn(
+                    signature.effects.as_ref(),
+                    signature.foreign,
+                )),
+                Some(std::rc::Rc::clone(&source)),
+                env,
+                out,
+            );
+            check_signature_call(&name, func.span, signature, args, env, reg, out);
+            return;
+        }
+    }
+    if let Some((owner, method, signature)) = known_bound_method(func, env, reg) {
+        let name = format!("{owner}.{method}");
+        check_required_effects(
+            func.span,
+            &name,
+            &crate::effect_demand::required_effects(&crate::effect_demand::Callee::user_fn(
+                signature.effects.as_ref(),
+                signature.foreign,
+            )),
+            env,
+            out,
+        );
+        check_signature_call(&name, func.span, signature, args, env, reg, out);
+        return;
+    }
+    if let Some(NativeValue::Callable(row, receiver)) = known_native_value(func, env, reg) {
+        let qualified = if row.name == "*" {
+            match &func.kind {
+                ExprKind::Attr { name, .. } => format!("{}.{}", row.module.label(), name),
+                ExprKind::Name(name) => name.clone(),
+                _ => row.qualified_name(),
+            }
+        } else {
+            row.qualified_name()
+        };
+        check_native_registry_call(func.span, &qualified, row, args, env, reg, out);
+        if let Some(receiver) = receiver.as_deref() {
+            if let Some(Some(dims)) = quantity_dims(receiver) {
+                check_quantity_method(func.span, dims, row.name, args, out);
+            }
+        } else if let ExprKind::Attr { obj, name } = &func.kind {
+            if let Some(Some(dims)) = quantity_dims(&infer_expr(obj, reg, env)) {
+                check_quantity_method(func.span, dims, name, args, out);
+            }
+        }
+        if row.module == crate::native_registry::NativeModule::Math {
+            check_quantity_math_call(row.name, args, env, reg, out);
+        }
+        if let Some(parameter) = row.callback_parameter() {
+            let callback = match parameter {
+                crate::native_registry::CallbackParameter::Positional(index) => {
+                    args.args.get(index)
+                }
+                crate::native_registry::CallbackParameter::Keyword(name) => args
+                    .kwargs
+                    .iter()
+                    .find(|(key, _)| key == name)
+                    .map(|(_, value)| value),
+            };
+            if let Some(callback) =
+                callback.filter(|callback| !matches!(callback.kind, ExprKind::Lit(Lit::NoneLit)))
+            {
+                let ty = infer_expr(callback, reg, env);
+                let demand = match &ty {
+                    Base::Function { effects, .. } => crate::effect_demand::required_effects(
+                        &crate::effect_demand::Callee::function_value(effects),
+                    ),
+                    _ => crate::effect_demand::required_effects(
+                        &crate::effect_demand::Callee::Dynamic,
+                    ),
+                };
+                check_required_effects(callback.span, "native callback", &demand, env, out);
+            }
+        }
+        return;
+    }
+    if let Some(name) = callable_name(func, env) {
+        if !env.locals.contains_key(name.as_ref()) {
+            if let Some(signature) = reg.imported_fns.borrow().get(name.as_ref()) {
+                check_required_effects(
+                    func.span,
+                    name.as_ref(),
+                    &crate::effect_demand::required_effects(
+                        &crate::effect_demand::Callee::user_fn(
+                            signature.effects.as_ref(),
+                            signature.foreign,
+                        ),
+                    ),
+                    env,
+                    out,
+                );
+                check_signature_call(name.as_ref(), func.span, signature, args, env, reg, out);
+                return;
+            }
+        }
+    }
     if let ExprKind::Attr { obj, name } = &func.kind {
         if let ExprKind::Name(service_name) = &obj.kind {
             if let Some(methods) = reg.services.get(service_name) {
@@ -4368,48 +6111,6 @@ fn check_call(func: &Expr, args: &CallArgs, env: &TypeEnv, reg: &Registry, out: 
                 out,
             );
         }
-        if reg.native_math.get() {
-            if let ExprKind::Name(namespace) = &obj.kind {
-                if namespace == "math" {
-                    check_native_math_call(func.span, name, args, env, reg, out);
-                }
-            }
-        }
-        if reg.native_lean.get() {
-            if let ExprKind::Name(namespace) = &obj.kind {
-                if namespace == "lean" {
-                    check_native_lean_call(func.span, name, args, env, reg, out);
-                }
-            }
-        }
-        if reg.native_smt.get() {
-            if let ExprKind::Name(namespace) = &obj.kind {
-                if namespace == "smt" {
-                    check_native_smt_call(func.span, name, args, env, reg, out);
-                }
-            }
-        }
-        if reg.native_cas.get() {
-            if let ExprKind::Name(namespace) = &obj.kind {
-                if namespace == "cas" {
-                    check_native_cas_call(func.span, name, args, env, reg, out);
-                }
-            }
-        }
-        if reg.native_latex.get() {
-            if let ExprKind::Name(namespace) = &obj.kind {
-                if namespace == "latex" {
-                    check_native_latex_call(func.span, name, args, env, reg, out);
-                }
-            }
-        }
-        if reg.native_python.get() {
-            if let ExprKind::Name(namespace) = &obj.kind {
-                if namespace == "python" {
-                    check_native_python_call(func.span, name, args, env, reg, out);
-                }
-            }
-        }
         if let ExprKind::Name(enum_name) = &obj.kind {
             if let Some(parameters) = reg.enum_payloads.get(&(enum_name.clone(), name.clone())) {
                 check_enum_constructor_call(
@@ -4423,6 +6124,9 @@ fn check_call(func: &Expr, args: &CallArgs, env: &TypeEnv, reg: &Registry, out: 
         // leaves it undetermined, which is what stops inference from reading an
         // unanalysed method as pure.
         if namespace.is_none() {
+            if let Some(Some(dims)) = quantity_dims(&infer_expr(obj, reg, env)) {
+                check_quantity_method(func.span, dims, name, args, out);
+            }
             check_method_effects(func.span, obj, name, env, reg, out);
         }
         return;
@@ -4430,45 +6134,6 @@ fn check_call(func: &Expr, args: &CallArgs, env: &TypeEnv, reg: &Registry, out: 
     let ExprKind::Name(name) = &func.kind else {
         return;
     };
-
-    if matches!(name.as_str(), "QQ" | "Rational" | "rational") {
-        if !matches!(args.args.len(), 1 | 2) || !args.kwargs.is_empty() {
-            out.push((
-                func.span,
-                format!("`{name}` expects one numeric value or two positional integer arguments"),
-            ));
-        }
-        for (index, argument) in args.args.iter().take(2).enumerate() {
-            let actual = infer_expr(argument, reg, env);
-            let accepted = if args.args.len() == 1 {
-                !actual.conflicts_with(&Base::Float)
-            } else {
-                matches!(&actual, Base::Int | Base::Any)
-            };
-            if !accepted {
-                out.push((
-                    argument.span,
-                    format!(
-                        "argument {} of `{name}` expects {}, got `{}`",
-                        index + 1,
-                        if args.args.len() == 1 {
-                            "a numeric value"
-                        } else {
-                            "`int`"
-                        },
-                        show(&actual)
-                    ),
-                ));
-            }
-        }
-        return;
-    }
-    if let Some(row) = crate::native_registry::builtin_member(name)
-        .filter(|_| crate::native_registry::is_statically_routed_builtin(name))
-    {
-        check_native_registry_call(func.span, name, row, args, env, reg, out);
-        return;
-    }
 
     if let Some(fields) = reg.structs.get(name) {
         if args.args.len() > fields.len() {
@@ -4538,10 +6203,22 @@ fn check_call(func: &Expr, args: &CallArgs, env: &TypeEnv, reg: &Registry, out: 
         }
         return;
     }
-    if reg.types.contains(name) {
+    if reg.suites.get(name) == Some(&SuiteKind::Component) && !env.locals.contains_key(name) {
+        out.push((
+            func.span,
+            format!("component `{name}` is constructor-free; use `inject {name}`"),
+        ));
         return;
     }
-    let Some(signature) = reg.fns.get(name) else {
+    if reg.types.contains(name) && !env.locals.contains_key(name) {
+        return;
+    }
+    let signature = if env.locals.contains_key(name) {
+        None
+    } else {
+        reg.function(name)
+    };
+    let Some(signature) = signature else {
         // Not a declared function. It is a free prelude builtin, a value of
         // function *type* (its demand is whatever that type's row says), or a
         // callee the checker cannot see at all. All three go through the demand
@@ -4581,6 +6258,18 @@ fn check_call(func: &Expr, args: &CallArgs, env: &TypeEnv, reg: &Registry, out: 
         out,
     );
 
+    check_signature_call(name, func.span, signature, args, env, reg, out);
+}
+
+fn check_signature_call(
+    name: &str,
+    span: sema_core::span::Span,
+    signature: &FnSig,
+    args: &CallArgs,
+    env: &TypeEnv,
+    reg: &Registry,
+    out: &mut Vec<Finding>,
+) {
     let has_varargs = signature
         .params
         .iter()
@@ -4602,7 +6291,7 @@ fn check_call(func: &Expr, args: &CallArgs, env: &TypeEnv, reg: &Registry, out: 
 
     if !has_varargs && positional > normal.len() {
         out.push((
-            func.span,
+            span,
             format!(
                 "`{name}` takes {} argument(s) but {positional} were given",
                 normal.len()
@@ -4661,7 +6350,7 @@ fn check_call(func: &Expr, args: &CallArgs, env: &TypeEnv, reg: &Registry, out: 
         .count();
     if supplied_required < required {
         out.push((
-            func.span,
+            span,
             format!(
                 "`{name}` needs {required} required argument(s) but {supplied_required} were supplied"
             ),
@@ -4669,17 +6358,29 @@ fn check_call(func: &Expr, args: &CallArgs, env: &TypeEnv, reg: &Registry, out: 
     }
 
     for (index, argument) in args.args.iter().enumerate() {
-        if let Some((_, expected, _, _)) = normal.get(index) {
+        if let Some((parameter, expected, _, _)) = normal.get(index) {
             check_call_argument(
                 argument,
                 expected,
                 env,
                 reg,
                 &mut substitutions,
-                &format!("argument {} of `{name}`", index + 1),
+                &argument_position(index, parameter, name, expected),
                 out,
             );
         }
+    }
+}
+
+/// `argument 2 of `f``, naming the parameter too when the slot states a
+/// dimension (`argument 1 (`d`) of `f``), so a dimension finding says which
+/// physical input was wrong.
+fn argument_position(index: usize, parameter: &str, function: &str, expected: &Base) -> String {
+    match expected {
+        Base::Quantity(Some(_)) => {
+            format!("argument {} (`{parameter}`) of `{function}`", index + 1)
+        }
+        _ => format!("argument {} of `{function}`", index + 1),
     }
 }
 
@@ -4793,7 +6494,9 @@ fn check_function_value_call(
     reg: &Registry,
     out: &mut Vec<Finding>,
 ) {
-    if args.args.len() != params.len() || !args.kwargs.is_empty() {
+    if !env.erased_bound_methods.contains(name)
+        && (args.args.len() != params.len() || !args.kwargs.is_empty())
+    {
         out.push((
             span,
             format!(
@@ -4843,14 +6546,15 @@ fn check_call_argument(
     }
     let expected = instantiate_type(expected, substitutions);
     if annotation_conflicts(&actual, &expected) {
-        findings.push((
-            argument.span,
-            format!(
+        let message = match dimension_conflict(&actual, &expected) {
+            Some((actual, expected)) => format!("{position} expects {expected}, got {actual}"),
+            None => format!(
                 "{position} expects `{}`, got `{}`",
                 show(&expected),
                 show(&actual)
             ),
-        ));
+        };
+        findings.push((argument.span, message));
     }
 }
 
@@ -5037,6 +6741,11 @@ fn check_binary_operands(
         OperatorMatch::None => {}
     }
 
+    if let Some(message) = quantity_operand_error(operator, &left_type, &right_type, right) {
+        out.push((left.span.merge(right.span), message));
+        return;
+    }
+
     if let OperandSupport::Rejected = binary_operand_support(reg, operator, &left_type, &right_type)
     {
         out.push((
@@ -5208,6 +6917,7 @@ impl OperandRule {
                     || matches!(
                         (left, right),
                         (Base::Str, Base::Str)
+                            | (Base::Bytes, Base::Bytes)
                             | (Base::List | Base::ListOf(_), Base::List | Base::ListOf(_))
                             | (
                                 Base::Tuple | Base::TupleOf(_),
@@ -5246,7 +6956,8 @@ fn resolved(reg: &Registry, ty: &Base) -> bool {
         | Base::Trait(_)
         | Base::TraitList(_)
         | Base::TypeVar { .. }
-        | Base::Function { .. } => false,
+        | Base::Function { .. }
+        | Base::Quantity(_) => false,
         Base::Named(name) => reg.structs.contains_key(name) || reg.enums.contains_key(name),
         // A union is only as resolved as its least-known member.
         Base::Union(members) => members.iter().all(|member| resolved(reg, member)),
@@ -5386,6 +7097,7 @@ fn container(ty: &Base) -> bool {
                 | Base::FiniteSet
                 | Base::SetOf(_)
                 | Base::Str
+                | Base::Bytes
         )
     })
 }
@@ -5556,90 +7268,6 @@ fn unknown_math_member_message(attr: &str) -> String {
     }
 }
 
-/// Validate a call to a KNOWN `math.` member against its registry row.
-fn check_native_math_call(
-    span: sema_core::span::Span,
-    attr: &str,
-    args: &CallArgs,
-    env: &TypeEnv,
-    reg: &Registry,
-    out: &mut Vec<Finding>,
-) {
-    let Some(row) = crate::native_registry::math_member(attr) else {
-        return;
-    };
-    check_native_registry_call(span, &format!("math.{attr}"), row, args, env, reg, out);
-}
-
-fn check_native_lean_call(
-    span: sema_core::span::Span,
-    attr: &str,
-    args: &CallArgs,
-    env: &TypeEnv,
-    reg: &Registry,
-    out: &mut Vec<Finding>,
-) {
-    let Some(row) = crate::native_registry::lean_member(attr) else {
-        return;
-    };
-    check_native_registry_call(span, &format!("lean.{attr}"), row, args, env, reg, out);
-}
-
-fn check_native_smt_call(
-    span: sema_core::span::Span,
-    attr: &str,
-    args: &CallArgs,
-    env: &TypeEnv,
-    reg: &Registry,
-    out: &mut Vec<Finding>,
-) {
-    let Some(row) = crate::native_registry::smt_member(attr) else {
-        return;
-    };
-    check_native_registry_call(span, &format!("smt.{attr}"), row, args, env, reg, out);
-}
-fn check_native_cas_call(
-    span: sema_core::span::Span,
-    attr: &str,
-    args: &CallArgs,
-    env: &TypeEnv,
-    reg: &Registry,
-    out: &mut Vec<Finding>,
-) {
-    let Some(row) = crate::native_registry::cas_member(attr) else {
-        return;
-    };
-    check_native_registry_call(span, &format!("cas.{attr}"), row, args, env, reg, out);
-}
-
-fn check_native_latex_call(
-    span: sema_core::span::Span,
-    attr: &str,
-    args: &CallArgs,
-    env: &TypeEnv,
-    reg: &Registry,
-    out: &mut Vec<Finding>,
-) {
-    let Some(row) = crate::native_registry::latex_member(attr) else {
-        return;
-    };
-    check_native_registry_call(span, &format!("latex.{attr}"), row, args, env, reg, out);
-}
-
-fn check_native_python_call(
-    span: sema_core::span::Span,
-    attr: &str,
-    args: &CallArgs,
-    env: &TypeEnv,
-    reg: &Registry,
-    out: &mut Vec<Finding>,
-) {
-    let Some(row) = crate::native_registry::python_member(attr) else {
-        return;
-    };
-    check_native_registry_call(span, &format!("python.{attr}"), row, args, env, reg, out);
-}
-
 fn check_native_registry_call(
     span: sema_core::span::Span,
     qualified: &str,
@@ -5664,41 +7292,29 @@ fn check_native_registry_call(
         env,
         out,
     );
-    if !row.accepts_positional(args.args.len()) {
+    if let Err(message) = row.validate_arguments(
+        args.args.len(),
+        args.kwargs.iter().map(|(name, _)| name.as_str()),
+    ) {
+        let detail = message
+            .split_once(' ')
+            .map(|(_, detail)| detail)
+            .unwrap_or(&message);
         out.push((
             span,
-            format!(
-                "`{qualified}` expects {}, got {} — signature: `{}`",
-                row.arity_phrase(),
-                args.args.len(),
-                row.signature()
-            ),
+            format!("`{qualified}` {detail} — signature: `{}`", row.signature()),
         ));
-    }
-    for (keyword, argument) in &args.kwargs {
-        if !row.accepts_keyword(keyword) {
-            let message = match row.keywords {
-                registry::KeywordPolicy::Rejected => {
-                    format!("`{qualified}` does not accept keyword arguments")
-                }
-                registry::KeywordPolicy::Only(allowed) => format!(
-                    "`{qualified}` accepts only the `{}` keyword, got `{keyword}`",
-                    allowed.join("`/`")
-                ),
-                registry::KeywordPolicy::Any => unreachable!("any keyword is accepted"),
-            };
-            out.push((argument.span, message));
-        }
     }
     for (index, argument) in args.args.iter().enumerate() {
         let actual = infer_expr(argument, reg, env);
-        if literal_outside_domain(row.param_domain(index), &actual) {
+        let domain = row.call_param_domain(index, args.args.len());
+        if literal_outside_domain(domain, &actual) {
             out.push((
                 argument.span,
                 format!(
                     "argument {} of `{qualified}` expects {}, got `{}`",
                     index + 1,
-                    domain_expectation(row.param_domain(index)),
+                    domain_expectation(domain),
                     show(&actual)
                 ),
             ));
@@ -5713,7 +7329,12 @@ fn literal_outside_domain(domain: crate::native_registry::ArgDomain, base: &Base
     use crate::native_registry::ArgDomain;
     if matches!(
         base,
-        Base::Any | Base::Named(_) | Base::Trait(_) | Base::TraitList(_) | Base::TypeVar { .. }
+        Base::Any
+            | Base::Named(_)
+            | Base::Quantity(_)
+            | Base::Trait(_)
+            | Base::TraitList(_)
+            | Base::TypeVar { .. }
     ) {
         return false;
     }
@@ -6014,20 +7635,29 @@ mod tests {
         }
     }
 
-    /// A tensor reduction is the single-operand call shape. The runtime raises
-    /// `TypeError` for `min(t, u)`, `t.min(u)`, `sum(t, 1.0)` and `t.sum(1.0)`
-    /// alike, so neither spelling may claim a scalar there; both stop
-    /// narrowing instead.
+    /// Free reductions with otherwise-admitted scalar overloads conservatively
+    /// stop scalar narrowing. Bound Tensor signatures reject excess args.
     #[test]
-    fn tensor_reductions_need_the_single_operand_call_shape() {
-        for expression in ["min(t, u)", "t.min(u)", "sum(t, 1.0)", "t.sum(1.0)"] {
-            let source = format!(
-                "def probe() -> str !{{}}:\n    t = tensor([1.0, 2.0])\n    u = tensor([3.0, 4.0])\n    return {expression}\n"
-            );
-            let findings = messages(&source);
+    fn tensor_reductions_reject_known_invalid_arity_without_false_scalar_narrowing() {
+        let prefix =
+            "def probe() -> str !{}:\n    t = tensor([1.0, 2.0])\n    u = tensor([3.0, 4.0])\n";
+        for expression in ["min(t, u)", "sum(t, 1.0)"] {
+            assert!(messages(&format!("{prefix}    return {expression}\n")).is_empty());
+        }
+        for (expression, expected) in [
+            ("t.min(u)", "`Tensor.min` expects no arguments"),
+            ("t.sum(1.0)", "`Tensor.sum` expects no arguments"),
+        ] {
+            let findings = messages(&format!("{prefix}    return {expression}\n"));
             assert!(
-                findings.is_empty(),
-                "`{expression}` is not a reduction call shape, got {findings:?}"
+                findings.iter().any(|message| message.contains(expected)),
+                "{expression}: {findings:?}"
+            );
+            assert!(
+                !findings
+                    .iter()
+                    .any(|message| message.contains("returns `float`")),
+                "{expression}: {findings:?}"
             );
         }
     }
@@ -6039,15 +7669,14 @@ mod tests {
         let constructor_messages = messages(
             "def bad() -> QQ !{}:\n    x = QQ()\n    y = Rational(1.0, 2)\n    z = rational(\"1/2\")\n    return \"not rational\"\n",
         );
-        assert!(constructor_messages
-            .iter()
-            .any(|message| message.contains("one numeric value or two")));
+        assert!(constructor_messages.iter().any(|message| message
+            .contains("`QQ` expects one or two arguments, got 0 positional arguments")));
         assert!(constructor_messages
             .iter()
             .any(|message| message.contains("expects `int`, got `float`")));
         assert!(constructor_messages
             .iter()
-            .any(|message| message.contains("expects a numeric value, got `str`")));
+            .any(|message| message.contains("expects a number, got `str`")));
         assert!(constructor_messages
             .iter()
             .any(|message| message.contains("return type is `rational`")));
@@ -6079,19 +7708,22 @@ mod tests {
     fn keyword_arguments_are_resolved_by_name_and_type() {
         let prefix = "def identity(value: QQ) -> QQ !{}:\n    return value\n\n";
         let findings = messages(&format!(
-            "{prefix}def main() -> any !{{}}:\n    a = identity(value=0.5)\n    b = identity(typo=QQ(1, 2))\n    c = identity(QQ(1, 2), value=QQ(1, 3))\n    return identity(value=QQ(1, 2), value=QQ(1, 3))\n"
+            "{prefix}def main() -> any !{{}}:\n    a = identity(value=0.5)\n    b = identity(typo=QQ(1, 2))\n    c = identity(QQ(1, 2), value=QQ(1, 3))\n    return None\n"
         ));
         for expected in [
             "argument `value` of `identity` expects `rational`, got `float`",
             "`identity` has no keyword parameter `typo`",
             "`identity` got multiple values for argument `value`",
-            "`identity` received keyword `value` more than once",
         ] {
             assert!(
                 findings.iter().any(|message| message.contains(expected)),
                 "missing {expected:?} in {findings:?}"
             );
         }
+        let duplicate = sema_core::parser::parse(&format!(
+            "{prefix}def main() -> any !{{}}:\n    return identity(value=QQ(1, 2), value=QQ(1, 3))\n"
+        )).unwrap_err();
+        assert_eq!(duplicate.message, "duplicate keyword argument `value`");
     }
 
     #[test]
@@ -6105,10 +7737,10 @@ mod tests {
             "def main() -> any !{}:\n    a = modint(1)\n    b = Modular(1, 7, 9)\n    c = modint(1, modulus=7)\n    d = Modular(value=1, modulus=7)\n    return Modular(\"1\", 7)\n",
         );
         for expected in [
-            "`modint` expects exactly two arguments, got 1 — signature: `modint(value, modulus) -> modint`",
-            "`Modular` expects exactly two arguments, got 3 — signature: `Modular(value, modulus) -> modint`",
-            "`modint` does not accept keyword arguments",
-            "`Modular` does not accept keyword arguments",
+            "`modint` expects exactly two arguments, got 1 positional arguments — signature: `modint(value, modulus) -> modint`",
+            "`Modular` expects exactly two arguments, got 3 positional arguments — signature: `Modular(value, modulus) -> modint`",
+            "`modint` does not accept keyword `modulus`",
+            "`Modular` does not accept keyword `value`",
             "argument 1 of `Modular` expects `int`, got `str`",
         ] {
             assert!(
@@ -6133,7 +7765,7 @@ mod tests {
             "`dimension_check` expects exactly two arguments, got 1",
             "argument 1 of `unit_prefix` expects `str`, got `int`",
             "argument 1 of `physical_constant` expects `str`, got `int`",
-            "`simplify_unit` does not accept keyword arguments",
+            "`simplify_unit` does not accept keyword `value`",
         ] {
             assert!(
                 findings.iter().any(|message| message.contains(expected)),
@@ -6149,8 +7781,8 @@ mod tests {
         );
         for expected in [
             "`math` has no member `tna` — did you mean `math.tan`?",
-            "`math.atan2` expects exactly two arguments, got 1 — signature: `math.atan2(y, x) -> float | Tensor`",
-            "`math.sqrt` does not accept keyword arguments",
+            "`math.atan2` expects exactly two arguments, got 1 positional arguments — signature: `math.atan2(y, x) -> float | Tensor`",
+            "`math.sqrt` does not accept keyword `precision`",
             "`math.pi` is a constant, not a function",
             "argument 1 of `math.factorial` expects `int`, got `str`",
         ] {
@@ -6266,7 +7898,7 @@ mod tests {
             "`latex` has no member `rendr`",
             "`latex.render` expects exactly one argument, got 0",
             "argument 1 of `latex.render` expects `str`, got `int`",
-            "`latex.render` does not accept keyword arguments",
+            "`latex.render` does not accept keyword `pretty`",
             "`latex.of` expects exactly one argument, got 0",
         ] {
             assert!(
@@ -6294,7 +7926,7 @@ mod tests {
         for expected in [
             "`python` has no member `missing`",
             "`python.import` expects exactly one argument, got 0",
-            "`python.import` does not accept keyword arguments",
+            "`python.import` does not accept keyword `other`",
             "argument 3 of `python.call` expects `list`, got `int`",
         ] {
             assert!(
@@ -7298,4 +8930,231 @@ mod tests {
             "tensor[float, rank=1]"
         );
     }
+}
+
+/// Native completion uses the checker's lexical facts and the same registry.
+/// Unknown/dynamic values return no native namespace rather than guessing from
+/// a spelling that a parameter or local binding may shadow.
+pub struct MemberCompletion {
+    pub name: String,
+    pub detail: String,
+    pub documentation: String,
+    pub constant: bool,
+}
+impl MemberCompletion {
+    fn native(row: &crate::native_registry::NativeSignature) -> Self {
+        Self {
+            name: if row.name == "*" {
+                row.example
+                    .split('(')
+                    .next()
+                    .unwrap_or(row.name)
+                    .rsplit('.')
+                    .next()
+                    .unwrap_or(row.name)
+                    .to_string()
+            } else {
+                row.name.to_string()
+            },
+            detail: row.signature(),
+            documentation: row.doc.to_string(),
+            constant: row.kind == crate::native_registry::MemberKind::Constant,
+        }
+    }
+}
+
+pub(crate) fn native_completion_members(
+    module: &Module,
+    imports: &ImportedNames,
+    offset: u32,
+    name: &str,
+) -> Option<Vec<MemberCompletion>> {
+    fn parameters(params: &[Param], reg: &Registry, env: &mut TypeEnv) {
+        for param in params {
+            env.set(
+                param.name.clone(),
+                param
+                    .ty
+                    .as_ref()
+                    .map(|ty| base_of(ty, &reg.types, &reg.traits))
+                    .unwrap_or(Base::Any),
+            );
+        }
+    }
+    fn contains(body: &Block, offset: u32) -> bool {
+        body.first()
+            .zip(body.last())
+            .is_some_and(|(first, last)| first.span.start <= offset && offset <= last.span.end)
+    }
+    fn prefix(body: &Block, offset: u32, reg: &Registry, mut env: TypeEnv) -> TypeEnv {
+        for statement in body {
+            if statement.span.end <= offset {
+                check_stmt(statement, reg, None, &mut env, &mut Vec::new());
+                continue;
+            }
+            if statement.span.start > offset {
+                break;
+            }
+            match &statement.kind {
+                StmtKind::Def(def) => {
+                    parameters(&def.params, reg, &mut env);
+                    return prefix(&def.body, offset, reg, env);
+                }
+                StmtKind::If { arms, else_ } => {
+                    if let Some(body) = arms
+                        .iter()
+                        .map(|(_, body)| body)
+                        .chain(else_.iter())
+                        .find(|body| contains(body, offset))
+                    {
+                        return prefix(body, offset, reg, env);
+                    }
+                }
+                StmtKind::While { body, .. } | StmtKind::LoopUntil { body, .. } => {
+                    return prefix(body, offset, reg, env)
+                }
+                StmtKind::For { pattern, body, .. } => {
+                    bind_pattern(pattern, Base::Any, reg, &mut env);
+                    return prefix(body, offset, reg, env);
+                }
+                StmtKind::Match { arms, .. } => {
+                    if let Some(arm) = arms.iter().find(|arm| contains(&arm.body, offset)) {
+                        bind_pattern(&arm.pattern, Base::Any, reg, &mut env);
+                        return prefix(&arm.body, offset, reg, env);
+                    }
+                }
+                StmtKind::With { head, body } => {
+                    match head {
+                        WithHead::Bind { name, value } => {
+                            let native = capture_native_value(value, &env, reg);
+                            let name = name.join(".");
+                            env.set(name.clone(), infer_expr(value, reg, &env));
+                            if let Some(native) = native {
+                                env.native_values.insert(name, native);
+                            }
+                        }
+                        WithHead::Expr {
+                            value,
+                            as_: Some(name),
+                        } => env.set(name.clone(), infer_expr(value, reg, &env)),
+                        _ => {}
+                    }
+                    return prefix(body, offset, reg, env);
+                }
+                StmtKind::Expect {
+                    head,
+                    body,
+                    excepts,
+                } => {
+                    if contains(body, offset) {
+                        if let ExpectHead::Bind { name, .. } = head {
+                            env.set(name.clone(), Base::Any);
+                        }
+                        return prefix(body, offset, reg, env);
+                    }
+                    if let Some(arm) = excepts.iter().find(|arm| contains(&arm.body, offset)) {
+                        if let Some(name) = &arm.as_ {
+                            env.set(name.clone(), Base::Any);
+                        }
+                        return prefix(&arm.body, offset, reg, env);
+                    }
+                }
+                StmtKind::Directive {
+                    body: Some(body), ..
+                } => return prefix(body, offset, reg, env),
+                _ => {}
+            }
+            break;
+        }
+        env
+    }
+    let mut reg = build_registry(&[module]);
+    for origin in imports.values() {
+        origin.register_functions(&mut reg);
+    }
+    activate_module_context(&reg, module);
+    let imported = ImportedTypes::resolve_functions(Some(imports), &reg);
+    imported.install(&reg);
+    let mut env = imported.env();
+    for declaration in &module.decls {
+        match &declaration.kind {
+            DeclKind::Stmt(statement) => {
+                check_stmt(statement, &reg, None, &mut env, &mut Vec::new())
+            }
+            DeclKind::Model { name, .. } => env.set(name.clone(), Base::Named("Model".to_string())),
+            _ => {}
+        }
+    }
+    for declaration in &module.decls {
+        if declaration.span.start <= offset && offset <= declaration.span.end {
+            match &declaration.kind {
+                DeclKind::Def(def) | DeclKind::Provide(def, _) => {
+                    parameters(&def.params, &reg, &mut env);
+                    env = prefix(&def.body, offset, &reg, env);
+                }
+                DeclKind::Agent(agent) => {
+                    parameters(&agent.callable.params, &reg, &mut env);
+                    env = prefix(&agent.callable.body, offset, &reg, env);
+                }
+                DeclKind::Circuit(circuit) => {
+                    parameters(&circuit.callable.params, &reg, &mut env);
+                    env = prefix(&circuit.callable.body, offset, &reg, env);
+                }
+                DeclKind::Test { body, .. } => env = prefix(body, offset, &reg, env),
+                DeclKind::Suite(suite) => env = prefix(&suite.body, offset, &reg, env),
+                DeclKind::Bridge(bridge) => {
+                    if !contains(&bridge.items, offset) {
+                        return None;
+                    }
+                    env = prefix(&bridge.items, offset, &reg, env);
+                }
+                _ => {}
+            }
+            break;
+        }
+    }
+    let value = Expr {
+        span: sema_core::span::Span::dummy(),
+        kind: ExprKind::Name(name.to_string()),
+    };
+    match known_native_value(&value, &env, &reg) {
+        Some(NativeValue::Namespace(module)) => return Some(crate::native_registry::members(module).map(MemberCompletion::native).collect()),
+        Some(NativeValue::Embedded(members)) => return Some(members.iter().map(|(name, value)| match value {
+            Some(NativeValue::Callable(row, _)) => MemberCompletion::native(row),
+            Some(NativeValue::Source(source)) if source.signature(&reg).is_some() => {
+                let signature = source.signature(&reg).expect("registered source callable");
+                MemberCompletion {
+                name: name.clone(),
+                detail: format!("{}({}) -> {} !{{{}}}", name,
+                    signature.params.iter().map(|(name, ty, default, _)| format!("{name}: {}{}", show(ty), if *default { " = …" } else { "" })).collect::<Vec<_>>().join(", "),
+                    show(&signature.ret), signature.effects.as_ref().map(|row| row.iter().cloned().collect::<Vec<_>>().join(", ")).unwrap_or_else(|| "?".into())),
+                documentation: "Source-defined wrapper; its declared keyword and default-argument rules apply.".into(), constant: false,
+                }
+            },
+            _ => MemberCompletion { name: name.clone(), detail: "module export".into(), documentation: String::new(), constant: false },
+        }).collect()),
+        _ => {}
+    }
+    let ty = infer_expr(&value, &reg, &env);
+    let receiver = match &ty {
+        Base::Str => "str",
+        Base::Bytes => "bytes",
+        Base::List | Base::ListOf(_) => "list",
+        Base::Dict | Base::DictOf(_, _) => "dict",
+        Base::Tensor { .. } => "Tensor",
+        Base::Quantity(_) => "Quantity",
+        Base::Named(name) if name.starts_with("Task[") => "Task",
+        Base::Named(name) if !reg.structs.contains_key(name) => name,
+        _ => return None,
+    };
+    crate::native_registry::modules()
+        .find(|module| {
+            matches!(module,
+        crate::native_registry::NativeModule::Receiver(_) if module.label() == receiver)
+        })
+        .map(|module| {
+            crate::native_registry::members(module)
+                .map(MemberCompletion::native)
+                .collect()
+        })
 }

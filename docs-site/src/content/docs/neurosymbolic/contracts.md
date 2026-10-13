@@ -22,7 +22,9 @@ Signature-position contract clauses are part of the function's **public interfac
 they are the cache key of Sema's incremental-verification economy, so a later
 `ensure` change is a signature diff, not a silent shift.
 
-```sema
+**Non-runnable sketch.** Contract-shape sketch, not runnable: the normalization algorithm and Money domain type are omitted. The ellipsis is intentionally not Sema source; the complete mean_floor program below has an actual implementation.
+
+```text
 def normalize(scores: list[f32]) -> list[f32]:
     require len(scores) > 0
     ensure  all(0.0 <= s <= 1.0 for s in result)          # fatal, sound check
@@ -72,12 +74,19 @@ inside `test` blocks — see [/neurosymbolic/verification/](/neurosymbolic/verif
 
 ### There is no `assert`
 
-The Python `assert` is a **reserved, rejected token** with a machine-applicable
-fix-it to `ensure`/`check`. Python's `assert` strips under optimization and unwinds
+The Python `assert` is a **reserved, rejected token**: it is a parse error whose
+fix-it names `ensure`/`check`. Python's `assert` strips under optimization and unwinds
 the stack, so a partly-compatible alias would train authors — and models emitting
 Sema — into the wrong semantics. The compiler teaches the right spelling instead: an
-`assert` in Sema source is a check-time error pointing you at `ensure` (sound,
-blocking) or `check` (graded, non-blocking).
+`assert` statement fails `sema check` and `sema run` alike, pointing you at `ensure`
+(sound, blocking — raises `ContractViolation`) or `check` (graded, non-blocking).
+
+**Non-runnable sketch.** Non-runnable diagram or explanatory notation.
+
+```text
+`assert` is reserved and not a Sema statement: use `ensure <cond>` for a hard
+contract (raises ContractViolation) or `check <cond>` for a soft monitored check
+```
 
 ## Soft contracts — `check` and `check semantics(...)`
 
@@ -96,22 +105,11 @@ verified* but not enforced as a blocking gate. This corpus example layers two so
 semantic checks over a generated `Book`, against two different `verifier`-role
 judges:
 
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/semantic-library/src/operators.sema`](https://github.com/Xpitfire/sema/blob/main/examples/semantic-library/src/operators.sema#L17-L18); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements. The consumer-fixture profile uses explicit provenance edits; these model operators require the separately admitted model profile and judges.
+
 ```sema
-check semantics(
-    "every substantive claim from paper is present in result with appropriate citation",
-    paper,
-    result,
-    judge=claim_judge,
-    alpha=0.01,
-)
-check semantics(
-    "result preserves the book's existing unrelated claims and remains coherent",
-    book,
-    paper,
-    result,
-    judge=coherence_judge,
-    alpha=0.01,
-)
+    check semantics("every substantive incoming claim is grounded in result with its citation", paper, result, judge=claim_judge, alpha=0.01)
+    check semantics("result preserves unrelated book content and remains coherent", book, paper, result, judge=coherence_judge, alpha=0.01)
 ```
 
 ## Semantic assertions — the hard/soft split for meaning
@@ -160,14 +158,17 @@ row; no floats, no `while`, no recursion — with partiality discharged by `requ
 facts: `require len(xs) > 0` licenses `// len(xs)`, index-bound facts license
 `xs[i]`, `require k in d` licenses `d[k]`.
 
+**Complete executable project — [`neurosymbolic-contracts-4`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+
 ```sema
 def mean_floor(xs: list[int]) -> int !{}:
     require len(xs) > 0      # domain refinement — licenses // len(xs)
     ensure total             # verified claim, statically discharged
     return sum(xs) // len(xs)
 
-def main() -> int !{}:
-    return mean_floor([3, 4, 8])   # 5
+def main() -> None !{observe.record}:
+    ensure mean_floor([3, 4, 8]) == 5
+    print(mean_floor([3, 4, 8]))
 ```
 
 What `total` does **not** claim, stated exactly:
@@ -212,7 +213,7 @@ verification time. Full detail: [/neurosymbolic/verification/](/neurosymbolic/ve
 
 ## How it is checked
 
-- `sema check` validates contract clauses, rejects `assert` with a fix-it, and errors
+- `sema check` validates contract clauses, rejects `assert` (a parse error) with a fix-it, and errors
   on an uncalibrated hard semantic assertion or an α-budget overrun.
 - `sema assure <project> [silver|gold]` fuzzes `ensure` postconditions and reports
   counterexamples; `check` evidence feeds amber verdicts; `gold` mutation-tests to

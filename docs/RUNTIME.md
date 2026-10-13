@@ -152,6 +152,18 @@ LLVM on the same IR) is a differential-testing CI obligation. Admission for stag
 not a backend at all — it is the resident P1 query engine doing its normal incremental
 check on the candidate.
 
+**Native equation kernels (implemented, LANGUAGE §5.28 "Native kernels", D159).** The first
+Cranelift tier that ships: `crates/sema-kernel` lowers kernel-able f64-lane equations to a typed
+straight-line IR and JIT-compiles them (Cranelift 0.136; one process-wide `JITModule`, code cached
+by IR semantic hash, never freed). Tier selection is `SEMA_KERNEL_BACKEND` = `auto` | `jit` |
+`interp` (the IR interpreter is an explicit backend or the unsupported-ISA backend, never a
+fallback for a failed compile). The tier is unobservable: compiled, IR-interpreted, and
+equation-interpreted results are bit-identical by construction (same IEEE operations and order,
+same literal reading, same Rust function pointers for library calls) and by differential test.
+Sema equation calls and `ode`/`dae`/`orbit`/`Fix`/`nonlinear_program` callbacks use the kernel
+transparently; native engines (`sema-physics`) call `Kernel::scalar_fn`/`rhs_fn` from rayon
+threads.
+
 **Rejected alternatives.** LLVM-only (order-of-magnitude slower repair/REPL loop, violating the
 uv-lesson "compile speed is existential" — [./research/12-syntax-dx.md](./research/12-syntax-dx.md));
 Cranelift-only (no mid-level opts, restricted types, fewer targets — fails BRIEF §4 "close to metal");
@@ -264,6 +276,21 @@ to the engines. GPU has no cgroup equivalent, so **VRAM governance is Sema's own
 all APIs** — this is a load-bearing reason the residency manager is first-party, not engine-default
 ([./research/06-runtime-substrate.md](./research/06-runtime-substrate.md) §5.4).
 
+### 2.7 Physics engines (`import physics`, D160)
+
+Native simulation engines (`crates/sema-physics`; normative reference `docs/PHYSICS.md`) run
+beside the interpreter. A Sema handle owns a `Runner`: the `Send` engine behind a mutex, a
+command queue, a journal, and a double-buffered published state. The interpreter thread
+validates every mutation and queues it; the engine applies it between steps and journals
+the simulated time and step. `run(rate)` starts one driver thread per engine that advances
+whole steps to track `rate × wall time` in ~4 ms chunks and republishes at most every 10 ms;
+`snapshot` and the other readers clone the published `Arc` and never wait for the step in
+flight. Network sweeps run on a process-wide persistent lock-step pool
+(`SEMA_PHYSICS_THREADS`, default min(available parallelism, 8)) whose workers spin ~200 µs
+between sweeps and then park; field sweeps use rayon. Partitions are fixed and write
+disjoint data and every reduction is sequential, so engine results do not depend on the
+thread count. Dropping a handle stops its driver thread.
+
 ---
 
 ## 3. The embedding engine: always-on service with a static fast path
@@ -330,8 +357,7 @@ if semantics("this output describes a valid SQL migration", out, alpha=0.01):
 ### 4.1 Lanes and budgets — declared in the language, enforced by the runtime
 
 **Decision (RT-9).** Work is pipelines of actor stages connected by **bounded queues** in three
-declared lane classes — identifiers `rt`, `near_rt`, `best_effort`, the same names `worker`
-profiles use (LANGUAGE.md §5.17) — adopted from AION Core
+declared lane classes — identifiers `rt`, `near_rt`, `best_effort` — adopted from AION Core
 ([./research/02-aion-os.md](./research/02-aion-os.md) §2.3, R-G):
 
 | Lane | Discipline | Examples |
@@ -355,22 +381,21 @@ depth/age, PSI, memory-bandwidth counters (AION's "MemScheduler" insight: decode
 ≳ (W_eff / B_mem) · N_tok, so background compaction is throttled when it steals bandwidth from an
 interactive decode), and per-context declared budgets.
 
-Budgets are **declarable on functions/blocks and typed on failure**: dimensions are the canonical
-set `tokens`, `time`, `deadline`, `model_calls`, `vram`, `kv` (LANGUAGE.md §5.5), durations are
-quoted duration literals, and exhausting a budget yields a typed `BudgetExceeded` failure value —
+Budgets are **declarable on constructs/blocks and typed on failure**: the keys are the one
+vocabulary `model_calls`, `tokens`, `agent_calls`, `spawn_depth`, `time` (LANGUAGE.md §5.54
+Budgets), durations are quantity literals (`50ms`, §5.55), and exhausting a budget yields a typed
+`BudgetExceeded{dimension, limit, spent}` failure value, raised before the operation —
 Sema has no raise; it is handled with `expect`/`?` like any typed failure (LANGUAGE.md §5.20) —
-mirroring AION's typed denials. Illustrative:
+mirroring AION's typed denials. Concurrency is not declared in source: there are no `worker`
+profiles and no `parallel … by <profile>` (D153); the agent fan-out is sized by the
+`[scheduler]` table of `sema.toml` (`max_agent_parallel`). Illustrative:
 
 ```sema
-worker InteractiveSummaries:
-    lane near_rt                                     # scheduler lane class (table above)
-    budget deadline="50ms"
-
 simulate def summarize(doc: Document) -> Summary by models.writer:
     sem "Concise factual summary; no speculation"    # descriptor conditions the distribution
-    budget vram="512MB", kv=65536, model_calls=3
+    budget tokens=512, model_calls=3, time=50ms
 
-summaries = parallel docs map d => summarize(d) by InteractiveSummaries
+summaries = parallel docs map d => summarize(d)
 ```
 
 ### 4.2 Over-subscription behavior
@@ -628,10 +653,9 @@ journal as digests with a pinned source, never inline); `StreamClosed` records t
 terminal status — ended, cancelled, or the terminal `Err` the terminator law requires.
 Under the debug profile, dropped elements additionally journal sampled digests, which is
 what `sema debug why <digest>` joins against (§6.4). Replay re-issues pulls in journal
-order against pinned sources or recorded digests, so a generator, a `parallel stream`
-stage, and a wire stream all replay deterministically; a `stream def`'s effects journal in
-pull order under the consumer's span, which is what makes D39's answer to LANGUAGE Q10
-hold at runtime.
+order against pinned sources or recorded digests. These are stream-transport design rules;
+the reference executor explicitly rejects `parallel stream` at admission and evaluation.
+Its finite parallel implementation does not claim pull-driven streaming/backpressure.
 
 ### 6.4 Debug plane (LANGUAGE §5.26)
 
@@ -714,6 +738,12 @@ The runtime provides the *technical capability* to record and reconstruct; reten
 export, and access control are deployment concerns (§6.5 sinks, §8). Compliance is a
 configuration (`level = "audit"`), not a rewrite.
 
+The local Unix journal-lifecycle operations hold an exclusive run-store lock only
+for their operation scope. Scope exit explicitly unlocks the shared open-file
+description before closing its descriptor, so a descriptor briefly inherited by a
+concurrent child launch cannot prolong ownership and spuriously block the next
+retention or recovery operation. A live owner still rejects competing operations.
+
 ### 6.7 Durable circuit owner (LANGUAGE §5.54)
 
 One local interpreter owns each outer `circuit` run. It creates
@@ -723,21 +753,30 @@ completed leaf value to the content-addressed artifact directory. Nested
 circuits share the outer owner; `@provides("agent.execute")` adapters execute
 leaves but never acquire the run lease.
 
-The work aggregate is a recursively graftable tree whose ready frontier follows
-ordinary value dependencies. An agent call is a durable leaf; `spawn` creates an
-owned lazy task with a recorded depth; `join` makes the result dependency
-explicit. Agent and depth counters are charged to the enclosing circuit budget,
-not reset in children. Parent completion is valid only after owned descendants
-are terminal. Repeated decomposition that adds no new semantic key is a stall,
-not progress.
+The work aggregate follows ordinary value dependencies. An agent call is a durable leaf.
+`spawn` creates a callable/scope-owned deferred task; ownership exists before defaults
+or injection can create children. Explicit join or successful owner exit executes children
+in creation order. Handled ordinary join errors remain observed; raised or propagated
+owner failure cancels pending children without starting new mutations. Captured
+policy/row/budget/trust authority meets current authority, including the joiner's taint.
+`join()` returns `Result[T, TaskError]` with the original typed cause. Suspension is
+unsuppressible even when carried by task/parallel wrappers; supervision cannot restart,
+heal or fall back successfully through `NeedsReconciliation`.
+Counters remain shared with enclosing budgets. Replay **V4** retains uncertain starts
+and completed artifacts across local supervision rollback; external effects are not
+EnvSnapshot state. Failed resume re-enters the entrypoint with restored spend and
+completed memo reuse, not a restored program counter. Semantic edits and V3/legacy
+schemas fail before top-level effects.
 
 The optimized `parallel [agent(x) for x in xs]` path dispatches dependency-ready,
 read-only/disjoint static leaves to bounded OS threads. Each thread constructs an
 independent child SEMA session from a serialized context packet; the reference
-interpreter's `Rc<Value>` graph is never shared across threads. Typed JSON results
-and usage counters return to the owner, which updates the work frontier, memos,
-artifacts, contracts, and all enclosing budgets. Dynamic agents, local policy
-scopes, and unknown or mutating rows remain serialized.
+interpreter's `Rc<Value>` graph is never shared across threads. Typed durable results
+and usage counters return to the owner on both success and failure. All launched usage
+is settled before result/observation handling can propagate an error; failed work does
+not acquire a second allowance. The owner updates frontier, memos, artifacts, contracts
+and enclosing budgets. Dynamic agents, defaults, nonprimitive admission, local policy
+scopes and unknown/mutating rows remain on ordinary serialized durable admission.
 
 Leaf identity is the hash of circuit symbol, callsite, agent semantic source,
 serialized inputs, parent path, and dynamic ordinal. A completed memo is replayed
@@ -746,6 +785,23 @@ retried; one whose derived row contains an external mutation suspends with
 `NeedsReconciliation`. This is the local-first recovery contract behind
 `sema circuit run|resume|list|show|cancel`; distributed leases remain a service
 boundary concern.
+
+Fingerprints, memo artifacts and child transport share the existing JSON encoder's
+private, versioned durable mode. It preserves recursive type identity, exact float
+and Sim bit patterns, struct/enum identity, embedding kind, typed error evidence and
+fields, quantity SI/display metadata and validated canonical CSR arrays. Bounds and
+cycle rejection remain mandatory. Internal runtime-type tags are not admitted by
+ordinary external JSON; no scientific sparse value is silently converted into a dict.
+Public `Session.call_json` retains the ordinary JSON wire boundary and reports
+`JsonError` for unsupported JSON outputs. Internal durable worker output failures
+remain `TransportError`, independently of the usage already consumed.
+Existing non-wire capability, bytes, Tensor, set and truth values still require a
+faithful explicit transport rather than diagnostic `repr` or a fake fallback.
+
+Native argument admission (D169) precedes the callee effect/observation/provider
+boundary for direct and first-class calls. One registry supplies keyword policy,
+logical slots and arity to runtime, checker, docs and editor. `log.*` unique fields
+remain actual log payload; foreign Python keywords remain explicit forwarding.
 
 #### Circuit observation ABI
 

@@ -2,6 +2,7 @@
 """Build and validate Sema's three proprietary Python package candidates."""
 
 import base64
+from dataclasses import dataclass
 import csv
 from email.parser import BytesParser
 import hashlib
@@ -10,7 +11,9 @@ import importlib.util
 import io
 import json
 from pathlib import Path, PurePosixPath
+import shutil
 import stat
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -29,10 +32,37 @@ PROJECTS = {
 }
 UNVERIFIED_MODELS = {"torchvision", "soundfile", "sacremoses", "easyocr"}
 MAX_ARCHIVE_MEMBERS = 2_048
-MAX_ARCHIVE_FILE_BYTES = 16 * 1024 * 1024
+# The stripped release `sema` binary (Cranelift JIT + physics engines) measures
+# ~20 MiB on macOS arm64; the aggregate expanded-bytes cap stays the real bound.
+MAX_ARCHIVE_FILE_BYTES = 32 * 1024 * 1024
 MAX_ARCHIVE_EXPANDED_BYTES = 64 * 1024 * 1024
 MAX_ARCHIVE_PATH_CHARS = 512
-ALLOWED_CRATES = {"sema-cli", "sema-core", "sema-lsp", "sema-math", "sema-model", "sema-runtime"}
+ALLOWED_CRATES = {
+    "sema-cli",
+    "sema-core",
+    "sema-kernel",
+    "sema-lsp",
+    "sema-math",
+    # Optional `real-model` crate: maturin's PEP 517 sdist hook resolves all
+    # features, so it packages every optional path dependency.
+    "sema-model",
+    "sema-physics",
+    "sema-runtime",
+    "sema-syntax",
+}
+# maturin flattens the standalone sema-py graph into sibling crate roots.
+NATIVE_SDIST_CRATES = {
+    "sema-core",
+    "sema-kernel",
+    "sema-math",
+    "sema-model",
+    "sema-physics",
+    "sema-py",
+    "sema-runtime",
+    "sema-syntax",
+}
+# Third-party notices travel with the crate sources that embed that code.
+ALLOWED_NOTICE_NAMES = {"THIRD-PARTY-NOTICES.txt"}
 ALLOWED_SOURCE_SUFFIXES = {
     ".bytes",
     ".css",
@@ -49,6 +79,46 @@ ALLOWED_SOURCE_SUFFIXES = {
     ".toml",
 }
 FORBIDDEN_NAMES = {".env", "credentials", "credentials.json", "id_rsa", "secrets", "token"}
+RUST_VENDOR_MANIFEST = ROOT / "security/rust-vendor.json"
+# Archive members under `vendor/` are exactly the hash-pinned vendored files.
+SDIST_VENDOR_ROOT = "vendor"
+SDIST_VENDOR_INCLUDE = {"path": f"{SDIST_VENDOR_ROOT}/**/*", "format": "sdist"}
+
+
+@dataclass(frozen=True)
+class SdistStage:
+    """How one Rust sdist is staged in the exact layout maturin writes.
+
+    `stage_dir` is where the staged pyproject.toml lives; maturin places that
+    pyproject at the sdist root and resolves `include` globs against it, so
+    the staged `vendor/`, the rewritten `manifest-path` and the
+    `[patch.crates-io]` paths of `patch_manifest` resolve identically in the
+    staged tree and in the extracted sdist.
+    """
+
+    project: str
+    stage_dir: str
+    manifest_path: tuple[str, str]
+    patch_manifest: str
+    patch_prefix: tuple[str, str] | None
+
+
+SDIST_STAGES = {
+    "sema-lang": SdistStage(
+        project="packaging/pypi",
+        stage_dir="",
+        manifest_path=("../../crates/sema-cli/Cargo.toml", "crates/sema-cli/Cargo.toml"),
+        patch_manifest="Cargo.toml",
+        patch_prefix=None,
+    ),
+    "sema-lang-native": SdistStage(
+        project="crates/sema-py",
+        stage_dir="crates",
+        manifest_path=("Cargo.toml", "sema-py/Cargo.toml"),
+        patch_manifest="crates/sema-py/Cargo.toml",
+        patch_prefix=("../../vendor/", "../vendor/"),
+    ),
+}
 
 
 class ValidationError(Exception):
@@ -180,6 +250,11 @@ def read_metadata(artifact: Path):
         return BytesParser().parsebytes(stream.read())
 
 
+def forbidden_archive_part(part: str) -> bool:
+    """Dotfiles (except Cargo's VCS stamp) and build output never ship."""
+    return (part.startswith(".") and part != ".cargo_vcs_info.json") or part == "target"
+
+
 def safe_archive_paths(names: list[str], artifact: Path) -> None:
     require(len(names) == len(set(names)), f"{artifact.name}: duplicate archive path")
     for name in names:
@@ -193,10 +268,7 @@ def safe_archive_paths(names: list[str], artifact: Path) -> None:
             f"{artifact.name}: path traversal",
         )
         require(
-            not any(
-                (part.startswith(".") and part != ".cargo_vcs_info.json") or part == "target"
-                for part in path.parts
-            ),
+            not any(forbidden_archive_part(part) for part in path.parts),
             f"{artifact.name}: forbidden dotfile/target path: {name}",
         )
         require(
@@ -406,14 +478,62 @@ def validate_wheel_contents(wheel: Path, expected_name: str) -> None:
             )
 
 
+def sdist_vendor_files() -> dict[str, str]:
+    """Vendored patch-tree files an sdist must carry, keyed by sdist path.
+
+    Every `security/rust-vendor.json` tree ships with its pinned digests;
+    upstream CI/VCS dotfiles (`.github/`, `.gitignore`) are not build inputs
+    and stay out under the same rule that rejects dotfiles in any archive.
+    """
+    manifest = json.loads(RUST_VENDOR_MANIFEST.read_text(encoding="utf-8"))
+    files = {}
+    for package in manifest["packages"]:
+        base = PurePosixPath(package["path"])
+        require(
+            len(base.parts) == 2 and base.parts[0] == SDIST_VENDOR_ROOT,
+            f"rust-vendor: {base} is not a direct {SDIST_VENDOR_ROOT}/ tree",
+        )
+        for name, digest in package["files"].items():
+            if not any(forbidden_archive_part(part) for part in PurePosixPath(name).parts):
+                files[str(base / name)] = digest
+    return files
+
+
+def validate_sdist_vendor(
+    archive: tarfile.TarFile, members: list[tarfile.TarInfo], root: str, sdist: Path
+) -> None:
+    expected = sdist_vendor_files()
+    shipped = {
+        member.name.removeprefix(f"{root}/"): member
+        for member in members
+        if member.isfile() and member.name.startswith(f"{root}/{SDIST_VENDOR_ROOT}/")
+    }
+    missing = sorted(set(expected) - set(shipped))
+    extra = sorted(set(shipped) - set(expected))
+    require(
+        not missing and not extra,
+        f"{sdist.name}: vendored patch trees drift: missing {missing[:5]} "
+        f"({len(missing)}), unexpected {extra[:5]} ({len(extra)})",
+    )
+    for name, member in shipped.items():
+        stream = archive.extractfile(member)
+        require(stream is not None, f"{sdist.name}: cannot read {name}")
+        require(
+            hashlib.sha256(stream.read()).hexdigest() == expected[name],
+            f"{sdist.name}: {name} differs from security/rust-vendor.json",
+        )
+
+
 def validate_sdist_contents(sdist: Path, expected_name: str) -> None:
     normalized = expected_name.replace("-", "_")
     root = f"{normalized}-0.1.0"
     with tarfile.open(sdist, "r:gz") as archive:
         members = validate_sdist_archive(archive, sdist)
         names = [member.name for member in members if member.isfile()]
+        require(all(name.startswith(f"{root}/") for name in names), f"{sdist.name}: root drift")
+        if expected_name in SDIST_STAGES:
+            validate_sdist_vendor(archive, members, root, sdist)
     relative = {name.removeprefix(f"{root}/") for name in names}
-    require(all(name.startswith(f"{root}/") for name in names), f"{sdist.name}: root drift")
     if expected_name == "sema-lang-sdk":
         expected = {
             "PKG-INFO",
@@ -437,6 +557,8 @@ def validate_sdist_contents(sdist: Path, expected_name: str) -> None:
     unexpected = set()
     for name in relative - allowed:
         path = PurePosixPath(name)
+        if path.parts[0] == SDIST_VENDOR_ROOT:
+            continue  # exact membership and digests checked by validate_sdist_vendor
         if expected_name == "sema-lang":
             valid_root = (
                 len(path.parts) > 2
@@ -444,13 +566,9 @@ def validate_sdist_contents(sdist: Path, expected_name: str) -> None:
                 and path.parts[1] in ALLOWED_CRATES
             )
         else:
-            valid_root = len(path.parts) > 1 and path.parts[0] in {
-                "sema-core",
-                "sema-math",
-                "sema-runtime",
-                "sema-py",
-            }
-        if not valid_root or path.suffix not in ALLOWED_SOURCE_SUFFIXES:
+            valid_root = len(path.parts) > 1 and path.parts[0] in NATIVE_SDIST_CRATES
+        allowed_file = path.suffix in ALLOWED_SOURCE_SUFFIXES or path.name in ALLOWED_NOTICE_NAMES
+        if not valid_root or not allowed_file:
             unexpected.add(name)
     require(not unexpected, f"{sdist.name}: unexpected sdist paths: {sorted(unexpected)}")
     runtime = (
@@ -504,6 +622,235 @@ def extract_sdist(sdist: Path, destination: Path, expected_name: str) -> None:
     print(f"python-packaging: {expected_name} sdist safely extracted")
 
 
+def vendored_packages() -> dict[tuple[str, str], str]:
+    manifest = json.loads(RUST_VENDOR_MANIFEST.read_text(encoding="utf-8"))
+    return {
+        (package["name"], package["version"]): package["path"]
+        for package in manifest["packages"]
+    }
+
+
+def require_patch_targets(manifest: Path, project_root: Path) -> None:
+    """`[patch.crates-io]` must map every vendored crate into `project_root/vendor`."""
+    with manifest.open("rb") as stream:
+        patches = tomllib.load(stream).get("patch", {}).get("crates-io", {})
+    by_path = {
+        (project_root / path).resolve(): name for (name, _), path in vendored_packages().items()
+    }
+    targets = set()
+    for key, spec in patches.items():
+        require(
+            isinstance(spec, dict) and "path" in spec,
+            f"{manifest}: patch {key} is not a vendored path patch",
+        )
+        target = (manifest.parent / spec["path"]).resolve()
+        require(
+            target in by_path,
+            f"{manifest}: patch {key} -> {spec['path']} is outside {project_root / SDIST_VENDOR_ROOT}",
+        )
+        require(spec.get("package", key) == by_path[target], f"{manifest}: patch {key} crate drift")
+        targets.add(target)
+    unpatched = sorted(str(path) for path in set(by_path) - targets)
+    require(not unpatched, f"{manifest}: vendored trees without a patch entry: {unpatched}")
+
+
+def staged_source_files() -> list[str]:
+    """Workspace files exactly as cargo lists them from the git checkout."""
+    listing = subprocess.run(
+        [
+            "git", "-C", str(ROOT), "ls-files", "-z", "--cached", "--others",
+            "--exclude-standard", "--", "Cargo.toml", "Cargo.lock", "crates",
+        ],
+        check=True,
+        capture_output=True,
+    ).stdout.decode("utf-8")
+    return sorted({name for name in listing.split("\0") if name})
+
+
+def stage_sdist_source(expected_name: str, destination: Path) -> Path:
+    """Copy a Rust package into the layout its sdist has; return the pyproject dir.
+
+    The repository tree is never modified. Vendored trees are copied from the
+    digests in security/rust-vendor.json beside the staged pyproject, and the
+    staged `include` globs carry them into the sdist root, where the staged
+    `[patch.crates-io]` paths already point.
+    """
+    require(expected_name in SDIST_STAGES, f"{expected_name}: no Rust sdist stage")
+    stage = SDIST_STAGES[expected_name]
+    destination = destination.resolve()
+    require(
+        not destination.is_relative_to(ROOT),
+        f"{expected_name}: sdist staging must stay outside the repository",
+    )
+    destination.mkdir(parents=True, exist_ok=False)
+    project = ROOT / stage.project
+    for name in staged_source_files():
+        source = ROOT / name
+        if name == f"{stage.project}/pyproject.toml" or not (source.exists() or source.is_symlink()):
+            continue  # the staged pyproject is written below; deleted files are not sources
+        require(
+            source.is_file() and not source.is_symlink(),
+            f"{name}: staged sources must be regular files",
+        )
+        target = destination / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+    project_root = destination / stage.stage_dir
+    for name, digest in sdist_vendor_files().items():
+        data = (ROOT / name).read_bytes()
+        require(
+            hashlib.sha256(data).hexdigest() == digest,
+            f"{name}: differs from security/rust-vendor.json",
+        )
+        # The repository workspace patches `vendor/` (member crates such as
+        # sema-physics load it while being listed); the sdist ships the copy
+        # beside the staged pyproject.
+        for vendor_root in {destination, project_root}:
+            target = vendor_root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+    require_patch_targets(destination / "Cargo.toml", destination)
+    patch_manifest = destination / stage.patch_manifest
+    if stage.patch_prefix is not None:
+        old, new = stage.patch_prefix
+        text = patch_manifest.read_text(encoding="utf-8")
+        patch_manifest.write_text(
+            text.replace(f'path = "{old}', f'path = "{new}'), encoding="utf-8"
+        )
+    require_patch_targets(patch_manifest, project_root)
+    old, new = stage.manifest_path
+    line = f'manifest-path = "{old}"'
+    pyproject = (project / "pyproject.toml").read_text(encoding="utf-8")
+    require(pyproject.count(line) == 1, f"{expected_name}: pyproject manifest-path drift")
+    include = ", ".join(f'{key} = "{value}"' for key, value in SDIST_VENDOR_INCLUDE.items())
+    project_root.joinpath("pyproject.toml").write_text(
+        pyproject.replace(line, f'manifest-path = "{new}"\ninclude = [{{ {include} }}]'),
+        encoding="utf-8",
+    )
+    maturin = project_metadata(project_root)["tool"]["maturin"]
+    require(
+        maturin["manifest-path"] == new
+        and maturin["include"] == [SDIST_VENDOR_INCLUDE]
+        and (project_root / new).is_file(),
+        f"{expected_name}: staged pyproject drift",
+    )
+    shutil.copyfile(project / "README.md", project_root / "README.md")
+    return project_root
+
+
+def check_sdist_graph(metadata: dict, source: Path, expected_name: str) -> list[str]:
+    """Every vendored crate in the graph must be the vendored tree inside `source`."""
+    vendored = vendored_packages()
+    vendored_names = {name for name, _ in vendored}
+    packages = {package["id"]: package for package in metadata["packages"]}
+    graph = sorted(
+        (packages[node["id"]] for node in metadata["resolve"]["nodes"]),
+        key=lambda package: (package["name"], package["version"]),
+    )
+    require(
+        not any(package["name"] == "paste" for package in graph),
+        f"{expected_name}: unmaintained `paste` resolved in the sdist graph",
+    )
+    report = []
+    for package in graph:
+        name, version = package["name"], package["version"]
+        if name not in vendored_names:
+            continue
+        label = f"{expected_name}: {name} {version}"
+        require((name, version) in vendored, f"{label} is not a vendored patch target")
+        require(package["source"] is None, f"{label} resolved from {package['source']}")
+        expected = (source / vendored[(name, version)] / "Cargo.toml").resolve()
+        actual = Path(package["manifest_path"]).resolve()
+        require(actual == expected, f"{label} resolved to {actual}, not {expected}")
+        report.append(f"{name} {version} -> path {vendored[(name, version)]}")
+    require(report, f"{expected_name}: no vendored patch target in the graph")
+    pastey = [f"pastey {p['version']} -> {p['source']}" for p in graph if p["name"] == "pastey"]
+    require(
+        pastey or not any(line.startswith("gemm") for line in report),
+        f"{expected_name}: vendored gemm resolved without pastey",
+    )
+    return report + pastey + ["paste absent"]
+
+
+def cargo_output(arguments: list[str], cwd: Path) -> str:
+    result = subprocess.run(["cargo", *arguments], cwd=cwd, capture_output=True, text=True)
+    require(
+        result.returncode == 0,
+        f"cargo {' '.join(arguments)} failed:\n{result.stderr.strip()}",
+    )
+    return result.stdout
+
+
+def verify_sdist_graph(source: Path, expected_name: str) -> None:
+    """Resolve the extracted sdist offline and locked; require the patched graph."""
+    source = source.resolve()
+    manifest = (source / project_metadata(source)["tool"]["maturin"]["manifest-path"]).resolve()
+    require(
+        manifest.is_relative_to(source) and manifest.is_file(),
+        f"{expected_name}: sdist manifest-path escapes the sdist",
+    )
+    common = ["--offline", "--manifest-path", str(manifest)]
+    workspace = Path(
+        cargo_output(["locate-project", "--workspace", "--message-format", "plain", *common], source)
+        .strip()
+    ).resolve()
+    require(
+        workspace.is_relative_to(source) and workspace.with_name("Cargo.lock").is_file(),
+        f"{expected_name}: sdist must carry its workspace Cargo.lock",
+    )
+    metadata = json.loads(
+        cargo_output(
+            ["metadata", "--format-version", "1", "--locked", "--all-features", *common], source
+        )
+    )
+    report = check_sdist_graph(metadata, source, expected_name)
+    print(
+        f"python-packaging: {expected_name} extracted sdist cargo graph (offline, locked, "
+        f"all features, {len(metadata['resolve']['nodes'])} packages) is the vendored patch graph:"
+    )
+    for line in report:
+        print(f"python-packaging:   {line}")
+
+
+def synthetic_graph(source: Path, packages: list[tuple[str, str, str | None]]) -> dict:
+    """Minimal `cargo metadata` shape: (name, version, source-or-None) per package."""
+    entries = [
+        {
+            "id": f"{name} {version} {origin}",
+            "name": name,
+            "version": version,
+            "source": origin,
+            "manifest_path": str(source / f"vendor/{name}-{version}/Cargo.toml"),
+        }
+        for name, version, origin in packages
+    ]
+    return {"packages": entries, "resolve": {"nodes": [{"id": entry["id"]} for entry in entries]}}
+
+
+def sdist_graph_negative_test() -> None:
+    source = Path(tempfile.gettempdir()) / "sema-sdist-graph-self-test"
+    registry = "registry+https://github.com/rust-lang/crates.io-index"
+    valid = [("gemm", "0.18.2", None), ("pastey", "0.2.3", registry), ("metal", "0.29.0", None)]
+    check_sdist_graph(synthetic_graph(source, valid), source, "self-test")
+    outside = synthetic_graph(source, valid)
+    outside["packages"][0]["manifest_path"] = str(ROOT / "vendor/gemm-0.18.2/Cargo.toml")
+    negatives = {
+        "paste": synthetic_graph(source, [*valid, ("paste", "1.0.15", registry)]),
+        "registry gemm": synthetic_graph(source, [("gemm", "0.18.2", registry), *valid[1:]]),
+        "unvendored metal": synthetic_graph(source, [*valid, ("metal", "0.28.0", registry)]),
+        "vendor outside sdist": outside,
+        "gemm without pastey": synthetic_graph(source, [valid[0]]),
+        "vacuous graph": synthetic_graph(source, [("pastey", "0.2.3", registry)]),
+    }
+    for label, metadata in negatives.items():
+        try:
+            check_sdist_graph(metadata, source, "self-test")
+        except ValidationError:
+            continue
+        raise ValidationError(f"sdist graph negative control accepted: {label}")
+    print("python-packaging: sdist cargo graph negative controls rejected")
+
+
 def compare_wheels(direct: Path, rebuilt: Path, expected_name: str) -> None:
     validate_wheel_contents(direct, expected_name)
     validate_wheel_contents(rebuilt, expected_name)
@@ -542,6 +889,120 @@ def compare_wheels(direct: Path, rebuilt: Path, expected_name: str) -> None:
     print(f"python-packaging: {expected_name} direct/rebuilt wheel semantics match")
 
 
+def smoke_native_lifecycle(module, evidence_dir: Path | None = None) -> None:
+    observations = {}
+
+    def observe(label, operation):
+        value = operation()
+        observations[label] = value
+        return value
+
+    main_source = '''pub def echo(value: str) -> str !{}:
+    return value
+pub def typed(value: dict[str, any]) -> dict[str, any] !{}:
+    return {"n": value["n"] + 1, "items": value["items"], "ok": true}
+pub def identity(value: any) -> any !{}:
+    return value
+pub def guarded(value: str) -> str !{}:
+    require value != "reject"
+    return value
+'''
+    other_source = '''pub def echo(value: str) -> str !{}:
+    return "other:" + value
+pub def identity(value: any) -> any !{}:
+    return {"module": "other", "value": value}
+'''
+
+    def rejected(operation, label, fragment=None):
+        try:
+            operation()
+        except RuntimeError as error:
+            observations[label] = {"type": type(error).__name__, "message": str(error)}
+            if fragment is not None:
+                require(fragment in str(error), f"{label}: unexpected error: {error}")
+        else:
+            raise ValidationError(f"{label}: accepted forbidden operation")
+
+    def journals(root):
+        return {path: path.read_bytes() for path in root.glob(".sema/runs/*/journal.jsonl")}
+
+    with tempfile.TemporaryDirectory(prefix="sema-native-host-") as directory:
+        root = Path(directory)
+        (root / "src").mkdir()
+        (root / "sema.toml").write_text('[package]\nname="host_smoke"\n[journal]\nlevel="audit"\n')
+        (root / "src/main.sema").write_text(main_source)
+        (root / "src/other.sema").write_text(other_source)
+        project = module.SemaProject(str(root))
+        try:
+            require(observe("string", lambda: project.call("echo", "payload")) == "payload", "string export")
+            require(observe("string-default", lambda: project.call("echo")) == "", "default string argument")
+            require(observe("string-module", lambda: project.call("echo", "payload", "other")) == "other:payload", "module selection")
+            require(observe("json", lambda: json.loads(project.call_json("typed", '{"n":4,"items":[1,"x"]}'))) == {"n": 5, "items": [1, "x"], "ok": True}, "typed JSON export")
+            require(observe("json-default", lambda: json.loads(project.call_json("identity"))) is None, "default JSON argument")
+            require(observe("json-module", lambda: json.loads(project.call_json("identity", '[1,"x"]', "other"))) == {"module": "other", "value": [1, "x"]}, "JSON module selection")
+        finally:
+            project.close()
+        sealed = journals(root)
+        project.close()
+        rejected(lambda: project.call("echo", "late"), "string use after close", "closed")
+        rejected(lambda: project.call_json("identity", "null"), "JSON use after close", "closed")
+        require(journals(root) == sealed, "post-close call mutated terminal journal")
+
+        failing = module.SemaProject(str(root))
+        try:
+            rejected(lambda: failing.call("absent", "payload"), "missing string export", "no function")
+            rejected(lambda: failing.call("echo", "payload", "absent"), "missing string module", "no module")
+            rejected(lambda: failing.call_json("absent", "null"), "missing JSON export", "no function")
+            rejected(lambda: failing.call_json("identity", "null", "absent"), "missing JSON module", "no module")
+            rejected(lambda: failing.call("guarded", "reject"), "contract error", "ContractViolation")
+        finally:
+            failing.close()
+        failing.close()
+
+        unused = module.SemaProject(str(root))
+        try:
+            rejected(lambda: unused.call_json("identity", "{"), "malformed public JSON")
+        finally:
+            unused.close()
+        unused.close()
+
+        with module.SemaProject(str(root)) as scoped:
+            require(observe("context", lambda: scoped.call("echo", "scope")) == "scope", "context call")
+        rejected(lambda: scoped.call("echo", "late"), "context use after close", "closed")
+        propagated = False
+        try:
+            with module.SemaProject(str(root)) as exceptional:
+                raise ValueError("host sentinel")
+        except ValueError as error:
+            propagated = str(error) == "host sentinel"
+            observations["context-exception"] = {"type": type(error).__name__, "message": str(error)}
+        require(propagated, "context swallowed host exception")
+        rejected(lambda: exceptional.call_json("identity"), "exceptional context did not close", "closed")
+
+        endings = []
+        snapshots = journals(root)
+        require(len(snapshots) == 5, "expected five distinct host sessions")
+        for contents in snapshots.values():
+            rows = [json.loads(line) for line in contents.splitlines()]
+            terminal = [row for row in rows if row.get("kind") == "run.end"]
+            require(len(terminal) == 1 and rows[-1].get("kind") == "run.end", "missing unique terminal event")
+            endings.append(terminal[0]["outcome"])
+        require(sorted(endings) == ["error", "ok", "ok", "session.unused", "session.unused"], "terminal outcome mismatch")
+        for session in (project, failing, unused, scoped, exceptional):
+            session.close()
+        require(journals(root) == snapshots, "idempotent close mutated terminal journals")
+        if evidence_dir is not None:
+            evidence_dir.mkdir(parents=True, exist_ok=False)
+            import shutil
+            shutil.copytree(root, evidence_dir / "project")
+            observations["terminal-outcomes"] = sorted(endings)
+            observations["closed-journal-sha256"] = {
+                str(path.relative_to(root)): hashlib.sha256(data).hexdigest()
+                for path, data in snapshots.items()
+            }
+            (evidence_dir / "observations.json").write_text(json.dumps(observations, sort_keys=True) + "\n")
+
+
 def smoke_package(expected_name: str) -> None:
     if expected_name == "sema-lang-sdk":
         module = importlib.import_module("sema_lang_sdk")
@@ -552,6 +1013,7 @@ def smoke_package(expected_name: str) -> None:
     elif expected_name == "sema-lang-native":
         module = importlib.import_module("sema_lang_native")
         require(callable(module.SemaProject), "sema-lang-native: SemaProject is not callable")
+        smoke_native_lifecycle(module)
         try:
             module.SemaProject("/sema-package-smoke/missing-project")
         except RuntimeError:
@@ -593,6 +1055,9 @@ def main() -> None:
     if sys.argv[1:] == ["--self-test-archive"]:
         archive_negative_test()
         return
+    if sys.argv[1:] == ["--self-test-sdist-graph"]:
+        sdist_graph_negative_test()
+        return
     if len(sys.argv) == 3 and sys.argv[1] == "--smoke":
         smoke_package(sys.argv[2])
         return
@@ -601,6 +1066,12 @@ def main() -> None:
         return
     if len(sys.argv) == 5 and sys.argv[1] == "--compare-wheels":
         compare_wheels(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4])
+        return
+    if len(sys.argv) == 4 and sys.argv[1] == "--stage-sdist-source":
+        print(stage_sdist_source(sys.argv[2], Path(sys.argv[3])))
+        return
+    if len(sys.argv) == 4 and sys.argv[1] == "--verify-sdist-graph":
+        verify_sdist_graph(Path(sys.argv[2]), sys.argv[3])
         return
     require(
         len(sys.argv) in (1, 3),

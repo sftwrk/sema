@@ -1,0 +1,422 @@
+================================================================================
+Quantity literals
+================================================================================
+
+xs = [250ms, 90s, 1.5s, 5min, 2h, 100us, 20ns, 1_000ms]
+
+--------------------------------------------------------------------------------
+
+(module
+  (expression_statement
+    (assignment
+      (identifier)
+      (list
+        (quantity)
+        (quantity)
+        (quantity)
+        (quantity)
+        (quantity)
+        (quantity)
+        (quantity)
+        (quantity)))))
+
+================================================================================
+Quantity arithmetic
+================================================================================
+
+late = start + 250ms < 2s
+
+--------------------------------------------------------------------------------
+
+(module
+  (expression_statement
+    (assignment
+      (identifier)
+      (comparison_operator
+        (binary_operator
+          (identifier)
+          (quantity))
+        (quantity)))))
+
+================================================================================
+Number followed by a space is not a quantity
+================================================================================
+
+n = 5 * s
+
+--------------------------------------------------------------------------------
+
+(module
+  (expression_statement
+    (assignment
+      (identifier)
+      (binary_operator
+        (number)
+        (identifier)))))
+
+================================================================================
+Budget clause takes the five budget keys
+================================================================================
+
+agent researcher(topic: str) -> str by drafter:
+    budget model_calls=4, tokens=4096, agent_calls=2, spawn_depth=1, time=90s
+
+--------------------------------------------------------------------------------
+
+(module
+  (agent_definition
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type
+          (dotted_name
+            (identifier)))))
+    (type
+      (dotted_name
+        (identifier)))
+    (by_clause
+      (identifier))
+    (block
+      (budget_clause
+        (budget_argument
+          (budget_key)
+          (number))
+        (budget_argument
+          (budget_key)
+          (number))
+        (budget_argument
+          (budget_key)
+          (number))
+        (budget_argument
+          (budget_key)
+          (number))
+        (budget_argument
+          (budget_key)
+          (quantity))))))
+
+================================================================================
+Budget clause rejects retired keys
+:error
+================================================================================
+
+circuit pipeline(topic: str) -> str:
+    budget agents=1, spawn_depth=0
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+Model binding after the effect row
+================================================================================
+
+simulate def summarize(text: str) -> str !{model.invoke} by drafter:
+    budget model_calls=1, tokens=512, time=2s
+
+--------------------------------------------------------------------------------
+
+(module
+  (function_definition
+    (modifier)
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type
+          (dotted_name
+            (identifier)))))
+    (type
+      (dotted_name
+        (identifier)))
+    (effect_row
+      (effect
+        (dotted_name
+          (identifier)
+          (identifier))))
+    (by_clause
+      (identifier))
+    (block
+      (budget_clause
+        (budget_argument
+          (budget_key)
+          (number))
+        (budget_argument
+          (budget_key)
+          (number))
+        (budget_argument
+          (budget_key)
+          (quantity))))))
+
+================================================================================
+Model binding before the effect row
+================================================================================
+
+simulate def classify(text: str) -> str by drafter !{model.invoke}:
+    budget tokens=64
+
+--------------------------------------------------------------------------------
+
+(module
+  (function_definition
+    (modifier)
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type
+          (dotted_name
+            (identifier)))))
+    (type
+      (dotted_name
+        (identifier)))
+    (by_clause
+      (identifier))
+    (effect_row
+      (effect
+        (dotted_name
+          (identifier)
+          (identifier))))
+    (block
+      (budget_clause
+        (budget_argument
+          (budget_key)
+          (number))))))
+
+================================================================================
+Operator model binding before the effect row
+================================================================================
+
+simulate operator ~=(a: str, b: str) -> bool by judge !{model.invoke}:
+    sem "same meaning"
+
+--------------------------------------------------------------------------------
+
+(module
+  (operator_definition
+    (modifier)
+    (operator_token)
+    (parameters
+      (parameter
+        (identifier)
+        (type
+          (dotted_name
+            (identifier))))
+      (parameter
+        (identifier)
+        (type
+          (dotted_name
+            (identifier)))))
+    (type
+      (dotted_name
+        (identifier)))
+    (by_clause
+      (identifier))
+    (effect_row
+      (effect
+        (dotted_name
+          (identifier)
+          (identifier))))
+    (block
+      (sem_clause
+        (string
+          (string_start)
+          (string_content)
+          (string_end))))))
+
+================================================================================
+Circuit heads take no model binding
+:error
+================================================================================
+
+circuit pipeline(topic: str) -> str by drafter:
+    return topic
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+Supervise restart and heal clauses
+================================================================================
+
+def run_cycle() -> str:
+    supervise ingest:
+        restart limit=3, window=60s
+        fallback "degraded"
+        heal attempts=2, window=1h:
+            require true
+            rollout shadow -> canary -> full
+        return "ok"
+
+--------------------------------------------------------------------------------
+
+(module
+  (function_definition
+    (identifier)
+    (parameters)
+    (type
+      (dotted_name
+        (identifier)))
+    (block
+      (supervise_statement
+        (identifier)
+        (restart_clause
+          (restart_argument
+            (restart_key)
+            (number))
+          (restart_argument
+            (restart_key)
+            (quantity)))
+        (fallback_clause
+          (string
+            (string_start)
+            (string_content)
+            (string_end)))
+        (heal_clause
+          (heal_argument
+            (heal_key)
+            (number))
+          (heal_argument
+            (heal_key)
+            (quantity))
+          (require_clause
+            (true))
+          (rollout_clause
+            (identifier)
+            (identifier)
+            (identifier)))
+        (return_statement
+          (string
+            (string_start)
+            (string_content)
+            (string_end)))))))
+
+================================================================================
+Retired heal budget key
+:error
+================================================================================
+
+supervise ingest:
+    heal budget=2, window=1h:
+        require true
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+Retired heal scope key
+:error
+================================================================================
+
+def run_cycle() -> str:
+    supervise ingest:
+        heal attempts=2, scope=patch:
+            require true
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+Service resource budget
+================================================================================
+
+service Ranker at endpoints.ranker:
+    budget time=250ms, retries=2
+    def rank(query: str) -> list[str]
+
+--------------------------------------------------------------------------------
+
+(module
+  (service_definition
+    (identifier)
+    (attribute
+      (identifier)
+      (identifier))
+    (resource_budget_clause
+      (keyword_argument
+        (identifier)
+        (quantity))
+      (keyword_argument
+        (identifier)
+        (number)))
+    (def_signature
+      (identifier)
+      (parameters
+        (parameter
+          (identifier)
+          (type
+            (dotted_name
+              (identifier)))))
+      (type
+        (generic_type
+          (dotted_name
+            (identifier))
+          (type
+            (dotted_name
+              (identifier))))))))
+
+================================================================================
+Bridge timeout directive
+================================================================================
+
+bridge python.inline scorer from "foreign/scorer.py":
+    timeout 5min
+    expose:
+        def score(payload: any) -> float !{ffi.call}:
+            sem "Score one payload"
+
+--------------------------------------------------------------------------------
+
+(module
+  (bridge_definition
+    (dotted_name
+      (identifier)
+      (identifier))
+    (identifier)
+    (string
+      (string_start)
+      (string_content)
+      (string_end))
+    (timeout_clause
+      (quantity))
+    (expose_block
+      (function_definition
+        (identifier)
+        (parameters
+          (parameter
+            (identifier)
+            (type
+              (dotted_name
+                (identifier)))))
+        (type
+          (dotted_name
+            (identifier)))
+        (effect_row
+          (effect
+            (dotted_name
+              (identifier)
+              (identifier))))
+        (block
+          (sem_clause
+            (string
+              (string_start)
+              (string_content)
+              (string_end))))))))
+
+================================================================================
+Retired bridge timeout_ms directive
+:error
+================================================================================
+
+bridge python.inline scorer from "foreign/scorer.py":
+    timeout_ms 5000
+    expose:
+        def score(payload: any) -> float !{ffi.call}:
+            sem "Score one payload"
+
+--------------------------------------------------------------------------------
+
+

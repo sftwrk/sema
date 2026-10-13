@@ -46,3 +46,10 @@ pub policy MaintenanceReview:
         deny:
             code.exec(RecoveryPlan.safe_steps[0])
     justification "Maintenance review may draft tickets but cannot execute generated instructions."
+
+pub policy OfflinePlanning:
+    allow:
+        fs.read("config/**"), fs.write("state/**")
+    forbid cap:
+        ffi.call, net.connect, model.invoke, model.embed, code.exec, proc.spawn
+    justification "Stored-input analysis computes geometry and recorded facts; it cannot actuate hardware."

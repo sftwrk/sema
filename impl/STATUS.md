@@ -5,6 +5,284 @@
 > editor tooling, end-to-end, all examples functional). Update this file after
 > every milestone step — it is the durable thread across work sessions.
 
+## 2026-10-12 Shared language intelligence and compiler lint
+
+- One bounded, non-executing source catalog/index now serves project-aware
+  definitions/usages/types/implementations, call hierarchy, signatures/hover,
+  compiler diagnostics, resource classification and conservative rename.
+  It discovers project/test/installed/embedded/native APIs and preserves lexical,
+  physical-module and project-qualified virtual-source identity.
+- Native VSCode0.3.0 adds Project Links, truthful readiness/restart handling,
+  virtual sources, ordered source/resource refresh and compiler lint/actions.
+  MCP/CLI query the actual CodeGraph1.4.1 APIs using request-owned databases;
+  upstream still has no native SEMA extractor. All10 MCP tools are read-only.
+- Shared17-rule registry covers structural documentation, complexity, unused
+  bindings, design/performance advice, token-equivalent whitespace fixes and
+  explicit runtime guidance. Single-file/project checks share enforcement.
+  Workspace preflight rejects invalid fix configurations before any source write.
+  Exclusive descriptor-relative publication retains original inodes and reports
+  recovery paths, including late editor-FD writes; recovery state is private0700.
+- Actual mixed-phase execution reports101 guarded tree calls but1 VM fallback,
+  correctly producing no RUN001 at threshold100. Model/foreign dispatch accounting
+  is not provider-request, latency, cost or proven-speedup evidence.
+- Verification:82 core and185 scoped runtime regressions, including61 lint and3
+  runtime-guidance cases;3 publication races and105 affected runtime cases rerun
+  after storage corrections. Final37 LSP and7 real compiler/CodeGraph/MCP tests pass.
+  Corrective lint/integration reviews close their reported findings.
+- Installed compiler SHA256
+  `4515ebd979f855791c2d96c5b0e3b4aaf14a4aaa1691bbdd9ae08010ea2bf340`
+  and VSCode0.3.0. Actual installed-editor navigation, enforced lint and quick-fix
+  preview pass; configured installed MCP invokes all10 tools; mounted agent LSP
+  resolves the real FlyMatter compression definition and3 cross-module locations.
+  The existing FlyMatter window was reloaded once without editing its source.
+- Final whole-root query9.93s reports complete admitted module coverage,5 visible
+  existing benchmark/rejection errors and0 compiler warnings. Synthetic `__head`
+  markers in two examples remain explicit unmapped limits; dynamic/generated/
+  foreign references are not exhaustive. External watcher delivery reached24s.
+  CLI publication was exercised on macOS, not Linux; unsupported platforms fail
+  typed and retain versioned LSP editing. No full-workspace Rust/live-provider
+  proof or completion of paused broader language/corpus/site work is claimed.
+- Harness gate:15pass,1 optional eval-dependency skip, no materializer drift.
+  Remaining external-tool warnings: Rust dependency `block0.1.6` future
+  incompatibility, VSCode CLI `url.parse()` deprecation and isolated VSCode's
+  built-in agent-host shutdown warning. No project failure was hidden.
+
+## 2026-10-11 Native schema and safety integration checkpoint (D169/D170)
+
+- Shared native schema/quantity cutover and thirteen initial safety repairs have
+  actual caller/CLI/artifact/spend evidence. Full mandatory real-oracle workspace
+  passed 2,129 tests / 205 suites, zero failures; six ignored entries are classified.
+- Parent independently reproduced repaired failed-default/propagated-owner
+  cancellation and nested-type reconciliation on fresh source-only roots.
+  Ordinary constructor refinements, faithful CSR/quantity/error transport and
+  causal inherited-descriptor lock release are implemented and tested.
+- This is not final approval: final read-only review found seven additional
+  decorated/selector/suspension/derivative/error-size/shadow/callback triggers;
+  stored callable return/dimension inference also needs closure. Sole native
+  owner is repairing them; example editor paused source changes meanwhile.
+
+## 2026-10-11 Scientific evidence validator test closure
+
+- Removed five copied inventory/status/count snapshot tests instead of re-pinning
+  obsolete alias and science-upgrade totals. Validator schema, evidence integrity,
+  missing-gap/shipping admission and malformed-input behavior remain tested.
+- Actual managed Python run validates 33 families / 529 operations / 719 spelling
+  rows; all 24 retained behavioral validator tests pass. Inventory validity is not
+  scientific shipping, three-platform or experimental qualification evidence.
+
+## 2026-10-11 Website dependency and supported-runtime cutover
+
+- Fresh generated lock fixes missing optional runtime and vulnerable old graph:
+  Astro 7.3.8 / Starlight 0.42.6 / Shiki 4.5.0. Narrow Expressive Code nested-parser
+  override admits patched selector-parser 7.1.6; removal condition is documented.
+- Actual integrated root npm 11.13 ci/audit reports zero vulnerabilities and
+  real code/nested-CSS rendering passes. Clean Darwin arm64 and Linux x64/musl
+  candidate installs/imports were exercised, not inferred.
+- Docs Docker and tooling CI use observed Node 24.21.0 / npm 11.13; scientific
+  hybrid-interop Node 22.14 stays unchanged. No production deployment occurred.
+  Full generation/build/browser/snippet/playground and reviewed provenance/license
+  inventories remain separate unfinished acceptance.
+
+## 2026-10-11 VSCode external-server syntax deployment repair
+
+- Actual VSCode still ran a July 13 `~/.local/bin/sema`; source parser support
+  for augmented assignment and dimensional literals was already implemented.
+  Updated that executable and installed sema-project.sema-language 0.2.2 using
+  the real VSCode app CLI rather than the shell's Cursor alias; reloaded live UI.
+- User's unchanged `+=` and `1nmol`/`0mol`/`0s` files now show zero red errors
+  or warnings. A real installed-CLI smoke asserts counts/conversions and prints
+  rows 2 / 1 nmol / 0 mol / 0 s.
+- Parser 5/5 and current LSP 7/7 pass; added real-stdio live edit/diagnostic
+  transition coverage. Client compile succeeds. Documentation distinguishes
+  updating a VSIX from updating its external server. Packaging's existing
+  missing-license-text and Code's deprecation warnings were classified, not hidden.
+  This does not certify unrelated pending D169/D170 runtime/release work.
+
+## 2026-10-11 Executable control example hard numerical contracts
+
+- State-space-control now rejects invalid matrix/vector/period/conditioning and
+  iteration boundaries and returns actual trajectory/one-step/output/determinant.
+  Bounded append accumulation removes repeated whole-trajectory copying.
+- Independent closed-loop reference and meaningful numerical/boundary tests
+  turn the previously observed silver INCOMPLETE (0 tests) into silver 8/8.
+  Actual strict tree and VM-requested source-only isolated executions agree;
+  one bytecode call plus 44 declared interpreter fallbacks are not full VM proof.
+- README documents model units, conditioning threshold, commands and evidence
+  limits. Final corpus verification after D169/D170 remains required.
+- Final review rejected the initial self-catching negative assertions and missing
+  ordinary-constructor refinements. Explicit example invariants plus outside-catch
+  assertions close those issues: clean check/tree/VM-requested and 8/8 pass; an
+  invariant-removal scratch mutation fails the construction rejection test (7/8).
+  Re-review PASS. The general normative constructor-refinement root fix belongs
+  to the native/runtime editor, not an assumed workaround.
+
+## 2026-10-11 Durable language and scoped semantics closure (D168)
+
+- Replay v3 admits before defaults/coercion/injection; durable mutation uncertainty
+  survives failure/retry/rollback. Configuration, authority, selected lexical tools,
+  schemas and pinned output integrity reject incompatible or unverifiable reuse.
+  Failed resume re-enters the entrypoint; it is not program-counter restoration.
+- Owned tasks drain on success, cancel pending work on owner failure, preserve
+  captured authority and expose typed causes through the sole `join` API.
+  Real resource release covers all exits; recovery fallback returns once and
+  finite loop exhaustion is typed.
+- Agent/bridge/math/imported-tool resolution, context formals/source state and
+  qualified imported monitor identities are implemented and exercised. Unsupported
+  parallel streaming rejects before inputs. Complete published DI/math/resource
+  examples run; no affine or lazy-stream capability is falsely advertised.
+- Held particle channels now read authoritative native state independent of
+  visual stride; actual non-keyframe reaction regressions cover ancestry.
+- Default and real-model builds pass. Full actual pinned-oracle workspace:
+  2,093 passed in 208 suites, zero failures, six unchanged performance/doc ignores.
+  All 40 requested projects check clean; 39 boundary cases and 18 strict CLI
+  executions include real mutation/resume append delta one and honest VM fallbacks.
+  Grammar/inventories pass, tree-sitter 43 fixtures and 142 files, VSCode compiles.
+  Native general argument and quantity-alias closure is the next separate slice.
+- Final read-only review requests changes on thirteen cross-boundary paths.
+  D170 tracks recursively typed replay, imported/default mutation admission and
+  failed-worker accounting, task taint/propagation/default/control cleanup, monitor
+  policy confinement, declared rows, mathematical callbacks and context dispatch.
+  The observations above are exercised implementation evidence, not final approval.
+
+## 2026-10-11 Producer failure, placement and cancellation closure (D167)
+
+- Rejected controls validate before freezing; exceptional application/read paths
+  restore epochs and preserve typed causes. Failed MD is observable and inactive,
+  not a poisoned healthy bundle or a substituted trajectory.
+- Cached transforms and full ancestry/species/worker-generation gates are repaired.
+  Final review's held strided-read defect is closed by D168's authoritative idle
+  channel boundary and realised production-stride reaction regressions.
+- Nonoverlap reaction trials reject atomically without resampling; realized
+  interacting stress and reverse-convention limits are documented. Global cell
+  anchors precede RSA; 1/.5 ms equal-duration probes reject the former energy explosions
+  without changing physical rates/radii/diffusion/epsilon.
+- Reusable `cancel_atomic` invalidates the generation and returns to paused assay;
+  terminal stop still joins. Native/runtime/model and real MD/recovery tests pass.
+- Parent-owned GPU browser exercised corrected finite-energy cell/assay/MD, a
+  malformed control returning 400 while time progressed, UI cancellation and same-
+  session real MD reuse. A 10-second Metal rAF sample recorded 600 intervals, median/
+  p95 16.7 ms; no page errors. Explicit approximations remain, not clinical validation.
+
+## 2026-10-10 Real microscopic producers and consistent assay density (D166)
+
+- Cell refinement uses finite 10,000 granule carriers, actual selected coarse
+  state, native nuclear surface exclusion, 600 sites, motors and event-time state
+  chains. Coarse/fine secretion ownership and restriction are tested explicitly.
+- Molecular dynamics are a one-to-one 120 nm neutral conditional assay at nominal
+  1 mM equivalents and 10% crowders, not a weighted or resolved pore/lumen model.
+  Actual count/volume is 0.9993985 mM; 1040 ROI equivalents plus explicit outside
+  inventories sum to 963543. A measured explosive 0.1 ns WCA trajectory was rejected;
+  0.01/0.005 ns transport comparison and actual HTTP density/containment pass.
+- Managed real OpenMM monomer/dimer/hexamer preparation and moving topology-matched
+  protein streams run with ff14SB/TIP3P, explicit solvent and OpenCL. Short temperature
+  samples and approximately 1140–1580 steps/s are runtime evidence, not equilibrium,
+  NVE, PMF, hydrodynamic-radius or biological validation.
+- Stream/entity/generation selectors, low-rate clock quantization and standalone
+  handoff fixes have native/runtime regressions. Producer silver is 16/16 and actual
+  API/three-species MD tests pass; fine-scale viewer integration is a separate gate.
+
+## 2026-10-10 Conservative showcase coupling and finite source inventories (D165)
+
+- `field.add_source_amount` keeps additive finite inventory on existing sources,
+  delivers it once and exposes pending amount. Showcase conservation now independently
+  reconciles actual delivery plus pending inventory with credited fusion counts.
+- The coupled model uses one `physics.group`, reports explicit focus-clock origins,
+  and retains fractional driver progress during frequent paused observation epochs.
+  Bolus expiry is model-time-gated in the RHS, so an older reset cannot cancel a
+  replacement bolus.
+- Observed verification: 27 native physics tests, 11 runtime boundary tests, model
+  silver 11/11, strict 360-second full-model run and actual HTTP controls/request gaps.
+  One-worker overload achieved approximately 0.93–0.95× at 2× requested; frame p95
+  77.72 ms. Inventory/expiry bugs are closed; final shared-clock review still requires
+  low-rate quantization and stale standalone-handoff fixes. This is not live biological
+  calibration or a <5 ms claim.
+
+## 2026-10-10 Event-time particle state chains (D164)
+
+- Replaced the one-jump-per-step Markov approximation with Gillespie waiting times:
+  multiple transitions per transport step, timestamped events, fixed particle/step
+  random streams, reusable rate scratch storage, and explicit frozen-boundary semantics.
+- Negative/non-finite rates and bounded-work exhaustion reach Sema as typed failures
+  through `Engine::checked_step`, including synchronous, grouped and background drivers.
+- Evidence: the fast A→B→C probe (1000/s, 10 ms) changes from zero C particles to
+  1000/1000 C particles; permanent analytic-distribution and work-exhaustion regressions
+  pass. Targeted suites: frames/fields 12, particles 13 (2 performance cases ignored),
+  physics review regressions 13; debug CLI builds and the probe executes successfully.
+
+## 2026-10-10 `bytes` as a full sequence value (D163)
+
+- `crates/sema-runtime/src/byteseq.rs` (new): `from_value` (bytes / list / tuple of ints, range- and type-checked with the element index; `str` refused with the `.encode()` hint), `check_encoding` (UTF-8 only, positional or `encoding=`), `decode_utf8` (offset-naming `ValueError`), `render` (`bytes([..])` ≤ 32 bytes, else `bytes<N bytes>`).
+- Runtime: `bytes()` builtin (`prelude.rs`); `b[i]`/slices/`in`/iteration in the shared `interp.rs` paths (`eval_index`, `eval_slice`, `binary_values`, `vm_iter`, `iter_value`) so the VM matches; `list(b)`; empty bytes falsy; `str.encode`/`bytes.decode` (`calls.rs`); `bytes` annotations enforced at the call boundary (`calls.rs`, `interop.rs`); `crypto.sha256(bytes)`; `json.dumps(bytes)` → `JsonError` (`JsonEncodeError::ByteSequence`).
+- `fs.read_bytes` returns `bytes` (was `list[int]` capped at 1 MiB; now the confined-read bound); `fs.write_bytes` takes `bytes | list[int]` and refuses `str` (was any `str`, `DTypeError` on bad lists); `std.files.write_bytes` / `std.crypto.sha256_bytes` take `bytes | list[int]`.
+- Checker: `StaticType::Bytes` (`sema-core`); `bytes` annotations, `bytes(...)`/`s.encode()` → `bytes`, index/iteration → `int`, `list(b)` → `list[int]`, `b.decode()` → `str`, `bytes + bytes`, `int in bytes`, unknown `bytes` methods reported.
+- Tests: `crates/sema-runtime/tests/bytes_sequence.rs` (8, interpreter + VM parity), `tests/native_ops.rs` `fs_binary_csv_touch_and_recursive_directory_ops_are_real` asserts the `bytes` result. Docs: LANGUAGE.md §3.1 "Bytes", docs-site `language/types.md`, effects catalog fs rows, stdlib-api `files`/`crypto`.
+
+## 2026-10-10 Physics review fixes, engine groups, `clock.sleep` (D162)
+
+- Review findings (all 16): `Command::apply` is fallible (`engine::Apply`), failures are journaled (`JournalEntry::error`, `failed_commands`, `COMMAND` event `b = 1`) — no `.expect()` in command closures; `set_dirichlet`/`set_source`/`set_coupling` landing before a timed create is a `ValueError` at the call (`physics.rs` `create_id`/`check_set`); particle keyframes refresh on mutation and always carry the live meta; `Pool::run` catches partition panics, completes the barrier and re-raises on the caller; zero-state networks rejected; driver chunks are wall-bounded sub-chunks (start at 1 step, ≤ 2× growth); size caps `MAX_STATE_VALUES` 2²⁷ / `MAX_PARTICLES` 2²⁴ with `check_size`; inertial post-drift forces at `t_{n+1}`; `place(temperature)` must be finite ≥ 0; radius-0 placement checks overlap; `kernel_check` skips module receivers and resolves equations per module; queued `place`/`add` validated at the call (`ParticlesMeta::check_place`); periodic placement regions test the unwrapped candidate; RNG streams `indexed(purpose, index)`; `Grid::new` checked cell product; frame encode/decode checked shape products. A stepping panic marks a runner `"failed"`.
+- `crates/sema-physics/src/group.rs`: `Group` (one driver, sync intervals of `dt_sync`, `Member` trait over `Runner`s, member status `"grouped"`); runtime `physics.group(members, dt_sync=)` with `step/advance/run/pause/stop/status/observe/members`.
+- Network `set_input`/`set_state` reuse `units={}`/`state_units` for Quantities. `clock.sleep(duration)` (effect `clock.sleep`, benign); consecutive `clock.read` effects are journaled once. `http.serve` reports the bound address after flushing stdout (it already listened before the line; the showcase's own `print` precedes the bind).
+- Tests: `crates/sema-physics/tests/review_fixes.rs` (13) + `particles.rs` `rng_streams_are_disjoint`; `crates/sema-runtime/tests/physics_module.rs` (+6); `crates/sema-cli/tests/clock_and_serve.rs` (2).
+
+## 2026-10-10 `import physics`: B1 particles (D-9 Part B → D161)
+
+- `crates/sema-physics/src/particles.rs`: SoA particle engine (positions, velocities for inertial dynamics, forces, unwrapped displacement, species u16, state u8, stable ids u32, motor state); periodic/sphere/slab boxes (reflecting or `U(h)` energy walls); Brownian Euler–Maruyama, Langevin BAOAB, NVE Verlet; cell list rebuilt every step (edge `max(range, (V/N)^{1/3})`); pair energies with symbolic `dU/dr` (engine-supplied `r`, `radius_a/b`, `charge_a/b`; cutoff or `"contact"`, energy shift), externals with symbolic gradients, drift kernels; Doi fuse/split/convert with random-priority conflict resolution and uniform-ball fission placement; `doi_lambda`/`doi_k_on` (Erban–Chapman Eq. 31); Markov chains (constant or kernel rates of position/membrane gap/time/inputs, membrane and site guards, immobile states), zero-order supply; motor tracks; RSA/lattice/explicit placement, add/remove; keyframe stride; particle events 256–264; observables incl. energies, temperature, momentum, MSD, counts, conservation residuals. SplitMix64 streams keyed by (seed, id, step, purpose) → bit-identical for any thread count.
+- `engine.rs`: `Engine::take_events` (engine-emitted events drained every ≤256 steps and after commands), `Runner::command` returns whether it applied, `Runner::command_now` (fallible synchronous journaled command).
+- Runtime: `crates/sema-runtime/src/physics/particles.rs` (`physics.particles`, `periodic`/`sphere`/`slab`, `brownian`/`langevin`/`verlet`, `doi_rate`/`doi_k_on`, 18 handle methods); `kernel_check` consumers `physics.sphere`/`physics.slab` (`wall=`) and method consumers `.pair`/`.external`/`.drift` (a callee starting with `.` matches that method on any receiver).
+- Tests: `crates/sema-physics/tests/particles.rs` (11 + 2 ignored perf), `crates/sema-runtime/tests/physics_particles.rs` + fixture `tests/fixtures/particles`. Measured (M3 Max, release): WCA BD φ = 0.2 — 907 steps/s at 2×10⁴, 503–562 at 3×10⁴ (target ≥ 300); 10⁴ granules + 100 tracks + Markov at dt = 10 ms: 1527 steps/s.
+
+## 2026-10-10 `import physics`: B2 networks + B3 fields (D-9 Part B → D160)
+
+- New crate `crates/sema-physics`: `engine.rs` (`Runner`: step/advance, background `run(rate)` driver, pause/stop, double-buffered publish, queued commands with `at=` and a journal, events), `frame.rs` (binary frame v1 + `SEPM` bundle + reference decoders), `network.rs` (B2: Heun/RK4, per-cell params, CSR gap-junction coupling, output kernels + integrals), `field.rs` (B3: flux-form FTCS, stability error, Dirichlet, sources, sample/slice/downsampled export, conservation ledger), `pool.rs` (persistent lock-step worker pool, `SEMA_PHYSICS_THREADS`).
+- Runtime: `Value::Bytes` (`len`, `+`, `==`) and `Value::Physics` handles; `physics.rs` boundary (Quantity dimension checks, kernel compile via `equation_kernel`, typed errors `PhysicsError`/`StabilityError`); `physics.network` kernel consumer in `kernel_check.rs`; `http.serve` sends `bytes` bodies verbatim; `std.web.raw`. Dev profile builds `sema-physics` at opt-level 3.
+- Tests: `crates/sema-physics/tests/{iom2,islet,frames_fields}.rs` (IOM2 + CWS08 in `tests/fixtures/iom2.sema` vs science-spec §4.6; islet synchrony; ignored 1200-cell wave/perf), `crates/sema-runtime/tests/physics_module.rs` + fixture project `tests/fixtures/physics`. Measured: period 387.4 s, mean ISI 257 ms, Ca 0.060–0.198 µM; 1200 cells 4.5× real time (8 workers), wave 235 µm/s at g = 30 ± 20 pS (spec 40–150, calibration open); FTCS mass 2.8×10⁻¹⁵.
+- Open: B1 particles; fitting g to the 69 µm/s wave on the contact-graph geometry.
+
+## 2026-10-10 D-1..D-8 review fixes (37 findings; D148–D158 amended in place)
+
+- Panics removed: quantity `min/max` mixed operands (typed error), dimension exponents bounded ±64 (`units::MAX_EXPONENT`, ResourceLimit; checked display), budget folder checked `neg`/`div_euclid`/`rem_euclid`, bodiless `solve` (ClauseError, no debug_assert).
+- Budgets: enforced spend in private counters (writing a live `Usage` field is a TypeError); `spawn` captures the spawner's effect row + budget frames; budgets/`by` validated on impl/trait methods and nested defs; budget names must be immutable module constants (shadowing/mut/imports refused at check, load, run); `by X` resolves in module scope (imports, `models.<cap>` = built-in or `[models]` key) at check, load and run, static agents journal model identity; silver cap demands keyed by resolved callee; `Budget(...)` rejects unknown/retired fields; deterministic fill clamped/refused under a token cap; one token counter.
+- Clauses: policy rows = effect paths (+ string scopes), only `except=`; supervise/restart/fallback/heal/scope/solve shapes closed; `use template` renders into the simulate prompt, `use context/tools` shapes checked; monitor/subscriber `on` targets resolved; monitor capture collisions are static errors; REPL snippets + live patches run the clause/budget passes; vocabularies derived from `Directive::ALL`.
+- Resolver: `ERROR_KINDS` (errors.rs) / `BUILTIN_TYPES` (builtin_types.rs) registries with source-scan drift tests; expect handler state excludes the body exit; `solve all:` binds `solutions`; `service … at endpoints.*` symbolic; single-file impl on imported struct; qualified `x is m.T`; decorator args (symbolic `@assure/@inject/@provides` excepted), nested-def rebinding, equation `:=`; nested loops polynomial; `pub X +=` / `pub mut` / declaration-binding collisions rejected.
+- Units: exact CODATA R/F/ħ, sr lm lx Bq Gy Sv kat, quantity `==` across dimensions is a DimensionError, `sorted` on quantities, `duration`/multi-arg math DimensionError, `sema doc` renders `pub` bindings. tree-sitter `pub_binding` (+ stdlib in parse-examples); docs snippets, RUNTIME.md worker block, pilot/ migrated.
+
+
+## 2026-10-10 Native equation kernels (D-9 Part A → D159)
+
+- f64 lane (`sema-math/src/native.rs`, `eval.rs`): all-`f64`/`Vec[f64]` signatures evaluate IEEE (nearest-f64 literals, IEEE `/`, unchecked scientific/atan2/hypot/min/max/floor/ceil/round/trunc); shared fn pointers (`F64_POW` …); `KernelProvider` seam; `ode`/`dae` direct native path, `orbit`/`Fix`/`nonlinear_program` via `apply_callback`; integral-f64 `max_steps`; `MathError::KernelError`.
+- `diff(eq, "x")` (`sema-math/src/derive.rs`): AST→`Sym`→`Sym::diff`→equation.
+- New crate `crates/sema-kernel`: fragment checker/lowering (`lower.rs`, typed `KernelError` with construct + span), IR (`ir.rs`, hash-consed DAG, semantic SHA-256), Cranelift JIT (`jit.rs`, trampolines call the interpreter's fn pointers), IR interpreter (`interp.rs`), API `Kernel`/`ScalarFn`/`RhsFn`/`derive`/`check`/`NativeKernels`.
+- Runtime: equation calls dispatch to cached kernels (`math_bridge.rs`), derived equations cross as `Value::Equation`, `math.kernel(eq)` (registry row), `sema check` kernel-consumer hook (`kernel_check.rs`, `register_kernel_consumer`).
+- Tests: `crates/sema-kernel/tests/kernels.rs` (9 + ignored bench). Measured: LJ 23 ns, Debye–Hückel 4 ns, HH 7 ns, 20-state RHS 320 ns per call (69–452× vs interpreted); `ode` 16× insulin RHS, 50× 20-state, 52× stiff 20-state.
+
+## 2026-10-10 Units of measure (D-8 → D154–D158)
+
+- D154 unit table (`sema-syntax/src/units.rs`): SI base + derived units, `L M Da eV cal bar min h day angstrom/Å atm`, the 2022 SI prefixes (`u`/`µ`/`μ` micro), exact-symbol-first then unique prefix+unit disambiguation (exhaustive prefix × unit test; `m`/`M`/`mM`/`Mm`/`ms`/`mS`/`min`/`mol`/`cd`/`Pa`/`h` pinned), unit-expression parser (`* · space / ^int ()`), readable dimension names, CODATA 2018 `CONSTANTS`. Lexer literals `2.5nm 310K 5mM 1.2kDa 30pS 1e-10m 2m^2 1s^-1 3µM 1.5Å`; `degC` rejected with the `celsius()` fix-it.
+- D155 runtime (`domains.rs` `QuantityVal` = SI value + display unit): dimension-checked `+ - <`, integral rational powers, `math.sqrt`, quantity `sum/mean/min/max`, transcendental functions need plain numbers, dimensionless collapse (also for constructors), `.to(u)` returns a quantity (`.value_in(u)` the float), `.unit`, `.to_celsius()`; coherent SI display (`J/(K*mol)`, `m^2/s`, rates `1/s`); JSON codec `{value, unit}` lossless.
+- D156 `Quantity[<unit expr>]` annotations (parser + resolve), static dimension inference/errors in `typecheck.rs` (`StaticType::Quantity(Option<Dims>)`, cross-module typed imports via `check.rs`), runtime `DimensionError` at parameter/return/struct-field boundaries (`interop::coerce_quantity`, `construct.rs`).
+- D157 equations take plain numbers: quantity args / block variables are `DimensionError` with the `.value_in(u)` fix-it (`math_bridge.rs`).
+- D158 `pub NAME = expr` module bindings (parser, `visibility::ModuleSurface.bindings`, loader pass 3 in import order); `std.units` (constants, `kT`, `celsius`) replaces the deleted `std.quantities` (pilot migrated); `physical_constant` reads the one constant table (names `c_light`, `k_B`, …).
+- Tests: `sema-syntax` units (12), `sema-core` lexer, `sema-runtime/tests/units_runtime.rs` (9), `units_static.rs` (14), `sema-lsp/tests/units_hover.rs`, tree-sitter `test/corpus/units.txt`. Docs: LANGUAGE §5.55/§5.18/§6/§8, SYNTAX §28a, SCIENTIFIC-COMPUTING units row, docs-site `/language/quantities/` + cheat sheet. Bio example (pinned digests) intentionally untouched.
+
+## 2026-10-10 Clause honesty follow-up + honest `parallel` (D-5/D-6 → D152 follow-up, D153)
+
+- D152 follow-up (`sema-runtime/src/clauses.rs`, check errors + load `ClauseError`): subscriber `handle e !{row}:` keeps `!{}` and scoped entries; keyword-argument effect scopes (`fs.write(path="x")`) are parse errors; `emit` fills event field defaults and checks field `where` refinements (`ContractViolation`); module/decorator policies pushed before parameter binding (defaults, `@inject`, user-decorated callables); `ported def … from` bodies validated; `role`/`text` template-only; `on`/`handle` rejected in executable bodies; `validate e:` bodies walked; monitor capture resolves bare struct-field names at any depth with the `MonitorError` collision rule; directive lines in `struct`/`enum`/`impl` bodies rejected (`trait` reads only `law`); `solve:` holds only `var`/`constraint`, `heal:` only `require`/`rollout`; `supervise`-line kwargs rejected; context `slot … role <r>` rejected.
+- D153 `parallel`: sequential in input order; real concurrency only for `parallel [agent(x) for x in xs]` (`[scheduler] max_agent_parallel`); `ordered`/`unordered`/`stable`, `limit n`, `chunk n` satisfied by construction (positive ints); `on_error fail_fast|collect|skip`; `by <profile>` parse error; `worker` suites rejected.
+- Regression tests: `crates/sema-runtime/tests/clause_honesty.rs`. Docs: LANGUAGE §3.6 (directive errors + overloaded words `on`/`test`/`budget`), §5.3/5.5/5.8/5.9/5.11/5.14–5.17/5.19/5.51, §8 D152 row; SYNTAX.md examples + grammar excerpt.
+
+## 2026-10-10 Budgets, quantity literals, `by` resolution (D-2/D-3/D-4 → D149–D151)
+
+- D149 quantity literals: `sema-syntax/src/units.rs` is the one unit table (lexer suffixes, `Quantity(...)`, conversion, display; sema-math reads it); lexer `Tok::Quantity`/`Lit::Quantity` (`250ms` ≡ `Quantity(250, "ms")`), dimension-checked arithmetic (`DimensionError`), dimensionless collapse, `.to()/.value_in()`, canonical printing, `Quantity`/`duration` annotations; dead `Value::Duration` removed. Duration clauses: `budget time=`, service `time=` (was `deadline=`), `restart`/`heal` `window=` (now enforced sliding windows), bridge `timeout 5s` (was `timeout_ms`).
+- D150 budgets: schema `sema-syntax/src/budget.rs`, validator + accounting `sema-runtime/src/budget.rs` (check + load), frames charge/pre-flight model calls (clamped `max_tokens`), agent calls, spawns, and `time` (effect ops); `BudgetExceeded{dimension, limit, spent}` at the call site; nested circuits enforce every key; durable runs persist `budget_spent`; isolated parallel fan-out reserves per-member shares; one token unit (`count_tokens`: real tokenizer under `real-model`, else ceil(bytes/4)); `std.agents.Budget` replaces `AgentSpec.model_calls/tokens` and `AgentEnvelope.max_*`; `heal attempts=`; silver gate by AST/call-graph consumption (`budget::consumption`), no `text.contains("spawn ")`. Hidden defaults removed (circuit agents=1/spawn_depth=0, 8-step agent loop, simulate 512 → own `tokens`).
+- D151 `by`: check resolves to a declared `model` or `models.<cap>` (with suggestion); runtime `ModelBindingError`; model identity kwargs kept on `ModelVal.identity` and journaled; `by` before/after the effect row; circuit `by` is a parse error.
+- Regression tests: `crates/sema-runtime/tests/budgets.rs` (19). Corpus, stdlib, docs-site pages + playground, SYNTAX.md, grammar/tree-sitter/VS Code/LSP migrated.
+
+## 2026-10-10 Checker soundness D-1 (D148) — IN PROGRESS (checker + syntax landed; corpus migration and full-suite reconciliation running)
+
+- `crates/sema-runtime/src/resolve.rs`: static name resolution in `sema check` — undefined names, unknown annotation types, immutable rebinding (runtime `Env::bind` rule, flow-sensitive incl. loop back edges), all with spans and "did you mean"; `typecheck.rs`: attribute typos on receivers of known struct/enum type; declared types shadow same-named native builtins.
+- `print` demands `observe.record` (check + run, one table in `effect_demand.rs`); omitted rows run bounded by the caller's row (`calls.rs::frame_row`) instead of as `!{}`.
+- Unknown op on a built-in effect namespace is an error with suggestion; single-file `check` runs the project pipeline; `assert` is a parse error; augmented assignment `+= -= *= /= //= %=` (EBNF, tree-sitter, VS Code, LANGUAGE §3.8/§6).
+- Regression tests: `check::tests` (11 new), `tests/silent_no_ops.rs`, `sema-core/tests/assignment_syntax.rs`, `sema-cli/tests/assert_rejected.rs`.
 
 ## 2026-07-13 Production-readiness slices (D83–D147 + observation-v1) — IN PROGRESS (bounded Unix journal lifecycle green; performance/platform/signing gates open)
 - NATIVE INFERENCE REQUEST PRIMITIVES (2026-08-14): `std.inference` now supplies Sema-written `SamplingOptions`, `GenerationLimits`, `InferenceTask`, bounded validators, deterministic sampling defaults, task rendering, outer-fence normalization, and required-fragment checks. The standalone `sema-infer` runtime imports the module and uses it for coding, deterministic-simulation, and grounded-writing workflows instead of duplicating those policies in Rust. The assurance loader now preserves the runtime's unique-stem aliases for nested physical module IDs; the regression, all 15 assurance-engine tests, and all 23 loader-confinement tests pass. Embedded registry tests pass 4/4, stdlib visibility tests pass 16/16, and the consumer passes `sema check`, silver assurance (11/11 tests + two 64-case agent properties), and a strict three-workflow real-model run. Grammar drift and the 721-row scientific ledger are clean. The full workspace test run reached the environment-gated Quarks parity binary and failed its two upstream-required cases because `QUARKS_UPSTREAM_DIR` is unset; the pre-existing general conformance ledger also has a stale `service.checker` anchor.

@@ -1,0 +1,34 @@
+[
+  {
+    "resource_id": "ambulance-1",
+    "incident_id": "incident-a",
+    "risk": {
+      "blocked_segments": [],
+      "flood_risk": 0.1,
+      "fire_risk": 0.0,
+      "eta_seconds": 120
+    }
+  },
+  {
+    "resource_id": "ambulance-1",
+    "incident_id": "incident-b",
+    "risk": {
+      "blocked_segments": [],
+      "flood_risk": 0.1,
+      "fire_risk": 0.0,
+      "eta_seconds": 120
+    }
+  },
+  {
+    "resource_id": "rescue-1",
+    "incident_id": "incident-c",
+    "risk": {
+      "blocked_segments": [
+        "synthetic-bridge-closed"
+      ],
+      "flood_risk": 0.5,
+      "fire_risk": 0.0,
+      "eta_seconds": 120
+    }
+  }
+]

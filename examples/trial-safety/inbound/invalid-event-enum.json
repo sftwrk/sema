@@ -1,0 +1,18 @@
+[
+  {
+    "id": "invalid-enum",
+    "subject": {
+      "study_id": "SYNTH-STUDY-A",
+      "subject_id": "PSEUDO-001",
+      "site_id": "SITE-X"
+    },
+    "term": "rash",
+    "seriousness": "not_a_seriousness",
+    "expectedness": "expected",
+    "onset_epoch_s": null,
+    "narrative_summary": "synthetic rejection",
+    "source_report_ids": [
+      "invalid-report"
+    ]
+  }
+]

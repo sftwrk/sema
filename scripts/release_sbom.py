@@ -12,6 +12,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 
+from validate_rust_vendor import load_vendor, vendor_source
+
 MAX_ARTIFACTS = 1024
 MAX_LOCK_BYTES = 16 * 1024 * 1024
 PROVENANCE_BUNDLE = "sema-build-provenance.sigstore.json"
@@ -49,10 +51,13 @@ def spdx_id(kind: str, identity: str) -> str:
     return f"SPDXRef-{kind}-{slug}-{suffix}"
 
 
-def package_component(package: dict[str, object]) -> dict[str, object]:
+def package_component(
+    package: dict[str, object], vendor: dict | None = None
+) -> dict[str, object]:
     name = str(package["name"])
     version = str(package["version"])
-    source = str(package.get("source", "workspace"))
+    record = (vendor or {}).get((name, version)) if not package.get("source") else None
+    source = vendor_source(record) if record else str(package.get("source", "workspace"))
     identity = f"{name}@{version}#{source}"
     component = {
         "SPDXID": spdx_id("Package", identity),
@@ -75,6 +80,21 @@ def package_component(package: dict[str, object]) -> dict[str, object]:
                 "referenceLocator": f"pkg:cargo/{quote(name)}@{quote(version)}",
             }
         ]
+    if record:
+        component["downloadLocation"] = "NOASSERTION"
+        component["licenseDeclared"] = record["license"]
+        component["sourceInfo"] = (
+            f'Local third-party modification of {record["archive_url"]}; '
+            f'upstream archive SHA256 {record["archive_sha256"]}; '
+            f'modified tree SHA256 {record["tree_sha256"]}. '
+            "Only Cargo.toml changes: paste aliases pastey =0.2.3. "
+            "The upstream archive is not the modified package download."
+        )
+        component["externalRefs"] = [{
+            "referenceCategory": "OTHER",
+            "referenceType": "sema-vendored-source",
+            "referenceLocator": source,
+        }]
     return component
 
 
@@ -115,7 +135,8 @@ def generate(
     packages = lock.get("package")
     if not isinstance(packages, list) or not packages:
         raise ValueError("Cargo.lock has no package inventory")
-    components = [package_component(package) for package in packages]
+    vendor = load_vendor(root)
+    components = [package_component(package, vendor) for package in packages]
     component_ids = [str(component["SPDXID"]) for component in components]
 
     excluded = {sbom_path.name, subjects_path.name, PROVENANCE_BUNDLE, SBOM_BUNDLE}

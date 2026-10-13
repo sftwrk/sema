@@ -9,12 +9,13 @@ assure silver
 
 
 def assured_report() -> PilotReport !{}:
-    outcome = run_pilot()
-    match outcome:
+    # Sema has no `panic`: a failed pilot is a statement-assertion violation,
+    # which fails the calling assurance test with blame.
+    match run_pilot():
         case Ok(report):
             return report
-        case Err(reason):
-            panic("pilot failed during assurance: " + reason)
+        case Err(_):
+            ensure false   # always violated: the pilot run failed
 
 
 test "hidden structural shift is detected and recovered through validation":

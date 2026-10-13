@@ -1,0 +1,6 @@
+# Configured only in the isolated real-model software lane. Its model identity
+# must name the ACTUAL generation weights, never the canonical placeholder
+# MiniCheck identity. This proves invocation/protocol, not calibrated semantics.
+@provides("judge.bounded")
+pub def bounded_verifier(prompt: str, max_tokens: int) -> str !{model.invoke, model.load("library/models/**")}:
+    return generate(prompt, max_tokens)

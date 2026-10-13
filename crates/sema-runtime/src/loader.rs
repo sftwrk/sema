@@ -106,6 +106,51 @@ pub struct SessionCall {
     pub value_json: String,
     pub model_calls: i64,
     pub total_tokens: i64,
+    /// Agent invocations that executed in the isolated session.
+    pub agent_calls: u64,
+}
+
+/// Usage survives every launched worker outcome, including typed failures.
+#[derive(Debug)]
+pub(crate) struct SessionOutcome {
+    pub result: Result<String, (String, SessionCause)>,
+    pub model_calls: i64,
+    pub total_tokens: i64,
+    pub agent_calls: u64,
+}
+
+/// A typed cause either has faithful wire encoding or an explicit transport
+/// failure. The full diagnostic is carried separately and never re-encoded.
+#[derive(Debug)]
+pub(crate) enum SessionCause {
+    Encoded(String),
+    EncodingFailure(String),
+}
+
+impl SessionCause {
+    pub(crate) fn from_value(value: &Value) -> Self {
+        match crate::json::try_to_durable_json(value) {
+            Ok(encoded) => Self::Encoded(encoded),
+            Err(reason) => Self::EncodingFailure(reason.to_string()),
+        }
+    }
+
+    pub(crate) fn into_value(self) -> Value {
+        let reason = match self {
+            Self::Encoded(encoded) => match crate::json::parse_durable(&encoded) {
+                Ok(value) => return value,
+                Err(reason) => reason,
+            },
+            Self::EncodingFailure(reason) => reason,
+        };
+        // Error payloads remain bounded even if an encoder/parser diagnostic
+        // itself contains user-controlled text.
+        let detail: String = reason.chars().take(1024).collect();
+        Value::error(
+            "TransportError",
+            format!("typed error cause could not be transported: {detail}"),
+        )
+    }
 }
 
 impl Session {
@@ -210,89 +255,160 @@ impl Session {
         func: &str,
         input_json: &str,
     ) -> Result<SessionCall, String> {
-        self.calls += 1;
-        let Some(env) = self.interp.module_envs.get(module).cloned() else {
-            self.failed = true;
-            return Err(format!("no module '{module}'"));
-        };
-        let Some(callable) = env.get(func) else {
-            self.failed = true;
-            return Err(format!("no function '{func}' in module '{module}'"));
-        };
-        let mut input = match crate::json::parse(input_json) {
-            Ok(input) => input,
-            Err(error) => {
-                self.failed = true;
-                return Err(error);
-            }
-        };
-        let param_type = match &callable {
-            Value::Agent(agent) => agent
-                .decl
-                .callable
-                .params
-                .first()
-                .and_then(|param| param.ty.as_ref()),
-            Value::Fn(function) => function
-                .def
-                .params
-                .first()
-                .and_then(|param| param.ty.as_ref()),
-            _ => None,
-        };
-        if let Some(ty) = param_type {
-            input = match self.interp.coerce_to_type(input, ty) {
-                Ok(input) => input,
-                Err(error) => {
-                    self.failed = true;
-                    return Err(format!("input type error: {error}"));
-                }
-            };
-        }
-        let usage = Interp::new_usage_acc();
-        self.interp.meter_stack.push(usage.clone());
-        let ctx = self.interp.ctx(module);
-        let result = self.interp.call_value(
-            &ctx,
-            &callable,
-            vec![input],
-            Vec::new(),
-            sema_core::span::Span::dummy(),
+        let input = crate::json::parse(input_json)?;
+        let outcome = self.call_value_within(
+            module,
+            func,
+            input,
+            crate::budget::BudgetSpec::default(),
+            false,
         );
-        self.interp.meter_stack.pop();
-        if let Err(error) = self.interp.journal.check() {
-            self.failed = true;
-            return Err(error);
-        }
-        let fields = usage.fields.borrow();
-        let model_calls = fields
-            .get("total_calls")
-            .and_then(Value::as_f64)
-            .unwrap_or(0.0) as i64;
-        let total_tokens = fields
-            .get("total_tokens")
-            .and_then(Value::as_f64)
-            .unwrap_or(0.0) as i64;
-        match result {
-            Ok(value) => match crate::json::try_to_json(&value) {
-                Ok(value_json) => Ok(SessionCall {
-                    value_json,
-                    model_calls,
-                    total_tokens,
-                }),
-                Err(error) => {
-                    self.failed = true;
-                    Err(format!("output JSON encoding failed: {error}"))
+        outcome
+            .result
+            .map(|value_json| SessionCall {
+                value_json,
+                model_calls: outcome.model_calls,
+                total_tokens: outcome.total_tokens,
+                agent_calls: outcome.agent_calls,
+            })
+            .map_err(|(message, _)| message)
+    }
+
+    /// Faithful internal worker transport; counters are independent of outcome.
+    pub(crate) fn call_json_within(
+        &mut self,
+        module: &str,
+        func: &str,
+        input_json: &str,
+        share: crate::budget::BudgetSpec,
+    ) -> SessionOutcome {
+        match crate::json::parse_durable(input_json) {
+            Ok(input) => self.call_value_within(module, func, input, share, true),
+            Err(message) => {
+                self.failed = true;
+                SessionOutcome {
+                    result: Err((
+                        message.clone(),
+                        SessionCause::from_value(&Value::error("TransportError", message)),
+                    )),
+                    model_calls: 0,
+                    total_tokens: 0,
+                    agent_calls: 0,
                 }
-            },
-            Err(Flow::Error(error)) => {
-                self.failed = true;
-                Err(format!("{}: {}", error.kind(), error.message()))
             }
-            Err(_) => {
-                self.failed = true;
-                Err("isolated call terminated with non-local control flow".to_string())
+        }
+    }
+
+    fn call_value_within(
+        &mut self,
+        module: &str,
+        func: &str,
+        mut input: Value,
+        share: crate::budget::BudgetSpec,
+        durable: bool,
+    ) -> SessionOutcome {
+        self.calls += 1;
+        self.interp
+            .push_budget(share, "parallel member share".to_string(), None);
+        let result = (|| {
+            let env = self
+                .interp
+                .module_envs
+                .get(module)
+                .cloned()
+                .ok_or_else(|| {
+                    Flow::Error(crate::errors::RtError::new(
+                        "NameError",
+                        format!("no module '{module}'"),
+                    ))
+                })?;
+            let callable = env.get(func).ok_or_else(|| {
+                Flow::Error(crate::errors::RtError::new(
+                    "NameError",
+                    format!("no function '{func}' in module '{module}'"),
+                ))
+            })?;
+            let param_type = match &callable {
+                Value::Agent(agent) => agent
+                    .decl
+                    .callable
+                    .params
+                    .first()
+                    .and_then(|p| p.ty.as_ref()),
+                Value::Fn(function) => function.def.params.first().and_then(|p| p.ty.as_ref()),
+                _ => None,
+            };
+            if let Some(ty) = param_type {
+                input = self.interp.coerce_to_type(input, ty).map_err(|message| {
+                    Flow::Error(crate::errors::RtError::new(
+                        "TypeError",
+                        format!("input type error: {message}"),
+                    ))
+                })?;
             }
+            let ctx = self.interp.ctx(module);
+            self.interp.call_value(
+                &ctx,
+                &callable,
+                vec![input],
+                Vec::new(),
+                sema_core::span::Span::dummy(),
+            )
+        })();
+        let spend = self
+            .interp
+            .budget_stack
+            .pop()
+            .map(|frame| frame.spend.clone())
+            .unwrap_or_default();
+        let agent_calls = spend.agent_calls.get();
+        let model_calls = spend.model_calls.get() as i64;
+        let total_tokens = spend.tokens.get() as i64;
+        let result = match self.interp.journal.check() {
+            Ok(()) => result,
+            Err(message) => Err(Flow::Error(crate::errors::RtError::new(
+                "JournalUnavailable",
+                message,
+            ))),
+        };
+        let result = match result {
+            Ok(value) => {
+                let encoded = if durable {
+                    crate::json::try_to_durable_json(&value)
+                } else {
+                    crate::json::try_to_json(&value)
+                };
+                encoded.map_err(|error| {
+                    if durable {
+                        crate::errors::RtError::new(
+                            "TransportError",
+                            format!("output encoding failed: {error}"),
+                        )
+                    } else {
+                        crate::errors::RtError::new(
+                            "JsonError",
+                            format!("output JSON encoding failed: {error}"),
+                        )
+                    }
+                })
+            }
+            Err(Flow::Error(error)) => Err(error),
+            Err(_) => Err(crate::errors::RtError::new(
+                "ControlFlowError",
+                "isolated call terminated with non-local control flow",
+            )),
+        }
+        .map_err(|error| {
+            self.failed = true;
+            let message = format!("{}: {}", error.kind(), error.message());
+            let cause = SessionCause::from_value(&error.value);
+            (message, cause)
+        });
+        SessionOutcome {
+            result,
+            model_calls,
+            total_tokens,
+            agent_calls,
         }
     }
 }
@@ -507,6 +623,13 @@ struct Discovery {
     aggregate_bytes: u64,
 }
 
+fn excluded_source_directory(name: &std::ffi::OsStr) -> bool {
+    matches!(
+        name.to_str(),
+        Some(".git" | ".venv" | "node_modules" | "__pycache__" | ".cache")
+    )
+}
+
 impl Discovery {
     fn record_directory(&mut self, path: &Path) -> Result<(), String> {
         self.directory_count += 1;
@@ -606,7 +729,15 @@ impl Discovery {
                 ));
             }
             if metadata.is_dir() {
+                if path.file_name().is_some_and(excluded_source_directory) {
+                    continue;
+                }
+                if path.join("sema.toml").is_file() {
+                    continue;
+                }
                 self.collect(&path, source_root, package, depth + 1, out)?;
+                // A nested manifest starts a different package namespace.
+                // The workspace catalog discovers it independently.
                 continue;
             }
             if !metadata.is_file() {
@@ -882,30 +1013,36 @@ struct InstalledCatalog {
     short: BTreeMap<String, Vec<usize>>,
 }
 
-fn discover_load_sources(root: &Path) -> Result<(Vec<DiscoveredSource>, InstalledCatalog), String> {
-    let (project_root, mut discovery, project) = discover_project_sources(root, false)?;
-    let mut installed = Vec::new();
-    discover_installed_sources(root, &project_root, &mut discovery, &mut installed)?;
-    sort_sources(&mut installed);
-    let mut exact: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    let mut short: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    for (index, source) in installed.iter().enumerate() {
-        exact
-            .entry(source.module_id.clone())
-            .or_default()
-            .push(index);
-        if let Some(alias) = &source.short_import {
-            short.entry(alias.clone()).or_default().push(index);
+impl InstalledCatalog {
+    fn new(mut sources: Vec<DiscoveredSource>) -> Self {
+        sort_sources(&mut sources);
+        let mut exact: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        let mut short: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for (index, source) in sources.iter().enumerate() {
+            exact
+                .entry(source.module_id.clone())
+                .or_default()
+                .push(index);
+            if let Some(alias) = &source.short_import {
+                short.entry(alias.clone()).or_default().push(index);
+            }
         }
-    }
-    Ok((
-        project,
-        InstalledCatalog {
-            sources: installed,
+        Self {
+            sources,
             exact,
             short,
-        },
-    ))
+        }
+    }
+}
+
+fn discover_load_sources(
+    root: &Path,
+    include_tests: bool,
+) -> Result<(Vec<DiscoveredSource>, InstalledCatalog, Discovery), String> {
+    let (project_root, mut discovery, project) = discover_project_sources(root, include_tests)?;
+    let mut installed = Vec::new();
+    discover_installed_sources(root, &project_root, &mut discovery, &mut installed)?;
+    Ok((project, InstalledCatalog::new(installed), discovery))
 }
 
 fn ambiguous_installed_import(
@@ -1110,7 +1247,7 @@ fn short_module_aliases<'a>(module_ids: impl Iterator<Item = &'a str>) -> BTreeM
 }
 
 fn load_reachable_sources(root: &Path, project_package: &str) -> Result<LoadedSources, String> {
-    let (project_sources, catalog) = discover_load_sources(root)?;
+    let (project_sources, catalog, _) = discover_load_sources(root, false)?;
     let mut aggregate_bytes = 0;
     let mut parsed = Vec::new();
     let mut source_paths = BTreeMap::new();
@@ -1184,6 +1321,480 @@ pub(crate) fn discover_project_modules(
         .into_iter()
         .map(|source| (source.module_id, source.path))
         .collect())
+}
+
+/// The import spelling rule shared by execution and non-executing tools.
+pub fn import_identity(
+    path: &[String],
+    package: &str,
+    aliases: &BTreeMap<String, String>,
+) -> String {
+    let key = import_key(path, package);
+    if crate::visibility::stdlib_stem(path).is_some() {
+        return key.into_owned();
+    }
+    aliases
+        .get(key.as_ref())
+        .cloned()
+        .unwrap_or_else(|| key.into_owned())
+}
+
+pub(crate) fn import_key<'a>(path: &'a [String], package: &str) -> std::borrow::Cow<'a, str> {
+    if let Some(stem) = crate::visibility::stdlib_stem(path) {
+        return stem.into();
+    }
+    let path = if path.first().map(String::as_str) == Some(package) {
+        &path[1..]
+    } else {
+        path
+    };
+    if let [name] = path {
+        name.as_str().into()
+    } else {
+        path.join(".").into()
+    }
+}
+
+pub fn ambient_namespace(name: &str) -> bool {
+    crate::prelude::NAMESPACES.contains(&name)
+}
+
+pub fn native_module_names() -> impl Iterator<Item = &'static str> {
+    crate::prelude::NAMESPACES
+        .iter()
+        .chain(crate::prelude::STDLIB_MODULES.iter())
+        .copied()
+}
+
+pub fn native_import(path: &[String], named: bool) -> bool {
+    !named
+        && path.len() == 1
+        && (ambient_namespace(&path[0]) || crate::prelude::is_stdlib_module(&path[0]))
+}
+
+/// A bounded source snapshot. Parsing is cached by exact source contents; invalid
+/// overlays replace the AST rather than retaining last-good semantic edges.
+#[derive(Clone)]
+pub struct StaticSource {
+    pub name: String,
+    pub path: Option<PathBuf>,
+    pub kind: &'static str,
+    pub text: std::sync::Arc<str>,
+    pub module: Option<std::sync::Arc<Module>>,
+    pub tokens: std::sync::Arc<Vec<sema_core::token::Token>>,
+    pub error: Option<(sema_core::span::Span, String)>,
+}
+
+#[derive(Default)]
+pub struct StaticSourceCache {
+    sources: BTreeMap<String, StaticSource>,
+}
+
+pub struct StaticCatalog {
+    pub root: PathBuf,
+    pub package: String,
+    pub sources: Vec<StaticSource>,
+    pub aliases: BTreeMap<String, String>,
+    /// Available, not necessarily reachable: discovery never parses unused packages.
+    pub available: Vec<(String, Option<PathBuf>, &'static str)>,
+    pub lint_options: crate::lint::LintOptions,
+}
+
+impl StaticSourceCache {
+    /// Source bytes retained by the cache, including failed-generation safety checks.
+    pub fn retained_source_bytes(&self) -> usize {
+        self.sources.values().map(|source| source.text.len()).sum()
+    }
+    fn parse(
+        &mut self,
+        name: String,
+        path: Option<PathBuf>,
+        kind: &'static str,
+        text: String,
+    ) -> StaticSource {
+        let key = path
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| format!("sema:stdlib/{name}"));
+        if let Some(old) = self.sources.get(&key) {
+            if old.text.as_ref() == text && old.name == name {
+                return old.clone();
+            }
+        }
+        let (module, tokens, error) = match parser::parse_with_tokens(&text) {
+            Ok((module, tokens)) => (Some(std::sync::Arc::new(module)), tokens, None),
+            Err(error) => (None, Vec::new(), Some((error.span, error.message))),
+        };
+        let source = StaticSource {
+            name,
+            path,
+            kind,
+            text: text.into(),
+            module,
+            tokens: std::sync::Arc::new(tokens),
+            error,
+        };
+        self.sources.insert(key, source.clone());
+        source
+    }
+}
+
+/// Discover/check source only. This function cannot construct an interpreter,
+/// evaluate declarations, resolve credentials, run providers, or fetch packages.
+pub fn static_catalog(
+    root: &Path,
+    overlays: &BTreeMap<PathBuf, String>,
+    cache: &mut StaticSourceCache,
+) -> Result<StaticCatalog, String> {
+    let result = static_catalog_inner(root, overlays, cache);
+    if result.is_err() {
+        cache.sources.clear();
+    }
+    result
+}
+
+fn static_catalog_inner(
+    root: &Path,
+    overlays: &BTreeMap<PathBuf, String>,
+    cache: &mut StaticSourceCache,
+) -> Result<StaticCatalog, String> {
+    let root = canonical_project_root(root)?;
+    let package = root
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("app")
+        .replace('-', "_");
+    let lint_options = static_lint_options(&root)?;
+    let (project, installed, mut discovery) = discover_load_sources(&root, true)?;
+    let mut aliases = BTreeMap::new();
+    let mut sources = Vec::new();
+    let mut pending = BTreeSet::new();
+    let mut bytes = 0;
+    let mut virtual_directories = BTreeSet::new();
+    for source in project.iter().chain(installed.sources.iter()) {
+        if let Some(text) = overlays.get(&source.path) {
+            if text.len() as u64 > LOADER_MAX_SOURCE_BYTES {
+                return Err("overlay exceeds source limit".into());
+            }
+            discovery.aggregate_bytes =
+                discovery.aggregate_bytes - source.bytes + text.len() as u64;
+            if discovery.aggregate_bytes > LOADER_MAX_AGGREGATE_SOURCE_BYTES {
+                return Err("overlays exceed aggregate catalog source limit".into());
+            }
+        }
+    }
+    for (path, text) in overlays {
+        if project.iter().any(|s| &s.path == path) || path.extension().is_none_or(|e| e != "sema") {
+            continue;
+        }
+        let (source_root, kind) = if path.starts_with(root.join("src")) {
+            (root.join("src"), "project")
+        } else if path.starts_with(root.join("tests")) {
+            (root.join("tests"), "test")
+        } else {
+            continue;
+        };
+        let relative = path.strip_prefix(&source_root).map_err(|e| e.to_string())?;
+        if relative
+            .components()
+            .any(|c| !matches!(c, std::path::Component::Normal(_)))
+        {
+            return Err("overlay path escapes source root".into());
+        }
+        let directories = relative.parent().unwrap_or_else(|| Path::new(""));
+        if directories
+            .components()
+            .any(|c| excluded_source_directory(c.as_os_str()))
+        {
+            continue;
+        }
+        if directories.components().count() > LOADER_MAX_DIRECTORY_DEPTH {
+            return Err("overlay exceeds maximum directory depth".into());
+        }
+        if path
+            .parent()
+            .into_iter()
+            .flat_map(Path::ancestors)
+            .take_while(|p| *p != root)
+            .any(|p| p != source_root && p.join("sema.toml").is_file())
+        {
+            continue;
+        }
+        for parent in path
+            .parent()
+            .into_iter()
+            .flat_map(Path::ancestors)
+            .take_while(|p| p.starts_with(&root))
+        {
+            if parent.exists() && is_link(&safe_metadata(parent)?) {
+                return Err(format!(
+                    "overlay parent symlink is forbidden: {}",
+                    parent.display()
+                ));
+            }
+        }
+        if text.len() as u64 > LOADER_MAX_SOURCE_BYTES {
+            return Err("overlay exceeds source limit".into());
+        }
+        if discovery.module_count >= LOADER_MAX_MODULES {
+            return Err("overlay exceeds combined catalog module limit".into());
+        }
+        discovery.module_count += 1;
+        discovery.aggregate_bytes += text.len() as u64;
+        if discovery.aggregate_bytes > LOADER_MAX_AGGREGATE_SOURCE_BYTES {
+            return Err("overlay exceeds aggregate catalog source limit".into());
+        }
+        discovery.record_entry(path)?;
+        let mut directory = source_root.clone();
+        if !directory.exists() && virtual_directories.insert(directory.clone()) {
+            discovery.record_directory(&directory)?;
+        }
+        for component in directories.components() {
+            directory.push(component.as_os_str());
+            if !directory.exists() && virtual_directories.insert(directory.clone()) {
+                discovery.record_entry(&directory)?;
+                discovery.record_directory(&directory)?;
+            }
+        }
+        bytes += text.len() as u64;
+        let name = relative
+            .with_extension("")
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join(".");
+        if project.iter().any(|s| s.module_id == name)
+            || sources.iter().any(|s: &StaticSource| s.name == name)
+        {
+            return Err(format!("duplicate overlay module identity '{name}'"));
+        }
+        let parsed = cache.parse(name, Some(path.clone()), kind, text.clone());
+        if let Some(module) = &parsed.module {
+            enqueue_installed_imports(
+                module,
+                &parsed.name,
+                &package,
+                &installed,
+                &mut pending,
+                &mut aliases,
+            )?;
+        }
+        sources.push(parsed);
+    }
+    let project_aliases = short_module_aliases(
+        project
+            .iter()
+            .map(|s| s.module_id.as_str())
+            .chain(sources.iter().map(|s| s.name.as_str())),
+    );
+    aliases.extend(project_aliases);
+    let mut admit = |source: &DiscoveredSource, kind| -> Result<StaticSource, String> {
+        let text = if let Some(text) = overlays.get(&source.path) {
+            if text.len() as u64 > LOADER_MAX_SOURCE_BYTES {
+                return Err(format!(
+                    "overlay exceeds source limit: {}",
+                    source.path.display()
+                ));
+            }
+            bytes += text.len() as u64;
+            if bytes > LOADER_MAX_AGGREGATE_SOURCE_BYTES {
+                return Err("overlays exceed aggregate source limit".into());
+            }
+            text.clone()
+        } else {
+            read_discovered_source(source, &mut bytes)?
+        };
+        Ok(cache.parse(
+            source.module_id.clone(),
+            Some(source.path.clone()),
+            kind,
+            text,
+        ))
+    };
+    for source in &project {
+        let kind = if source.path.starts_with(root.join("tests")) {
+            "test"
+        } else {
+            "project"
+        };
+        let parsed = admit(source, kind)?;
+        if let Some(module) = &parsed.module {
+            enqueue_installed_imports(
+                module,
+                &source.module_id,
+                &package,
+                &installed,
+                &mut pending,
+                &mut aliases,
+            )?;
+        }
+        sources.push(parsed);
+    }
+    let mut seen = BTreeSet::new();
+    while let Some(index) = pending.pop_first() {
+        if !seen.insert(index) {
+            continue;
+        }
+        let source = &installed.sources[index];
+        let parsed = admit(source, "installed")?;
+        if let Some(module) = &parsed.module {
+            enqueue_installed_imports(
+                module,
+                &source.module_id,
+                &package,
+                &installed,
+                &mut pending,
+                &mut aliases,
+            )?;
+        }
+        if sources.iter().any(|s| s.name == parsed.name) {
+            return Err(format!("duplicate module identity '{}'", parsed.name));
+        }
+        sources.push(parsed);
+    }
+    let mut examined = 0;
+    while examined < sources.len() {
+        let mut wanted = BTreeSet::new();
+        if let Some(module) = &sources[examined].module {
+            for decl in &module.decls {
+                if let DeclKind::Import {
+                    module: path,
+                    membrane,
+                    ..
+                } = &decl.kind
+                {
+                    if !membrane.is_foreign() {
+                        wanted.insert(import_identity(path, &package, &aliases));
+                    }
+                }
+            }
+        }
+        examined += 1;
+        for name in wanted {
+            if sources.iter().any(|s| s.name == name) {
+                continue;
+            }
+            if let Some((_, text)) = crate::stdlib::STDLIB.iter().find(|(stem, _)| *stem == name) {
+                sources.push(cache.parse(name, None, "stdlib", (*text).to_owned()));
+            }
+        }
+    }
+    sources.sort_by(|a, b| a.name.cmp(&b.name));
+    let live: BTreeSet<_> = sources
+        .iter()
+        .map(|s| {
+            s.path
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| format!("sema:stdlib/{}", s.name))
+        })
+        .collect();
+    cache.sources.retain(|key, _| live.contains(key));
+    let mut available: Vec<_> = installed
+        .sources
+        .iter()
+        .map(|s| (s.module_id.clone(), Some(s.path.clone()), "installed"))
+        .collect();
+    available.extend(
+        crate::stdlib::STDLIB
+            .iter()
+            .map(|(name, _)| ((*name).to_owned(), None, "stdlib")),
+    );
+    Ok(StaticCatalog {
+        root,
+        package,
+        sources,
+        aliases,
+        available,
+        lint_options,
+    })
+}
+
+/// Canonical embedded sources, for explicit stdlib reflection (not project shadows).
+pub fn embedded_sources() -> impl Iterator<Item = (&'static str, &'static str)> {
+    crate::stdlib::STDLIB.iter().copied()
+}
+
+pub fn embedded_source(name: &str) -> Option<&'static str> {
+    crate::stdlib::STDLIB
+        .iter()
+        .find(|(stem, _)| *stem == name)
+        .map(|(_, text)| *text)
+}
+
+/// Read one admitted project/test/installed source without parsing or executing it.
+pub fn static_source_text(root: &Path, path: &Path) -> Result<String, String> {
+    let (project, installed, _) = discover_load_sources(root, true)?;
+    let source = project
+        .iter()
+        .chain(installed.sources.iter())
+        .find(|source| source.path == path)
+        .ok_or_else(|| "source URI is not in the bounded project catalog".to_string())?;
+    read_discovered_source(source, &mut 0)
+}
+
+pub fn static_lint_options(root: &Path) -> Result<crate::lint::LintOptions, String> {
+    crate::lint::LintOptions::from_toml(&crate::config::read_config(root)?.unwrap_or_default())
+        .map_err(|error| format!("LINT001: {error}"))
+}
+
+/// Explicit generation-checked source fix. The original inode is retained in a
+/// private recovery directory, protecting writes through an editor's old handle.
+pub fn replace_static_source(
+    root: &Path,
+    path: &Path,
+    expected: &str,
+    replacement: &str,
+) -> Result<PathBuf, String> {
+    if replacement.len() as u64 > LOADER_MAX_SOURCE_BYTES {
+        return Err("fixed source exceeds source limit".into());
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        let root = canonical_project_root(root)?;
+        let (project, _, discovery) = discover_load_sources(&root, true)?;
+        let source = project
+            .iter()
+            .find(|source| source.path == path)
+            .ok_or("fix target is not an admitted project/test source")?;
+        let root_id = discovery
+            .visited
+            .iter()
+            .find(|(_, path)| path.as_path() == root.as_path())
+            .map(|(identity, _)| *identity)
+            .ok_or("project root identity is absent from discovery")?;
+        let relative = path.strip_prefix(&root).map_err(|e| e.to_string())?;
+        crate::confined_fs::replace_checked(
+            &root,
+            relative,
+            expected.as_bytes(),
+            replacement.as_bytes(),
+            root_id,
+            source.identity,
+            |stage| {
+                #[cfg(test)]
+                source_fix_hook(stage);
+                #[cfg(not(test))]
+                let _ = stage;
+            },
+        )
+        .map(|recovery| root.join(recovery))
+        .map_err(|error| {
+            format!(
+                "{}: {error}",
+                if error.kind() == std::io::ErrorKind::Unsupported {
+                    "FixUnsupported"
+                } else {
+                    "FixRefused"
+                }
+            )
+        })
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = (root, path, expected);
+        Err("FixUnsupported: this platform lacks the required descriptor-relative exclusive publication; use versioned LSP edits".into())
+    }
 }
 
 fn invalid_provider(module: &str, function: &str) -> String {
@@ -1266,9 +1877,50 @@ impl Interp {
     pub(crate) fn build_from_modules(
         root: &Path,
         pkg: &str,
-        parsed: Vec<(String, String, Module)>,
+        mut parsed: Vec<(String, String, Module)>,
     ) -> Result<Interp, String> {
-        let module_aliases = short_module_aliases(parsed.iter().map(|(name, _, _)| name.as_str()));
+        // Reentry keeps supplied (possibly mutated) ASTs authoritative, while
+        // admitting the same transitive installed imports as disk execution.
+        let project_root = canonical_project_root(root)?;
+        let mut discovery = Discovery::default();
+        discovery.record_identity(&project_root, &safe_metadata(&project_root)?)?;
+        let mut sources = Vec::new();
+        discover_installed_sources(root, &project_root, &mut discovery, &mut sources)?;
+        let catalog = InstalledCatalog::new(sources);
+        let mut module_aliases =
+            short_module_aliases(parsed.iter().map(|(name, _, _)| name.as_str()));
+        let mut pending = BTreeSet::new();
+        for (name, _, module) in &parsed {
+            enqueue_installed_imports(
+                module,
+                name,
+                pkg,
+                &catalog,
+                &mut pending,
+                &mut module_aliases,
+            )?;
+        }
+        let mut admitted = BTreeSet::new();
+        let mut bytes = 0;
+        while let Some(index) = pending.pop_first() {
+            if !admitted.insert(index) {
+                continue;
+            }
+            let source = &catalog.sources[index];
+            if parsed.iter().any(|(name, _, _)| name == &source.module_id) {
+                continue;
+            }
+            let loaded = parse_discovered_source(source, &mut bytes)?;
+            enqueue_installed_imports(
+                &loaded.2,
+                &source.module_id,
+                pkg,
+                &catalog,
+                &mut pending,
+                &mut module_aliases,
+            )?;
+            parsed.push(loaded);
+        }
         Self::build_from_modules_with_run_context(
             root,
             pkg,
@@ -1322,26 +1974,15 @@ impl Interp {
         let mut all_parsed = Vec::new();
         for (stem, source) in crate::stdlib::STDLIB {
             if user_stems.contains(stem) {
-                let user_source = parsed
-                    .iter()
-                    .find(|(name, _, _)| name == stem)
-                    .map(|(_, source, _)| source.as_str())
-                    .ok_or_else(|| format!("stdlib shadow {stem:?} disappeared during loading"))?;
                 if capture_sources {
-                    if user_source == *source {
-                        embedded_stdlib.push(stem.to_string());
-                    } else {
-                        shadowed_stdlib.push(stem.to_string());
-                    }
+                    shadowed_stdlib.push(stem.to_string());
                 }
                 continue;
             }
             let module = parser::parse(source).map_err(|error| {
                 format!("stdlib module '{stem}': parse error: {}", error.message)
             })?;
-            if capture_sources {
-                embedded_stdlib.push(stem.to_string());
-            }
+            embedded_stdlib.push(stem.to_string());
             all_parsed.push((stem.to_string(), source.to_string(), module));
         }
         all_parsed.extend(parsed);
@@ -1370,12 +2011,16 @@ impl Interp {
             bridges: BTreeMap::new(),
             operators: Vec::new(),
             monitors: BTreeMap::new(),
+            monitor_suites: BTreeMap::new(),
             monitor_state: BTreeMap::new(),
             collectors: BTreeMap::new(),
             protocols: BTreeMap::new(),
             equations: Vec::new(),
+            equation_homes: BTreeMap::new(),
+            equation_scopes: BTreeMap::new(),
             equations_generation: 0,
             math_funcs: std::cell::RefCell::new(None),
+            equation_kernels: std::cell::RefCell::new(Default::default()),
             methods: BTreeMap::new(),
             journal,
             engine: DeterministicEngine::new(config.seed),
@@ -1391,8 +2036,11 @@ impl Interp {
             policies: Vec::new(),
             effect_stack: Vec::new(),
             effect_scope_stack: Vec::new(),
+            effect_context: Rc::new(()),
             pipelines: Vec::new(),
             di_cache: BTreeMap::new(),
+            singletons: BTreeMap::new(),
+            module_policies: BTreeMap::new(),
             template_sink: None,
             active_container: None,
             depth: 0,
@@ -1421,6 +2069,9 @@ impl Interp {
             contract_depth: 0,
             capability_providers: BTreeMap::new(),
             active_providers: std::collections::BTreeSet::new(),
+            complete_provider_boundary: false,
+            complete_verifiers: None,
+            complete_verifier_turn: None,
             sealed_policies: 0,
             root_admin: false,
             root_approval: Vec::new(),
@@ -1430,12 +2081,18 @@ impl Interp {
             root_allow_net: false,
             root_allow_fs_write: false,
             next_task_id: 1,
+            task_owners: Vec::new(),
+            task_spawn_counts: BTreeMap::new(),
+            replay_sites: BTreeMap::new(),
+            inferred_tools: BTreeMap::new(),
             circuit_stack: Vec::new(),
             supervise_observations: Vec::new(),
             observation_call_ordinal: 0,
             observation_started: std::time::Instant::now(),
             observation_call_stack: Vec::new(),
             current_spawn_depth: 0,
+            admitted_model: None,
+            supervise_windows: std::collections::HashMap::new(),
             current_work_parent: None,
             totality_verified: std::collections::BTreeSet::new(),
         };
@@ -1458,6 +2115,47 @@ impl Interp {
             interp.sources.insert(name.clone(), src);
             interp.module_envs.insert(name.clone(), Env::new());
             modules.push((name, module));
+        }
+        let view: Vec<(&str, &Module)> = modules
+            .iter()
+            .map(|(name, module)| (name.as_str(), module))
+            .collect();
+        let stdlib: Vec<(&str, &Module)> = view
+            .iter()
+            .copied()
+            .filter(|(name, _)| embedded_stdlib.iter().any(|stem| stem == name))
+            .collect();
+        let imports = crate::check::resolved_import_names(&interp.pkg, &view, &stdlib, None);
+        let asts: Vec<&Module> = view.iter().map(|(_, module)| *module).collect();
+        let rows = crate::typecheck::infer_effects_with_imports(&asts, &imports);
+        for (index, (name, _)) in view.iter().enumerate() {
+            for (span, row) in rows.proven(index) {
+                interp.inferred_tools.insert(
+                    (name.to_string(), span),
+                    crate::replay_identity::effect_row(&row)?,
+                );
+            }
+        }
+        let (_, sites) = crate::replay_identity::project(&interp.sources, &interp.config)?;
+        interp.replay_sites = sites;
+        crate::circuit::validate_reentry(&interp.root, &interp.sources, &interp.config)?;
+        interp.equation_scopes = crate::check::equation_scopes(&interp.pkg, &view);
+        let (monitor_targets, monitor_errors) =
+            crate::check::monitor_targets(&interp.pkg, &view, true);
+        if let Some((module, span, message)) = monitor_errors.into_iter().next() {
+            return Err(format!(
+                "ClauseError: {message} [{}]",
+                interp.locate(&module, span)
+            ));
+        }
+        for (module, monitor, target_module, target_span) in monitor_targets {
+            interp
+                .monitors
+                .entry(target_module)
+                .or_default()
+                .entry(target_span)
+                .or_default()
+                .push(format!("{module}::{monitor}"));
         }
 
         let mut load_stage = "declaration_registration";
@@ -1507,6 +2205,57 @@ impl Interp {
                     .map_err(|error| format!("ArgParseError: {error}\n{argument_help}"))?;
                 }
             }
+            // Budgets and duration clauses fail the same way with or without
+            // `sema check` (§5.54): the first problem is a load error.
+            load_stage = "budget_validation";
+            for (name, module) in &modules {
+                if let Some((span, message)) =
+                    crate::budget::validate_module(module).into_iter().next()
+                {
+                    return Err(format!(
+                        "BudgetError: {message} [{}]",
+                        interp.locate(name, span)
+                    ));
+                }
+            }
+            // `by X` resolves (D151) the same way at load as in `sema check`:
+            // an unresolvable binding never reaches a call.
+            load_stage = "model_binding_validation";
+            let capabilities: BTreeSet<String> = interp.config.models.keys().cloned().collect();
+            let named_view: Vec<(&str, &Module)> = modules
+                .iter()
+                .map(|(name, module)| (name.as_str(), module))
+                .collect();
+            for (name, module) in &modules {
+                if let Some((span, message)) = crate::budget::by_bindings(
+                    module,
+                    &named_view,
+                    &interp.pkg,
+                    true,
+                    &capabilities,
+                )
+                .into_iter()
+                .next()
+                {
+                    return Err(format!(
+                        "ModelBindingError: {message} [{}]",
+                        interp.locate(name, span)
+                    ));
+                }
+            }
+            // Closed clause vocabularies (§3.6, D152): a clause nothing reads is
+            // a load error, so it can never reach the runtime as a no-op.
+            load_stage = "clause_validation";
+            for (name, module) in &modules {
+                if let Some((span, message)) =
+                    crate::clauses::validate_module(module).into_iter().next()
+                {
+                    return Err(format!(
+                        "ClauseError: {message} [{}]",
+                        interp.locate(name, span)
+                    ));
+                }
+            }
             load_stage = "service_implementation_validation";
             for (_, module) in &modules {
                 for declaration in &module.decls {
@@ -1542,6 +2291,42 @@ impl Interp {
                     }
                 }
             }
+            // Pass 1.8: `[policy] root = "Name"` attaches one project policy
+            // program-wide before any user code runs (§5.8). It sits above the
+            // sealed Cortex root, so it can only shrink authority. An unknown or
+            // ambiguous name is a load error — it used to be read by nothing.
+            load_stage = "policy_root";
+            if let Some(root) = interp.config.policy_root.clone() {
+                let mut found = Vec::new();
+                for (module, env) in &interp.module_envs {
+                    if let Some(Value::Policy(policy)) = env.get(&root) {
+                        if policy.name == root {
+                            found.push((module.clone(), policy));
+                        }
+                    }
+                }
+                match found.len() {
+                    0 => {
+                        return Err(format!(
+                            "PolicyError: sema.toml [policy] root = \"{root}\" names no policy declared in this project"
+                        ))
+                    }
+                    1 => {
+                        let (_, policy) = found.remove(0);
+                        interp.policies.push(policy);
+                    }
+                    _ => {
+                        let modules = found
+                            .iter()
+                            .map(|(module, _)| module.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        return Err(format!(
+                            "PolicyError: sema.toml [policy] root = \"{root}\" is ambiguous: modules {modules} each declare it"
+                        ));
+                    }
+                }
+            }
             // Pass 2a: resolve imports so an *imported* decorator (e.g.
             // `from std.cache import memoize`) is in scope when decorators are applied.
             load_stage = "import_resolution";
@@ -1550,8 +2335,32 @@ impl Interp {
             // bind in a single pass.
             let surfaces: BTreeMap<String, crate::visibility::ModuleSurface> = modules
                 .iter()
-                .map(|(name, module)| (name.clone(), crate::visibility::surface(module)))
+                .map(|(name, module)| {
+                    (
+                        name.clone(),
+                        if embedded_stdlib.contains(name) {
+                            crate::visibility::embedded_surface(name, module)
+                        } else {
+                            crate::visibility::surface(module)
+                        },
+                    )
+                })
                 .collect();
+            // A declaration and a module-level assignment of one name would
+            // silently replace each other; `sema check` reports the same.
+            for (name, surface) in &surfaces {
+                if let Some(collision) = surface.collisions.first() {
+                    return Err(collision.load_error(name));
+                }
+            }
+            // Install real first-class builtins before either namespace or named imports.
+            // Source declarations (including private ones) never appear in `native`.
+            for (name, surface) in &surfaces {
+                let env = &interp.module_envs[name];
+                for (member, signature) in &surface.native {
+                    env.declare(member, Value::Builtin(Rc::from(signature.qualified_name())));
+                }
+            }
             let graph = interp.import_graph(&modules, &module_aliases);
             if let Some(cycle) = crate::visibility::find_import_cycle(&graph) {
                 return Err(crate::visibility::import_cycle_error(&cycle));
@@ -1677,9 +2486,12 @@ impl Interp {
                     .ok_or_else(|| "published run journal has no parent directory".to_string())?;
                 hook(run_dir)?;
             }
-            // Pass 3: run module-level statements.
+            // Pass 3: run module-level statements in dependency order, binding
+            // each module's imports first so an imported module-level binding
+            // (`from std.units import k_B`) is bound after its module ran.
             load_stage = "module_top_level";
-            for (name, module) in &modules {
+            for (name, module) in resolve_order.iter().copied() {
+                interp.resolve_imports_with(name, module, &module_aliases, &surfaces, true)?;
                 interp.run_module_top_level(name, module)?;
                 interp.check_debug_bootstrap()?;
             }
@@ -1729,6 +2541,7 @@ impl Interp {
                             def: Rc::new((**def).clone()),
                             module: module_name.to_string(),
                             captured: None,
+                            policies: Vec::new(),
                         })),
                     );
                     // A `@provides("cap")` decorator registers this function as the
@@ -1769,8 +2582,20 @@ impl Interp {
                             dynamic_tools: Vec::new(),
                             policies: Vec::new(),
                             completion: String::new(),
-                            validated: true,
-                            semantic_source: String::new(),
+                            envelope_admitted: false,
+                            semantic_identity: crate::replay_identity::semantic(
+                                self.sources
+                                    .get(module_name)
+                                    .and_then(|source| {
+                                        source.get(
+                                            agent.callable.span.start as usize
+                                                ..agent.callable.span.end as usize,
+                                        )
+                                    })
+                                    .ok_or_else(|| {
+                                        "CircuitError: agent source is unavailable".to_string()
+                                    })?,
+                            )?,
                         })),
                     );
                 }
@@ -1783,13 +2608,18 @@ impl Interp {
                         })),
                     );
                 }
-                DeclKind::Provide(def) => {
+                DeclKind::Provide(def, lifetime) => {
+                    if *lifetime == ProvideLifetime::Singleton {
+                        self.singletons
+                            .insert(format!("{module_name}::{}", def.name), None);
+                    }
                     env.declare(
                         &def.name,
                         Value::Fn(Rc::new(FnVal {
                             def: Rc::new((**def).clone()),
                             module: module_name.to_string(),
                             captured: None,
+                            policies: Vec::new(),
                         })),
                     );
                 }
@@ -1848,12 +2678,22 @@ impl Interp {
                         .find(|(k, _)| k == "role")
                         .map(|(_, v)| expr_str(v))
                         .unwrap_or_else(|| "generator".into());
+                    // Every other kwarg (`rev=`, `quant=`, `calibration=`) is
+                    // part of the model's identity and journaled with each
+                    // generation routed through `by <name>` (D-4).
+                    let identity = args
+                        .kwargs
+                        .iter()
+                        .filter(|(k, _)| k != "role")
+                        .map(|(k, v)| (k.clone(), expr_str(v)))
+                        .collect();
                     env.declare(
                         name,
                         Value::Model(Rc::new(ModelVal {
                             name: name.clone(),
                             id,
                             role,
+                            identity,
                             config: RefCell::new(None),
                         })),
                     );
@@ -1872,8 +2712,31 @@ impl Interp {
                         .map(type_last_name)
                         .unwrap_or_default();
                     self.operators.push(OperatorInfo {
-                        decl: Rc::new((**op).clone()),
-                        module: module_name.to_string(),
+                        op: op.op.clone(),
+                        function: Rc::new(FnVal {
+                            // Adapt once, retaining a stable definition for VM
+                            // caching and the same contract surface for assure.
+                            def: Rc::new(FnDef {
+                                span: decl.span,
+                                decorators: Vec::new(),
+                                type_params: Vec::new(),
+                                pub_: false,
+                                simulate: op.simulate,
+                                stream: false,
+                                mut_: false,
+                                name: format!("operator{}", op.op),
+                                params: op.params.clone(),
+                                ret: op.ret.clone(),
+                                effects: op.effects.clone(),
+                                by: op.by.clone(),
+                                from: None,
+                                body: op.body.clone(),
+                                sig_only: false,
+                            }),
+                            module: module_name.to_string(),
+                            captured: None,
+                            policies: Vec::new(),
+                        }),
                         left,
                         right,
                     });
@@ -1939,7 +2802,7 @@ impl Interp {
                 }
                 DeclKind::Equation(eq) => {
                     let rc = Rc::new((**eq).clone());
-                    self.push_equation(rc.clone());
+                    self.push_equation(module_name, rc.clone());
                     env.declare(&eq.name, Value::Equation(rc));
                 }
                 DeclKind::Impl(imp) => {
@@ -1973,9 +2836,16 @@ impl Interp {
                 | DeclKind::Stmt(_) => {}
             }
         }
+        // `policy attach P` confines this module (§5.8): every callable it
+        // defines runs under P (pushed per call, like a decorator on each
+        // declaration), and so do its top-level statements.
         for name in module_attaches {
             match env.get(&name) {
-                Some(Value::Policy(policy)) => self.policies.push(policy),
+                Some(Value::Policy(policy)) => self
+                    .module_policies
+                    .entry(module_name.to_string())
+                    .or_default()
+                    .push(policy),
                 Some(_) => {
                     return Err(format!(
                         "`policy attach {name}` in module '{module_name}' names something that is not a policy"
@@ -2078,13 +2948,13 @@ impl Interp {
         }
         // A monitor `on <fn>` binds a monitor to that function's output.
         if s.kw == SuiteKind::Monitor {
-            if let Some(on) = &s.on {
-                let target = on.last().cloned().unwrap_or_default();
-                self.monitors
-                    .entry(target)
-                    .or_default()
-                    .push(s.name.clone());
-            }
+            self.monitor_suites.insert(
+                format!("{module_name}::{}", s.name),
+                SuiteInfo {
+                    decl: Rc::new(s.clone()),
+                    module: module_name.to_string(),
+                },
+            );
         }
         // Collectors buffer tapped values (§5.16); protocols are state machines
         // (§5.12) — build their runtime state at registration.
@@ -2114,6 +2984,7 @@ impl Interp {
                             def: Rc::new((**def).clone()),
                             module: module_name.to_string(),
                             captured: None,
+                            policies: Vec::new(),
                         })),
                     );
                 }
@@ -2128,6 +2999,20 @@ impl Interp {
         module: &Module,
         module_aliases: &BTreeMap<String, String>,
         surfaces: &BTreeMap<String, crate::visibility::ModuleSurface>,
+    ) -> Result<(), String> {
+        self.resolve_imports_with(module_name, module, module_aliases, surfaces, false)
+    }
+
+    /// Bind a module's imports. Before the imported modules' top levels have
+    /// run (`top_level_ran == false`) their module-level bindings do not exist
+    /// yet and are skipped; pass 3 binds them.
+    fn resolve_imports_with(
+        &mut self,
+        module_name: &str,
+        module: &Module,
+        module_aliases: &BTreeMap<String, String>,
+        surfaces: &BTreeMap<String, crate::visibility::ModuleSurface>,
+        top_level_ran: bool,
     ) -> Result<(), String> {
         let env = self
             .module_envs
@@ -2175,10 +3060,7 @@ impl Interp {
                             fields: RefCell::new(fields),
                         })),
                     );
-                } else if path.len() == 1
-                    && (crate::prelude::NAMESPACES.contains(&leaf.as_str())
-                        || crate::prelude::is_stdlib_module(&leaf))
-                {
+                } else if native_import(path, false) {
                     // A single-segment import of a real ambient namespace (`io`,
                     // `csv`, …) binds a namespace handle. Anything else fell into
                     // this arm too, so `import nonexistent_module` bound a phantom
@@ -2209,11 +3091,20 @@ impl Interp {
                         crate::visibility::private_import_error(n, &source_mod)
                     ));
                 }
-                let value = src_env.get(n).ok_or_else(|| {
-                    format!(
+                let Some(value) = src_env.get(n) else {
+                    // A module-level binding exists once its module's top level
+                    // has run; pass 3 binds it then (`top_level_ran`).
+                    if !top_level_ran
+                        && surfaces
+                            .get(&source_mod)
+                            .is_some_and(|surface| surface.bindings.contains(n))
+                    {
+                        continue;
+                    }
+                    return Err(format!(
                         "module '{qualified}' has no exported name '{n}' (imported by '{module_name}')"
-                    )
-                })?;
+                    ));
+                };
                 env.declare(&bind, value);
             }
         }
@@ -2224,24 +3115,7 @@ impl Interp {
     /// stems resolve by leaf, the project package name is the import root, and
     /// an installed package resolves through its alias table.
     fn import_source(&self, path: &[String], module_aliases: &BTreeMap<String, String>) -> String {
-        let qualified = path.join(".");
-        if let Some(stem) = crate::visibility::stdlib_stem(path) {
-            return stem.to_string();
-        }
-        if path.first().map(String::as_str) == Some(self.pkg.as_str()) {
-            let project_module = path[1..].join(".");
-            return module_aliases
-                .get(&project_module)
-                .cloned()
-                .unwrap_or(project_module);
-        }
-        if let Some(target) = module_aliases.get(&qualified) {
-            return target.clone();
-        }
-        if self.module_envs.contains_key(&qualified) || path.len() > 1 {
-            return qualified;
-        }
-        path.last().cloned().unwrap_or_default()
+        import_identity(path, &self.pkg, module_aliases)
     }
 
     /// Sema-to-Sema import edges among loaded modules (§5.18). Membrane imports
@@ -2281,9 +3155,14 @@ impl Interp {
         // the row check is a no-op, but the sealed root policy + taint watermark
         // still apply to module-level statements.
         self.effect_stack.push(vec!["*".to_string()]);
+        let policies_before = self.policies.len();
+        if let Some(attached) = self.module_policies.get(module_name) {
+            self.policies.extend(attached.iter().cloned());
+        }
         self.effect_scope_stack
             .push(vec![("*".to_string(), Vec::new())]);
         self.frame_taint.push(false);
+        let mut outcome = Ok(());
         for decl in &module.decls {
             if let DeclKind::Stmt(stmt) = &decl.kind {
                 // Every module-level statement runs. Filtering to Assign|Expr
@@ -2292,13 +3171,16 @@ impl Interp {
                 // did run, module-level code appeared to work right up until it
                 // grew a conditional.
                 if let Err(Flow::Error(e)) = self.exec_stmt(&ctx, stmt) {
-                    return Err(format!("{}: {} [{}]", e.kind(), e.message(), module_name));
+                    outcome = Err(format!("{}: {} [{}]", e.kind(), e.message(), module_name));
+                    break;
                 }
             }
         }
+        self.policies.truncate(policies_before);
         self.frame_taint.pop();
         self.effect_stack.pop();
         self.effect_scope_stack.pop();
+        outcome?;
         // Persist any top-level bindings created during execution.
         self.module_envs.insert(module_name.to_string(), ctx.env);
         Ok(())
@@ -2306,13 +3188,16 @@ impl Interp {
 }
 
 /// Build a PolicyVal from a `policy` suite body: allow/forbid effect lists with
-/// `except`/`where` tails, flattened from both inline and block forms. Pure
-/// AST→value, so the static checker reuses it to verify `examples:` (§5.8).
+/// `except` tails, flattened from both inline and block forms, plus the
+/// `justification` quoted in denials. Pure AST→value, so the static checker
+/// reuses it to verify `examples:` (§5.8). The clause vocabulary itself
+/// (`deny`/`where`/`budget`/unknown words are errors) is `crate::clauses`.
 pub(crate) fn parse_policy(s: &SuiteDecl) -> PolicyVal {
     let mut allow = Vec::new();
     let mut forbid = Vec::new();
     let mut examples_allow = Vec::new();
     let mut examples_deny = Vec::new();
+    let mut justification = None;
     for stmt in &s.body {
         collect_policy_rule(&stmt.kind, &mut allow, &mut forbid);
         // An `examples:` block holds nested `allow:`/`deny:` example operations
@@ -2329,6 +3214,20 @@ pub(crate) fn parse_policy(s: &SuiteDecl) -> PolicyVal {
                 }
             }
         }
+        if let StmtKind::Directive {
+            name: Directive::Justification,
+            args,
+            ..
+        } = &stmt.kind
+        {
+            if let [Expr {
+                kind: ExprKind::Lit(Lit::Str(text)),
+                ..
+            }] = args.as_slice()
+            {
+                justification = Some(text.clone());
+            }
+        }
     }
     for pat in allow.iter_mut().chain(forbid.iter_mut()) {
         pat.path = crate::governor::canonical_effect(&pat.path);
@@ -2339,6 +3238,7 @@ pub(crate) fn parse_policy(s: &SuiteDecl) -> PolicyVal {
         forbid,
         examples_allow,
         examples_deny,
+        justification,
     }
 }
 
@@ -2360,7 +3260,7 @@ fn collect_examples(kind: &StmtKind, allow: &mut Vec<EffectPat>, deny: &mut Vec<
     for st in body {
         if let StmtKind::Expr(e) = &st.kind {
             for item in effect_list(e) {
-                if let Some(p) = effect_pat(item, &[]) {
+                if let Some(p) = effect_pat(item) {
                     target.push(p);
                 }
             }
@@ -2457,59 +3357,170 @@ fn collect_policy_rule(kind: &StmtKind, allow: &mut Vec<EffectPat>, forbid: &mut
     else {
         return;
     };
-    match name {
-        Directive::Allow | Directive::Forbid => {
-            let target = if matches!(name, Directive::Allow) {
-                &mut *allow
-            } else {
-                &mut *forbid
-            };
-            // Inline: `allow eff, eff [except ..]` (skip the `cap`/`caps` marker
-            // in `forbid cap:` — the real effects are in the block).
-            for a in args {
-                if matches!(&a.kind, ExprKind::Name(n) if n == "cap" || n == "caps") {
-                    continue;
-                }
-                if let Some(p) = effect_pat(a, kwargs) {
-                    target.push(p);
+    let target = match name {
+        Directive::Allow => allow,
+        Directive::Forbid => forbid,
+        _ => return,
+    };
+    // A malformed rule is a `ClauseError` at check and load
+    // (`crate::clauses` reports `policy_rule`'s errors); only well-formed
+    // rows ever reach the governor.
+    target.extend(policy_rule(args, kwargs, body.as_deref()).0);
+}
+
+/// One `allow`/`forbid` rule of a policy: the inline form (`allow fs.read("a/**"),
+/// env.read`), the block form (`allow:` / `forbid cap:` followed by rows, each a
+/// single effect or a comma list), or the parser-synthesized `effect_item`
+/// row. The shape is closed (D152): a row is a dotted effect path, optionally
+/// scoped by string literals (or an event type name: `event.emit(Alert)`),
+/// and the only option is `except` (scopes or instances of the row's effect).
+/// Returns the patterns of the well-formed rows and every shape error; the
+/// single authority for both the loader and `crate::clauses`.
+pub(crate) fn policy_rule(
+    args: &[Expr],
+    kwargs: &[(String, Expr)],
+    body: Option<&[Stmt]>,
+) -> (Vec<EffectPat>, Vec<(sema_core::span::Span, String)>) {
+    let mut pats = Vec::new();
+    let mut errors = Vec::new();
+    let row = |e: &Expr,
+               kwargs: &[(String, Expr)],
+               pats: &mut Vec<EffectPat>,
+               errors: &mut Vec<(sema_core::span::Span, String)>| {
+        match rule_pat(e, kwargs) {
+            Ok(pat) => pats.push(pat),
+            Err(error) => errors.push(error),
+        }
+    };
+    for a in args {
+        // `forbid cap:` — the `cap`/`caps` marker opens a block of rows.
+        if matches!(&a.kind, ExprKind::Name(n) if n == "cap" || n == "caps") {
+            if body.is_none() {
+                errors.push((
+                    a.span,
+                    "`cap` opens a block of effect rows: `forbid cap:`".to_string(),
+                ));
+            }
+            continue;
+        }
+        row(a, kwargs, &mut pats, &mut errors);
+    }
+    for st in body.unwrap_or_default() {
+        match &st.kind {
+            StmtKind::Expr(e) => {
+                for item in effect_list(e) {
+                    row(item, kwargs, &mut pats, &mut errors);
                 }
             }
-            // Block form: each rule is an expression statement (`net.connect("h")`,
-            // `code.exec`, or a comma list `code.exec, proc.spawn`), or the legacy
-            // `effect_item` directive. Previously only the latter was collected, so
-            // block-form policies silently had empty allow/forbid lists (§5.8).
-            if let Some(body) = body {
-                for st in body {
-                    match &st.kind {
-                        StmtKind::Expr(e) => {
-                            for item in effect_list(e) {
-                                if let Some(p) = effect_pat(item, kwargs) {
-                                    target.push(p);
-                                }
-                            }
-                        }
-                        StmtKind::Directive {
-                            name: Directive::EffectItem,
-                            args,
-                            kwargs,
-                            ..
-                        } => {
-                            for a in args {
-                                if let Some(p) = effect_pat(a, kwargs) {
-                                    target.push(p);
-                                }
-                            }
-                        }
-                        _ => {}
-                    }
+            StmtKind::Directive {
+                name: Directive::EffectItem,
+                args,
+                kwargs: row_kwargs,
+                body: None,
+            } => {
+                for a in args {
+                    row(a, row_kwargs, &mut pats, &mut errors);
                 }
+            }
+            _ => errors.push((
+                st.span,
+                "a policy rule block holds effect rows only (`fs.read(\"data/**\")`, `code.exec, proc.spawn`, `net.connect except \"h:443\"`)".to_string(),
+            )),
+        }
+    }
+    (pats, errors)
+}
+
+pub(crate) const POLICY_WHERE: &str = "policy `where` predicates are not supported: the governor decides on the effect path and its endpoint/path scope only — express the restriction as a scoped effect (`fs.write(\"out/**\")`) or drop the predicate";
+
+/// One policy rule row: `fs.read`, `fs.read("a/**", "b/**")`, with the row's
+/// `except` scopes.
+fn rule_pat(
+    e: &Expr,
+    kwargs: &[(String, Expr)],
+) -> Result<EffectPat, (sema_core::span::Span, String)> {
+    let shape = || {
+        (
+            e.span,
+            "a policy rule row is an effect path, optionally scoped by string literals: `fs.write(\"out/**\")`, `code.exec`".to_string(),
+        )
+    };
+    let (path, args) = match &e.kind {
+        ExprKind::Call { func, args } if args.kwargs.is_empty() => {
+            let path = dotted(func).ok_or_else(shape)?;
+            let scopes = args
+                .args
+                .iter()
+                .map(rule_scope)
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(shape)?;
+            (path, scopes)
+        }
+        ExprKind::Attr { .. } | ExprKind::Name(_) => (dotted(e).ok_or_else(shape)?, Vec::new()),
+        _ => return Err(shape()),
+    };
+    let mut excepts = Vec::new();
+    for (key, value) in kwargs {
+        match key.as_str() {
+            "except" => {
+                let items = match &value.kind {
+                    ExprKind::Tuple(items) | ExprKind::List(items) => items.iter().collect(),
+                    _ => vec![value],
+                };
+                for item in items {
+                    excepts.push(except_scope(&path, item)?);
+                }
+            }
+            "where" => return Err((value.span, POLICY_WHERE.to_string())),
+            // An inline effect row is reported by `crate::clauses` for every
+            // suite clause alike.
+            "!" => {}
+            other => {
+                return Err((
+                    value.span,
+                    format!("a policy rule has no `{other}=` option; scope the effect instead (`fs.write(\"out/**\")`) — the only option is `except`"),
+                ))
             }
         }
-        _ => {}
+    }
+    Ok(EffectPat {
+        path,
+        args,
+        excepts,
+    })
+}
+
+/// A rule scope: a string literal, or an event type name (`event.emit(Alert)`).
+fn rule_scope(e: &Expr) -> Option<String> {
+    match &e.kind {
+        ExprKind::Lit(Lit::Str(s)) => Some(s.clone()),
+        ExprKind::Name(n) => Some(n.clone()),
+        _ => None,
     }
 }
 
-/// A block-form policy rule line: a single effect, or a comma list
+/// One `except` item: a bare scope abbreviating an instance of the row's
+/// effect, or that instance itself (`net.connect("h:443")`).
+fn except_scope(path: &str, e: &Expr) -> Result<String, (sema_core::span::Span, String)> {
+    if let Some(scope) = rule_scope(e) {
+        return Ok(scope);
+    }
+    if let ExprKind::Call { func, args } = &e.kind {
+        if dotted(func).as_deref() == Some(path) && args.kwargs.is_empty() {
+            if let [only] = args.args.as_slice() {
+                if let Some(scope) = rule_scope(only) {
+                    return Ok(scope);
+                }
+            }
+        }
+    }
+    Err((
+        e.span,
+        format!("an `except` item is a scope string or an instance of the row's effect (`{path}(\"…\")`)"),
+    ))
+}
+
+/// A block-form policy row: a single effect, or a comma list
 /// (`code.exec, proc.spawn`) that parses as a tuple. Returns the individual
 /// effect expressions.
 fn effect_list(e: &Expr) -> Vec<&Expr> {
@@ -2519,17 +3530,12 @@ fn effect_list(e: &Expr) -> Vec<&Expr> {
     }
 }
 
-fn effect_pat(e: &Expr, kwargs: &[(String, Expr)]) -> Option<EffectPat> {
+fn effect_pat(e: &Expr) -> Option<EffectPat> {
     let (path, args) = effect_path_and_args(e)?;
-    let excepts = kwargs
-        .iter()
-        .find(|(k, _)| k == "except")
-        .map(|(_, v)| string_items(v))
-        .unwrap_or_default();
     Some(EffectPat {
         path,
         args,
-        excepts,
+        excepts: Vec::new(),
     })
 }
 
@@ -2554,13 +3560,6 @@ fn dotted(e: &Expr) -> Option<String> {
     }
 }
 
-fn string_items(e: &Expr) -> Vec<String> {
-    match &e.kind {
-        ExprKind::Tuple(items) | ExprKind::List(items) => items.iter().map(expr_str).collect(),
-        _ => vec![expr_str(e)],
-    }
-}
-
 fn expr_str(e: &Expr) -> String {
     match &e.kind {
         ExprKind::Lit(Lit::Str(s)) => s.clone(),
@@ -2570,5 +3569,230 @@ fn expr_str(e: &Expr) -> String {
         ExprKind::Name(n) => n.clone(),
         ExprKind::Attr { .. } => dotted(e).unwrap_or_default(),
         _ => String::new(),
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static SOURCE_FIX_HOOK: RefCell<Option<Box<dyn FnMut(&str)>>> = RefCell::new(None);
+}
+#[cfg(test)]
+fn source_fix_hook(stage: &str) {
+    SOURCE_FIX_HOOK.with(|hook| {
+        if let Some(hook) = hook.borrow_mut().as_mut() {
+            hook(stage);
+        }
+    });
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod source_fix_tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("project");
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("sema.toml"), "").unwrap();
+        let root = fs::canonicalize(root).unwrap();
+        let path = root.join("src/main.sema");
+        fs::write(&path, "original   \n").unwrap();
+        (temporary, root, path)
+    }
+
+    #[test]
+    fn concurrent_save_is_not_overwritten_by_fix_publication() {
+        let (_temporary, root, path) = fixture();
+        let edited = path.clone();
+        SOURCE_FIX_HOOK.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move |stage| {
+                if stage == "before_publish" {
+                    fs::write(&edited, "new editor contents\n").unwrap();
+                }
+            }))
+        });
+        let result = replace_static_source(&root, &path, "original   \n", "original\n");
+        SOURCE_FIX_HOOK.with(|hook| hook.borrow_mut().take());
+        assert!(result.is_err(), "a concurrent save must refuse publication");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new editor contents\n");
+    }
+
+    #[test]
+    fn changed_parent_never_redirects_fix_publication() {
+        let (temporary, root, path) = fixture();
+        let outside = temporary.path().join("outside");
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("main.sema"), "outside editor contents\n").unwrap();
+        let redirected = outside.clone();
+        let project = root.clone();
+        SOURCE_FIX_HOOK.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move |stage| {
+                if stage != "before_publish" {
+                    return;
+                }
+                for entry in fs::read_dir(project.join("src")).unwrap().flatten() {
+                    if entry.file_name() != "main.sema" && entry.file_type().unwrap().is_file() {
+                        fs::copy(entry.path(), redirected.join(entry.file_name())).unwrap();
+                    }
+                }
+                fs::rename(project.join("src"), project.join("moved")).unwrap();
+                symlink(&redirected, project.join("src")).unwrap();
+            }))
+        });
+        assert!(replace_static_source(&root, &path, "original   \n", "original\n").is_err());
+        SOURCE_FIX_HOOK.with(|hook| hook.borrow_mut().take());
+        assert_eq!(
+            fs::read_to_string(outside.join("main.sema")).unwrap(),
+            "outside editor contents\n"
+        );
+    }
+
+    #[test]
+    fn original_inode_retains_late_editor_writes_and_permissions() {
+        use std::io::{Seek, SeekFrom, Write};
+        use std::os::unix::fs::PermissionsExt;
+        let (_temporary, root, path) = fixture();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+        let mut editor = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        SOURCE_FIX_HOOK.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move |stage| {
+                if stage == "after_publish" {
+                    editor.set_len(0).unwrap();
+                    editor.seek(SeekFrom::Start(0)).unwrap();
+                    editor.write_all(b"late editor contents\n").unwrap();
+                }
+            }))
+        });
+        let recovery = replace_static_source(&root, &path, "original   \n", "original\n").unwrap();
+        SOURCE_FIX_HOOK.with(|hook| hook.borrow_mut().take());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "original\n");
+        assert_eq!(
+            fs::read_to_string(recovery).unwrap(),
+            "late editor contents\n"
+        );
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+        assert_eq!(
+            fs::metadata(root.join(".sema"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
+    }
+}
+
+#[cfg(test)]
+mod session_transport_tests {
+    use super::*;
+
+    #[test]
+    fn oversized_worker_cause_is_bounded_and_preserves_usage_and_close() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path();
+        fs::create_dir(root.join("src")).unwrap();
+        fs::write(root.join("sema.toml"), "[engine]\ndeterministic = true\n").unwrap();
+        fs::write(
+            root.join("src/main.sema"),
+            r#"@provides("generate")
+def provider(prompt: str, max_tokens: int) -> str !{}:
+    return "\"ok\""
+model backend = model("backend")
+agent worker(input: str) -> str by backend:
+    sem "Return ok"
+    budget model_calls=1
+def fail(input: str) -> float !{model.invoke}:
+    value = worker(input)
+    return float("x" * 1048577)
+"#,
+        )
+        .unwrap();
+        let mut session = Session::load(root).unwrap();
+        let input = crate::json::try_to_durable_json(&Value::str("one")).unwrap();
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            session.call_json_within("main", "fail", &input, crate::budget::BudgetSpec::default())
+        }))
+        .expect("worker language errors must not unwind");
+        assert_eq!(outcome.model_calls, 1);
+        assert_eq!(outcome.agent_calls, 1);
+        assert!(outcome.total_tokens > 0);
+        let (diagnostic, cause) = outcome.result.unwrap_err();
+        assert!(diagnostic.starts_with("ValueError:"));
+        assert!(diagnostic.len() > 1048576);
+        let cause = cause.into_value();
+        let Value::Error(error) = &cause else {
+            panic!("typed transport error required")
+        };
+        assert_eq!(error.kind, "TransportError");
+        assert!(error.message.len() < 2048);
+        let encoded = crate::json::try_to_durable_json(&cause).unwrap();
+        assert!(encoded.len() < 4096);
+        session.close().unwrap();
+        #[cfg(not(feature = "no-journal"))]
+        {
+            let runs = fs::read_dir(root.join(".sema/runs")).unwrap();
+            let journals = runs
+                .map(|entry| {
+                    fs::read_to_string(entry.unwrap().path().join("journal.jsonl")).unwrap()
+                })
+                .collect::<Vec<_>>();
+            assert!(journals.iter().any(|journal| journal.lines().any(|line| {
+                line.contains("\"kind\":\"run.end\"") && line.contains("\"outcome\":\"error\"")
+            })));
+        }
+    }
+}
+
+#[cfg(test)]
+mod installed_reentry_tests {
+    use super::*;
+
+    #[test]
+    fn installed_reentry_preserves_supplied_ast_and_resolves_transitive_aliases() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path();
+        fs::create_dir_all(root.join("src")).unwrap();
+        crate::journal::create_new_private_directory(&root.join(".sema")).unwrap();
+        fs::create_dir_all(root.join(".sema/packages/outer/src/deep")).unwrap();
+        fs::create_dir_all(root.join(".sema/packages/inner/src/deep")).unwrap();
+        fs::write(
+            root.join("src/main.sema"),
+            "def main() -> int !{}:\n    return 0\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join(".sema/packages/outer/src/deep/api.sema"),
+            "from inner.value import value\npub def answer() -> int !{}:\n    return value()\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join(".sema/packages/inner/src/deep/value.sema"),
+            "pub def value() -> int !{}:\n    return 40\n",
+        )
+        .unwrap();
+        let supplied =
+            "from outer.api import answer\ndef main() -> int !{}:\n    return answer() + 2\n";
+        let parsed = vec![(
+            "main".into(),
+            supplied.into(),
+            parser::parse(supplied).unwrap(),
+        )];
+        let mut interp = Interp::build_from_modules(root, "fixture", parsed).unwrap();
+        let ctx = interp.ctx("main");
+        let main = interp.module_envs["main"].get("main").unwrap();
+        let result = interp
+            .call_value(
+                &ctx,
+                &main,
+                Vec::new(),
+                Vec::new(),
+                sema_core::span::Span::dummy(),
+            )
+            .unwrap();
+        assert_eq!(result.display(), "42");
     }
 }

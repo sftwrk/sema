@@ -215,8 +215,15 @@ class ModularEvidenceTest(unittest.TestCase):
         with self.assertRaises(benchmark.EvidenceError):
             benchmark.validate_artifact({**standard, "events": 3}, "standard", self.manifest)
         error = "[sema] uncaught error — self-repair packet:\n\n## Error\n\n**TypeError** — modint value must be an exact integer [main.sema:2:12]\n"
-        self.assertEqual(benchmark.parse_structured_error(error), self.manifest["rejections"]["tensor"])
-        with self.assertRaisesRegex(benchmark.EvidenceError, "panicked"):
+        parsed_error = benchmark.parse_structured_error(error)
+        self.assertEqual(parsed_error["kind"], "TypeError")
+        self.assertEqual(parsed_error["stage"], "runtime-self-repair")
+        expected_error = self.manifest["rejections"]["tensor"]
+        self.assertTrue(benchmark.rejection_matches({**parsed_error, "message": "additional diagnostic context"}, expected_error))
+        self.assertFalse(benchmark.rejection_matches({**parsed_error, "kind": "ShapeError"}, expected_error))
+        self.assertFalse(benchmark.rejection_matches({**parsed_error, "stage": "static-check"}, expected_error))
+        self.assertFalse(benchmark.rejection_matches(parsed_error, {}))
+        with self.assertRaises(benchmark.EvidenceError):
             benchmark.parse_structured_error(error + "panic: bad")
 
     def test_missing_failing_stale_and_report_digest_evidence_is_rejected(self) -> None:

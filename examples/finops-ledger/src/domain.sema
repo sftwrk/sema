@@ -103,3 +103,62 @@ pub def amount_delta_abs(a: Money, b: Money) -> i64 !{}:
 
 pub def high_risk(counterparty: Counterparty) -> bool !{}:
     return counterparty.risk_tier == RiskTier.high or counterparty.risk_tier == RiskTier.severe
+
+pub def currency_table() -> dict[str, Currency] !{}:
+    # ISO 4217 codes the ledger settles in; any other well-formed code lands
+    # in the explicit `other` bucket rather than being guessed.
+    return {"USD": Currency.usd, "EUR": Currency.eur, "GBP": Currency.gbp, "CHF": Currency.chf, "JPY": Currency.jpy}
+
+pub def parse_currency(code: str) -> Currency !{}:
+    require len(code) == 3 and code.isalpha()
+    table = currency_table()
+    if code.upper() in table:
+        return table[code.upper()]
+    return Currency.other
+
+pub def entry_kind_table() -> dict[str, EntryKind] !{}:
+    return {"invoice": EntryKind.invoice, "payment": EntryKind.payment, "refund": EntryKind.refund, "fee": EntryKind.fee, "chargeback": EntryKind.chargeback, "adjustment": EntryKind.adjustment}
+
+pub def parse_entry_kind(label: str) -> EntryKind !{}:
+    require label.lower() in entry_kind_table()
+    return entry_kind_table()[label.lower()]
+
+pub def risk_tier_table() -> dict[str, RiskTier] !{}:
+    return {"low": RiskTier.low, "medium": RiskTier.medium, "high": RiskTier.high, "severe": RiskTier.severe}
+
+pub def parse_risk_tier(label: str) -> RiskTier !{}:
+    require label.lower() in risk_tier_table()
+    return risk_tier_table()[label.lower()]
+
+pub def parse_counterparty(raw: dict[str, any]) -> Counterparty !{}:
+    # Snapshot counterparties arrive as JSON objects; every field is named
+    # explicitly so a missing or mistyped field fails at this boundary.
+    require "id" in raw and "legal_name" in raw and "country_code" in raw and "risk_tier" in raw
+    return Counterparty(
+        id=raw["id"],
+        legal_name=raw["legal_name"],
+        country_code=raw["country_code"],
+        risk_tier=parse_risk_tier(raw["risk_tier"]),
+    )
+
+test "boundary parsers map wire labels onto the ledger's enums":
+    ensure parse_currency("USD") == Currency.usd
+    ensure parse_currency("eur") == Currency.eur
+    ensure parse_currency("SEK") == Currency.other
+    ensure parse_entry_kind("Chargeback") == EntryKind.chargeback
+    ensure parse_entry_kind("fee") == EntryKind.fee
+    ensure parse_risk_tier("SEVERE") == RiskTier.severe
+    party = parse_counterparty({"id": "cp-1", "legal_name": "Acme GmbH", "country_code": "AT", "risk_tier": "medium"})
+    ensure party == Counterparty(id="cp-1", legal_name="Acme GmbH", country_code="AT", risk_tier=RiskTier.medium)
+
+pub def find_bank_line(lines: list[BankLine], bank_line_id: str) -> BankLine !{}:
+    # Decisions only ever reference lines from the batch they were made on, so
+    # a missing id is a broken caller, not an absent value.
+    require any(line.id == bank_line_id for line in lines)
+    return [line for line in lines if line.id == bank_line_id][0]
+
+test "bank line lookup returns the line a decision references":
+    first = BankLine(id="b-1", account_id="acct", amount=Money(currency=Currency.usd, minor_units=100), posted_epoch_s=1, raw_description="ACH CREDIT A REF 1", source_file="inbound/s.csv")
+    second = BankLine(id="b-2", account_id="acct", amount=Money(currency=Currency.usd, minor_units=-40), posted_epoch_s=2, raw_description="FEE 40 USD REF 2", source_file="inbound/s.csv")
+    ensure find_bank_line([first, second], "b-2") == second
+    ensure find_bank_line([first, second], "b-1") == first

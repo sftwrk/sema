@@ -31,42 +31,11 @@ fn dict(pairs: Vec<(&str, Value)>) -> Value {
     }
     Value::dict(m)
 }
-const MAX_BYTE_VALUE_BYTES: usize = 1024 * 1024;
 const MAX_CSV_ROWS: usize = 100_000;
 const MAX_CSV_COLUMNS: usize = 1024;
-
-fn bytes_value(bytes: Vec<u8>) -> Result<Value, String> {
-    if bytes.len() > MAX_BYTE_VALUE_BYTES {
-        return Err(format!("byte value exceeds {MAX_BYTE_VALUE_BYTES} bytes"));
-    }
-    Ok(Value::list(
-        bytes
-            .into_iter()
-            .map(|byte| Value::Int(i64::from(byte)))
-            .collect(),
-    ))
-}
-
-fn value_bytes(value: &Value) -> Result<Vec<u8>, String> {
-    match value {
-        Value::Str(text) => Ok(text.as_bytes().to_vec()),
-        Value::List(items) => {
-            let items = items.borrow();
-            if items.len() > MAX_BYTE_VALUE_BYTES {
-                return Err(format!("byte value exceeds {MAX_BYTE_VALUE_BYTES} bytes"));
-            }
-            items
-                .iter()
-                .map(|item| match item {
-                    Value::Int(byte) => u8::try_from(*byte)
-                        .map_err(|_| "byte list entries must be integers in 0..255".to_string()),
-                    _ => Err("byte value must be str or list[int]".to_string()),
-                })
-                .collect()
-        }
-        _ => Err("byte value must be str or list[int]".into()),
-    }
-}
+/// Longest single `clock.sleep` (one day): a larger value is almost always a
+/// unit slip (`86400000s`), and an unbounded sleep cannot be interrupted.
+const MAX_SLEEP_S: f64 = 86_400.0;
 
 fn csv_rows(text: &str) -> Result<Value, String> {
     let mut rows = text
@@ -972,15 +941,12 @@ impl Interp {
                     Err(error) => io_error_value(&format!("fs.read {rel}"), error),
                 })
             }
-            "read_bytes" => {
-                let result = crate::confined_fs::read(&self.root, Path::new(&rel))
-                    .map_err(|error| error.to_string())
-                    .and_then(bytes_value);
-                Ok(match result {
-                    Ok(value) => value,
+            "read_bytes" => Ok(
+                match crate::confined_fs::read(&self.root, Path::new(&rel)) {
+                    Ok(bytes) => Value::Bytes(Rc::new(bytes)),
                     Err(error) => io_error_value(&format!("fs.read_bytes {rel}"), error),
-                })
-            }
+                },
+            ),
             "read_json" => {
                 let result = crate::confined_fs::read(&self.root, Path::new(&rel))
                     .map_err(|error| error.to_string())
@@ -1025,9 +991,9 @@ impl Interp {
                         "fs.write_bytes requires a path and byte value",
                     );
                 };
-                let bytes = match value_bytes(value) {
+                let bytes = match crate::byteseq::from_value(value, "fs.write_bytes data") {
                     Ok(bytes) => bytes,
-                    Err(error) => return self.err_at(ctx, span, "DTypeError", &error),
+                    Err((kind, message)) => return self.err_at(ctx, span, kind, &message),
                 };
                 Ok(io_unit_value(
                     &format!("fs.write_bytes {rel}"),
@@ -1758,7 +1724,13 @@ impl Interp {
     }
 
     // --- clock: deterministic `now` + real wall time (§3.6) ------------------
-    pub(crate) fn clock_op(&mut self, ctx: &Ctx, op: &str, span: Span) -> ExecResult<Value> {
+    pub(crate) fn clock_op(
+        &mut self,
+        ctx: &Ctx,
+        op: &str,
+        args: &[Value],
+        span: Span,
+    ) -> ExecResult<Value> {
         let real_ms = || {
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1775,6 +1747,58 @@ impl Interp {
             // Real wall clock.
             "wall_s" | "wall_now" => Ok(Value::Int((real_ms() / 1000.0) as i64)),
             "wall_ms" | "mono_ms" => Ok(Value::Float(real_ms())),
+            // `clock.sleep(duration)`: block for a time Quantity (`50ms`) of wall
+            // time — the way to wait without polling the clock. One
+            // `clock.sleep` effect per call, however long it blocks.
+            "sleep" => {
+                let [duration] = args else {
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "TypeError",
+                        &format!(
+                            "clock.sleep expects one duration, got {} arguments",
+                            args.len()
+                        ),
+                    );
+                };
+                let Some(q) = crate::domains::as_quantity_val(duration) else {
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "TypeError",
+                        &format!(
+                            "clock.sleep expects a time quantity such as 50ms, got {}",
+                            duration.type_name()
+                        ),
+                    );
+                };
+                if q.dimensions() != sema_core::units::TIME {
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "DimensionError",
+                        &format!(
+                            "clock.sleep expects a time quantity, got {}",
+                            duration.display()
+                        ),
+                    );
+                }
+                let seconds = q.value_si();
+                if !(seconds.is_finite() && (0.0..=MAX_SLEEP_S).contains(&seconds)) {
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "ValueError",
+                        &format!(
+                            "clock.sleep duration must be between 0 s and {MAX_SLEEP_S} s, got {}",
+                            duration.display()
+                        ),
+                    );
+                }
+                std::thread::sleep(std::time::Duration::from_secs_f64(seconds));
+                Ok(Value::None)
+            }
             _ => self.err_at(
                 ctx,
                 span,

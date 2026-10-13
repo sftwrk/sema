@@ -31,11 +31,11 @@ def failed_order_replays_fixed():
     return false
 
 @CellRuntime
-pub def run_supervised_order(order: WorkOrder, pick: Pose, place: Pose) -> CellRunSummary !{ffi.call, net.connect, model.invoke, model.embed, fs.write, code.patch}:
+pub def run_supervised_order(order: WorkOrder, pick: Pose, place: Pose) -> CellRunSummary !{ffi.call, net.connect, model.invoke, model.embed, fs.write, code.patch, event.emit}:
     supervise robot_cell:
         restart limit=1
-        fallback safe_stop()
-        heal budget=1:
+        fallback safe_stop_summary(order.id)
+        heal attempts=1:
             # Acceptance gates are ordinary user predicates (LANGUAGE §5.11):
             # each is evaluated and journaled as decision:heal.gate.
             require cell_recovery_invariants_hold(completed_summary("gate-probe"))
@@ -44,13 +44,20 @@ pub def run_supervised_order(order: WorkOrder, pick: Pose, place: Pose) -> CellR
         execute_order(order, pick, place)
         return completed_summary(order.id)
 
-def handle_fault(order: WorkOrder, fault: FaultEvent, frames: list[TelemetryFrame]) !{ffi.call, model.invoke, model.embed, fs.write}:
+def safe_stop_summary(order_id: str) -> CellRunSummary !{ffi.call}:
+    safe_stop()
+    return stopped_summary(order_id)
+
+def handle_fault(order: WorkOrder, fault: FaultEvent, frames: list[TelemetryFrame]) !{ffi.call, model.invoke, model.embed, fs.write, observe.record}:
     safe_stop()
     ticket = draft_recovery_ticket(fault, frames)
     return fault_summary(order.id, ticket)
 
 def completed_summary(order_id: str):
     return CellRunSummary(order_id=order_id, completed=true, faulted=false, recovery_ticket=None)
+
+def stopped_summary(order_id: str):
+    return CellRunSummary(order_id=order_id, completed=false, faulted=true, recovery_ticket=None)
 
 def fault_summary(order_id: str, ticket: RecoveryPlan):
     return CellRunSummary(order_id=order_id, completed=false, faulted=true, recovery_ticket=Some(ticket))
@@ -59,6 +66,16 @@ test "supervision summaries distinguish completion from operator recovery":
     ticket = RecoveryPlan(summary="inspect gripper", safe_steps=["safe stop", "inspect"], requires_operator=true, affected_order_id="order-9")
     completed = completed_summary("order-8")
     faulted = fault_summary("order-9", ticket)
+    stopped = stopped_summary("order-7")
+    ensure stopped.order_id == "order-7"
+    ensure not stopped.completed
+    ensure stopped.faulted
+    match stopped.recovery_ticket:
+        case Some(_):
+            ensure false
+        case None:
+            ensure true
+    ensure not cell_recovery_invariants_hold(stopped)
     ensure completed.order_id == "order-8"
     ensure completed.completed
     ensure not completed.faulted

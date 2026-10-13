@@ -330,7 +330,13 @@ const STATUSES: &[&str] = &[
     "cancelled",
 ];
 const GATE_OUTCOMES: &[&str] = &["passed", "failed", "error"];
-const BUDGET_RESOURCES: &[&str] = &["agents", "tokens", "model_calls", "time_ns", "restarts"];
+const BUDGET_RESOURCES: &[&str] = &[
+    "agent_calls",
+    "tokens",
+    "model_calls",
+    "time_ns",
+    "restarts",
+];
 
 pub(crate) fn stable_id(kind: &str, fields: &[&str]) -> String {
     let mut hash = Sha256::new();
@@ -1261,7 +1267,7 @@ mod tests {
             },
             ObservationRecord::Budget {
                 node_id: node.clone(),
-                resource: "agents",
+                resource: "agent_calls",
                 used: 1,
                 limit: 2,
             },

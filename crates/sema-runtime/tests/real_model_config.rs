@@ -423,7 +423,7 @@ fn post_preflight_load_failures_never_fall_back_to_mock() {
 
     let heal = deep_failure_project(
         "deep-heal",
-        "def risky() -> int !{code.patch}:\n    return 1 / (3 - 3)\n\ndef main() -> None !{code.patch, model.invoke, model.load}:\n    supervise batch:\n        restart limit=2, window=\"120s\"\n        fallback 0\n        heal budget=1, window=\"24h\", scope=patch:\n            require passes(pre_patch_assure)\n            require replay(failing_trace)\n            rollout shadow -> canary -> full\n        print(risky())\n    print(\"recovered\")\n",
+        "def risky() -> int !{code.patch}:\n    return 1 / (3 - 3)\n\ndef main() -> None !{code.patch, model.invoke, model.load}:\n    supervise batch:\n        restart limit=2, window=120s\n        fallback 0\n        heal attempts=1, window=24h, scope=patch:\n            require passes(pre_patch_assure)\n            require replay(failing_trace)\n            rollout shadow -> canary -> full\n        print(risky())\n    print(\"recovered\")\n",
     );
     let error = load_error(&heal);
     assert!(error.contains("ModelCorrupt"), "heal: {error}");

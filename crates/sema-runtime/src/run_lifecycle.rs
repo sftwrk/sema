@@ -115,7 +115,19 @@ struct QuarantineInventory {
 }
 
 struct RunStoreLock {
-    _file: File,
+    file: File,
+}
+
+#[cfg(unix)]
+impl Drop for RunStoreLock {
+    fn drop(&mut self) {
+        use std::os::fd::AsRawFd;
+        // Closing only this FD leaves the lock held by any descriptor inherited
+        // during a concurrent child launch. End the operation's lock explicitly.
+        unsafe {
+            libc::flock(self.file.as_raw_fd(), libc::LOCK_UN);
+        }
+    }
 }
 
 pub fn anchor_journal_run(
@@ -956,7 +968,7 @@ fn lock_run_store(state_root: &Path) -> Result<RunStoreLock, String> {
         )
     })?;
     if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-        Ok(RunStoreLock { _file: file })
+        Ok(RunStoreLock { file })
     } else {
         let error = std::io::Error::last_os_error();
         if error.kind() == std::io::ErrorKind::WouldBlock {
@@ -1812,6 +1824,27 @@ mod tests {
             orphan_grace_seconds: 1,
             recovery_grace_seconds,
         }
+    }
+
+    #[test]
+    fn lifecycle_lock_releases_with_an_inherited_descriptor_still_open() {
+        let state_root = TempDir::new().unwrap();
+        let owner = lock_run_store(state_root.path()).unwrap();
+        let inherited = owner.file.try_clone().unwrap();
+        assert!(lock_run_store(state_root.path())
+            .err()
+            .unwrap()
+            .contains("another run lifecycle operation"));
+        drop(owner);
+        let next = lock_run_store(state_root.path())
+            .expect("scope exit releases the shared open-file-description lock");
+        assert!(lock_run_store(state_root.path())
+            .err()
+            .unwrap()
+            .contains("another run lifecycle operation"));
+        drop(next);
+        let _released = lock_run_store(state_root.path()).unwrap();
+        drop(inherited);
     }
 
     #[test]

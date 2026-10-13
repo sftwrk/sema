@@ -24,21 +24,40 @@ pub struct ParseError {
     pub span: Span,
 }
 
+/// The fix-it every statement-position `assert` is rejected with (§2, §5.4).
+pub const ASSERT_REJECTED: &str = "`assert` is reserved and not a Sema statement: use `ensure <cond>` for a hard contract (raises ContractViolation) or `check <cond>` for a soft monitored check";
+
 pub fn parse(src: &str) -> Result<Module, ParseError> {
-    let tokens = lexer::lex(src).map_err(|e| ParseError {
+    let lexed = lexer::lex_with_source_maps(src).map_err(|e| ParseError {
         message: format!("lex error: {}", e.message),
         span: e.span,
     })?;
-    Parser::new(tokens).module()
+    Parser::new(lexed, false).module()
+}
+
+/// Parse and retain exact tokens inside interpolations for static navigation.
+/// All returned spans address the original source, including decoded escapes.
+pub fn parse_with_tokens(src: &str) -> Result<(Module, Vec<Token>), ParseError> {
+    let lexed = lexer::lex_with_source_maps(src).map_err(|e| ParseError {
+        message: format!("lex error: {}", e.message),
+        span: e.span,
+    })?;
+    let mut parser = Parser::new(lexed, true);
+    let module = parser.module()?;
+    parser.toks.extend(parser.embedded_tokens);
+    parser
+        .toks
+        .sort_by_key(|token| (token.span.start, token.span.end));
+    Ok((module, parser.toks))
 }
 
 /// Parse one source type with the same grammar used by declarations.
 pub fn parse_type(src: &str) -> Result<Type, ParseError> {
-    let tokens = lexer::lex(src).map_err(|error| ParseError {
+    let tokens = lexer::lex_with_source_maps(src).map_err(|error| ParseError {
         message: format!("lex error: {}", error.message),
         span: error.span,
     })?;
-    let mut parser = Parser::new(tokens);
+    let mut parser = Parser::new(tokens, false);
     let ty = parser.type_()?;
     parser.eat_newlines();
     if !matches!(parser.peek(), Tok::Eof) {
@@ -49,11 +68,11 @@ pub fn parse_type(src: &str) -> Result<Type, ParseError> {
 
 /// Parse one equation-language expression and reject trailing input.
 pub fn parse_math_expression(src: &str) -> Result<MathExpr, ParseError> {
-    let tokens = lexer::lex(src).map_err(|error| ParseError {
+    let tokens = lexer::lex_with_source_maps(src).map_err(|error| ParseError {
         message: format!("lex error: {}", error.message),
         span: error.span,
     })?;
-    let mut parser = Parser::new(tokens);
+    let mut parser = Parser::new(tokens, false);
     let expression = parser.math_expr()?;
     parser.eat_newlines();
     if !matches!(parser.peek(), Tok::Eof) {
@@ -72,6 +91,9 @@ pub(crate) struct Parser {
     /// True while parsing a struct/component body, where an annotated name is a
     /// field declaration rather than a local binding.
     in_struct_body: bool,
+    string_maps: std::collections::BTreeMap<u32, Vec<Span>>,
+    retain_embedded: bool,
+    embedded_tokens: Vec<Token>,
 }
 
 const MAX_PARSE_DEPTH: usize = 256;
@@ -87,22 +109,26 @@ impl Drop for ParseDepth {
 }
 
 impl Parser {
-    fn new(toks: Vec<Token>) -> Self {
+    fn new(lexed: lexer::Lexed, retain_embedded: bool) -> Self {
         Parser {
-            toks,
+            toks: lexed.tokens,
+            string_maps: lexed.string_maps,
+            retain_embedded,
+            embedded_tokens: Vec::new(),
             pos: 0,
             depth: Rc::new(Cell::new(0)),
             in_struct_body: false,
         }
     }
 
-    pub(crate) fn new_embedded(toks: Vec<Token>, depth: Rc<Cell<usize>>) -> Self {
-        Parser {
-            toks,
-            pos: 0,
-            depth,
-            in_struct_body: false,
-        }
+    pub(crate) fn new_embedded(
+        lexed: lexer::Lexed,
+        depth: Rc<Cell<usize>>,
+        retain_embedded: bool,
+    ) -> Self {
+        let mut parser = Self::new(lexed, retain_embedded);
+        parser.depth = depth;
+        parser
     }
 
     pub(crate) fn enter_parse_frame(&self) -> Result<ParseDepth, ParseError> {
@@ -174,8 +200,21 @@ impl Parser {
     }
 
     pub(crate) fn err(&self, message: impl Into<String>) -> ParseError {
+        // Messages echo tokens (`found Str("…")`); a token can be a whole
+        // docstring, so the echo is bounded.
+        const MAX_MESSAGE_BYTES: usize = 2_048;
+        let mut message = message.into();
+        if message.len() > MAX_MESSAGE_BYTES {
+            let total = message.len();
+            let mut end = MAX_MESSAGE_BYTES;
+            while !message.is_char_boundary(end) {
+                end -= 1;
+            }
+            message.truncate(end);
+            message.push_str(&format!("…[{total} bytes]"));
+        }
         ParseError {
-            message: message.into(),
+            message,
             span: self.span(),
         }
     }
@@ -271,6 +310,11 @@ impl Parser {
                 return self.soft_decl(start, decorators, pub_, &w);
             }
             _ => {
+                if pub_ && decorators.is_empty() && matches!(self.peek(), Tok::Kw(Kw::Mut)) {
+                    return Err(self.err(
+                        "`pub mut` is not allowed: an exported binding is immutable (§5.18) — write `pub NAME = expr`, or keep `mut NAME` private and export a function that reads it",
+                    ));
+                }
                 if !decorators.is_empty() || pub_ {
                     return Err(self.err("expected a declaration after decorator/pub"));
                 }
@@ -280,6 +324,7 @@ impl Parser {
         Ok(Decl {
             span: start.merge(self.prev_span()),
             kind,
+            pub_binding: false,
         })
     }
 
@@ -412,7 +457,8 @@ impl Parser {
             }
             "provide" => {
                 self.bump();
-                DeclKind::Provide(Box::new(self.provide_decl(decorators, pub_)?))
+                let (def, lifetime) = self.provide_decl(decorators, pub_)?;
+                DeclKind::Provide(Box::new(def), lifetime)
             }
             "sem"
                 if matches!(self.peek_at(1), Tok::Str(_))
@@ -427,18 +473,45 @@ impl Parser {
                 self.suite_decl(pub_, word)?
             }
             _ => {
-                if pub_ {
-                    // `pub` on a plain binding: `pub name = expr`.
-                    let stmt = self.stmt()?;
-                    DeclKind::Stmt(stmt)
-                } else {
-                    DeclKind::Stmt(self.stmt()?)
+                // `pub NAME += expr` desugars to a plain `NAME = NAME + expr`
+                // below, which would pass for an export; it rebinds an existing
+                // name rather than declaring one.
+                if pub_ && Self::aug_op_of(self.peek_at(1)).is_some() {
+                    return Err(self.err(
+                        "`pub` cannot export an augmented assignment: `pub NAME op= expr` rebinds an existing name — export the final value with `pub NAME = expr`",
+                    ));
                 }
+                let stmt = self.stmt()?;
+                // `pub NAME [: T] = expr` exports a module-level binding
+                // (§5.18) — the constants of `std.units`. Any other statement
+                // has no name to export, so the marker is an error, not a
+                // silently dropped word.
+                if pub_
+                    && !matches!(
+                        &stmt.kind,
+                        StmtKind::Assign {
+                            mut_: false,
+                            target: AssignTarget::Name(_),
+                            ..
+                        }
+                    )
+                {
+                    return Err(ParseError {
+                        message: "`pub` exports a declaration or a module-level binding `pub NAME = expr`; this statement binds no exportable name".into(),
+                        span: stmt.span,
+                    });
+                }
+                return Ok(Decl {
+                    span: start.merge(self.prev_span()),
+                    kind: DeclKind::Stmt(stmt),
+                    pub_binding: pub_,
+                });
             }
         };
         Ok(Decl {
             span: start.merge(self.prev_span()),
             kind,
+            pub_binding: false,
         })
     }
 
@@ -615,12 +688,7 @@ impl Parser {
         } else {
             None
         };
-        let effects = if self.at(&Tok::Bang) {
-            self.bump();
-            self.effect_row()?
-        } else {
-            EffectRow::Inferred
-        };
+        let (effects, mut by) = self.effects_and_by()?;
         // `from "path"` on ported defs — record the translated-source path.
         let from = if self.eat(&Tok::Kw(Kw::From)) {
             match self.bump() {
@@ -630,11 +698,9 @@ impl Parser {
         } else {
             None
         };
-        let by = if self.eat_ident("by") {
-            Some(self.expr()?)
-        } else {
-            None
-        };
+        if by.is_none() && self.eat_ident("by") {
+            by = Some(self.expr()?);
+        }
         let (body, sig_only) = if self.eat(&Tok::Colon) {
             (self.block()?, false)
         } else {
@@ -660,6 +726,28 @@ impl Parser {
         })
     }
 
+    /// The effect row and the `by <model>` binding, in either order:
+    /// `-> T !{..} by m` and `-> T by m !{..}` are the same signature.
+    fn effects_and_by(&mut self) -> Result<(EffectRow, Option<Expr>), ParseError> {
+        let mut by = None;
+        if self.eat_ident("by") {
+            by = Some(self.expr()?);
+        }
+        let effects = if self.eat(&Tok::Bang) {
+            self.effect_row()?
+        } else {
+            EffectRow::Inferred
+        };
+        if self.at_ident("by") {
+            if by.is_some() {
+                return Err(self.err("`by` appears twice; a callable binds one model"));
+            }
+            self.bump();
+            by = Some(self.expr()?);
+        }
+        Ok((effects, by))
+    }
+
     /// Function-shaped head shared by the two agentic declaration forms. The
     /// leading soft keyword has already been consumed. Unlike `def`, both forms
     /// require a body: an agent body declares behavior/tools/contracts, while a
@@ -680,16 +768,14 @@ impl Parser {
         } else {
             None
         };
-        let effects = if self.eat(&Tok::Bang) {
-            self.effect_row()?
-        } else {
-            EffectRow::Inferred
-        };
-        let by = if self.eat_ident("by") {
-            Some(self.expr()?)
-        } else {
-            None
-        };
+        let by_start = self.span();
+        let (effects, by) = self.effects_and_by()?;
+        if kind == "circuit" && by.is_some() {
+            return Err(ParseError {
+                message: "a circuit cannot bind a model with `by`: it orchestrates; give the model to the agents it calls (`agent a(...) -> T by m:`)".into(),
+                span: by_start,
+            });
+        }
         self.expect_tok(&Tok::Colon, &format!("':' opening the {kind} body"))?;
         let body = self.block()?;
         Ok(FnDef {
@@ -824,6 +910,19 @@ impl Parser {
             let args = if self.at(&Tok::LParen) {
                 self.bump();
                 let ca = self.call_args()?;
+                // Scopes are positional (`fs.read("assets/**")`). A keyword
+                // argument would be dropped, leaving the effect unscoped —
+                // wider than written — so it is a parse error.
+                if let Some((key, value)) = ca.kwargs.first() {
+                    return Err(ParseError {
+                        message: format!(
+                            "effect `{}` takes positional scope arguments only (`{}(\"…\")`); keyword `{key}=` is not read",
+                            path.join("."),
+                            path.join(".")
+                        ),
+                        span: value.span,
+                    });
+                }
                 ca.args
             } else {
                 Vec::new()
@@ -1032,15 +1131,13 @@ impl Parser {
             Tok::Shr => ">>".to_string(),
             Tok::Eq => "==".to_string(),
             Tok::SimEq => "~=".to_string(),
+            // `operator infix "⊖" precedence additive` was parsed, registered,
+            // and could never be invoked: no expression form spells a custom
+            // symbol, so the declaration and its precedence did nothing (D152).
             Tok::Ident(w) if w == "infix" => {
-                let sym = match self.bump() {
-                    Tok::Str(s) => s,
-                    _ => return Err(self.err("expected string operator symbol")),
-                };
-                if self.eat_ident("precedence") {
-                    self.ident("precedence class")?;
-                }
-                sym
+                return Err(self.err(
+                    "custom infix operators (`operator infix \"…\"`) are reserved and not implemented: no expression can invoke one, so the declaration and its `precedence` would do nothing (§5.3); overload a built-in operator token (`+ - * / // % & | ^ << >> == ~=`) instead",
+                ))
             }
             other => return Err(self.err(format!("expected operator token, found {other:?}"))),
         };
@@ -1051,17 +1148,7 @@ impl Parser {
         } else {
             None
         };
-        let effects = if self.at(&Tok::Bang) {
-            self.bump();
-            self.effect_row()?
-        } else {
-            EffectRow::Inferred
-        };
-        let by = if self.eat_ident("by") {
-            Some(self.expr()?)
-        } else {
-            None
-        };
+        let (effects, by) = self.effects_and_by()?;
         self.expect_tok(&Tok::Colon, "':'")?;
         let body = self.block()?;
         Ok(OperatorDecl {
@@ -1102,20 +1189,38 @@ impl Parser {
         &mut self,
         decorators: Vec<Decorator>,
         pub_: bool,
-    ) -> Result<FnDef, ParseError> {
+    ) -> Result<(FnDef, ProvideLifetime), ParseError> {
         let start = self.span();
         let name = self.ident("provide name")?;
         self.expect_tok(&Tok::LParen, "'('")?;
         let params = self.params()?;
         self.expect_tok(&Tok::Arrow, "'->'")?;
         let ret = Some(self.type_()?);
-        if self.eat_ident("lifetime") {
-            // lifetime keyword args are configuration; consume loosely.
-            self.loose_until_colon()?;
-        }
+        let lifetime = if self.eat_ident("lifetime") {
+            let span = self.span();
+            match self.ident("provider lifetime")?.as_str() {
+                "singleton" => ProvideLifetime::Singleton,
+                "transient" => {
+                    return Err(ParseError {
+                        message: "a provider is transient by default — remove `lifetime transient`".to_string(),
+                        span,
+                    })
+                }
+                other => {
+                    return Err(ParseError {
+                        message: format!(
+                            "unknown provider lifetime `{other}`; the implemented lifetime is `singleton` (one result per run); omit the clause for a provider that runs on every call"
+                        ),
+                        span,
+                    })
+                }
+            }
+        } else {
+            ProvideLifetime::Transient
+        };
         self.expect_tok(&Tok::Colon, "':'")?;
         let body = self.block()?;
-        Ok(FnDef {
+        let def = FnDef {
             span: start.merge(self.prev_span()),
             decorators,
             pub_,
@@ -1131,14 +1236,8 @@ impl Parser {
             from: None,
             body,
             sig_only: false,
-        })
-    }
-
-    fn loose_until_colon(&mut self) -> Result<(), ParseError> {
-        while !matches!(self.peek(), Tok::Colon | Tok::Newline | Tok::Eof) {
-            self.bump();
-        }
-        Ok(())
+        };
+        Ok((def, lifetime))
     }
 
     fn suite_decl(&mut self, pub_: bool, word: &str) -> Result<DeclKind, ParseError> {
@@ -1161,11 +1260,20 @@ impl Parser {
         // capture them loosely into the suite via a synthetic head directive.
         let mut head_params: Option<Vec<Param>> = None;
         let mut head_ret: Option<Type> = None;
+        if kw == SuiteKind::Template && !self.at(&Tok::LParen) {
+            return Err(
+                self.err("a template declares its parameters: `template name(...) -> Prompt[T]:`")
+            );
+        }
         if self.at(&Tok::LParen) {
             self.bump();
             head_params = Some(self.params()?);
             if self.eat(&Tok::Arrow) {
                 head_ret = Some(self.type_()?);
+            } else if kw == SuiteKind::Template {
+                // LANGUAGE §5.14 / EBNF `template_decl`: a template is a typed
+                // prompt builder and always declares `-> Prompt[T]`.
+                return Err(self.err("a template declares its result type: `-> Prompt[T]`"));
             }
         }
         self.expect_tok(&Tok::Colon, "':' opening the suite")?;
@@ -1315,6 +1423,11 @@ impl Parser {
                 } else {
                     None
                 };
+                if self.aug_op().is_some() {
+                    return Err(self.err(
+                        "`mut` declares a new binding with `=`; augmented assignment cannot declare one — write `mut x = …` first, then `x += …`",
+                    ));
+                }
                 self.expect_tok(&Tok::Assign, "'=' in mut binding")?;
                 let value = self.expr()?;
                 self.expect_newline()?;
@@ -1551,6 +1664,22 @@ impl Parser {
                     return Ok(StmtKind::Emit { event, args });
                 }
             }
+            // Python's `assert` strips under optimization and unwinds; Sema's
+            // assertion vocabulary is the contract clauses (§5.4, D35). It
+            // used to fall through to the generic-directive path and run as a
+            // silent no-op, so it is rejected here with the fix-it.
+            "assert"
+                if self.starts_expr_at(1)
+                    || matches!(
+                        self.peek_at(1),
+                        Tok::Tilde | Tok::Newline | Tok::Eof | Tok::Dedent
+                    ) =>
+            {
+                return Err(ParseError {
+                    message: ASSERT_REJECTED.to_string(),
+                    span: self.span(),
+                });
+            }
             // `try:` is Python's spelling and Sema's is `expect`. Without this it
             // parsed as a bare expression statement and its whole block was
             // silently discarded - the body never ran, the handler never ran, and
@@ -1653,6 +1782,7 @@ impl Parser {
                 | Tok::Int(_)
                 | Tok::BigInt(_)
                 | Tok::Float(..)
+                | Tok::Quantity(..)
                 | Tok::Str(_)
                 | Tok::FStr(..)
                 | Tok::SqlStr(_)
@@ -1676,6 +1806,7 @@ impl Parser {
                 | Tok::Int(_)
                 | Tok::BigInt(_)
                 | Tok::Float(..)
+                | Tok::Quantity(..)
                 | Tok::Kw(Kw::True)
                 | Tok::Kw(Kw::False)
                 | Tok::Kw(Kw::Def)
@@ -1692,6 +1823,7 @@ impl Parser {
         let mut args = Vec::new();
         let mut kwargs = Vec::new();
         let mut body = None;
+        let mut on_params = None;
         // Preserve the two-token selector in `use tools [fn, ...]` instead of
         // letting expression postfix parsing reinterpret it as `tools[...]`.
         if name == Directive::Use
@@ -1719,12 +1851,7 @@ impl Parser {
                 Tok::Colon => {
                     self.bump();
                     body = Some(self.block()?);
-                    return Ok(StmtKind::Directive {
-                        name,
-                        args,
-                        kwargs,
-                        body,
-                    });
+                    break;
                 }
                 Tok::Comma => {
                     self.bump();
@@ -1793,7 +1920,7 @@ impl Parser {
                     let path = self.qualified("signature name")?;
                     if self.at(&Tok::LParen) {
                         self.bump();
-                        self.params()?;
+                        on_params = Some((sig_span, self.params()?));
                     }
                     kwargs.push((
                         "on".to_string(),
@@ -1815,33 +1942,52 @@ impl Parser {
                 }
                 Tok::Bang => {
                     self.bump();
-                    // An inline row on a directive (`allow !{fs.read}`): every
-                    // entry becomes one `effect=<path>` kwarg, and a wildcard row
-                    // keeps its historical single-`*` spelling.
-                    match self.effect_row()? {
+                    // An inline row on a directive (`handle event !{fs.write("out/**")}:`)
+                    // is carried whole as one `!` kwarg: a list whose items are
+                    // the entries — `path` or `path(args)` — so `!{}` (pure)
+                    // and scoped entries survive. `!{*}` is the one-item list
+                    // `[*]`. The subscriber `handle` is the only reader; the
+                    // clause validator rejects the row anywhere else.
+                    let row_span = self.span();
+                    let items = match self.effect_row()? {
                         // `effect_row` yields only the two written forms; the
                         // `!` above is what proves a row was written.
-                        EffectRow::Inferred => {}
-                        EffectRow::Declared(row) => {
-                            for eff in row {
-                                let span = eff.span;
-                                kwargs.push((
-                                    "effect".to_string(),
+                        EffectRow::Inferred => Vec::new(),
+                        EffectRow::Declared(row) => row
+                            .into_iter()
+                            .map(|eff| {
+                                let path = Expr {
+                                    span: eff.span,
+                                    kind: ExprKind::Name(eff.path.join(".")),
+                                };
+                                if eff.args.is_empty() {
+                                    path
+                                } else {
                                     Expr {
-                                        span,
-                                        kind: ExprKind::Name(eff.path.join(".")),
-                                    },
-                                ));
-                            }
-                        }
-                        EffectRow::Wildcard(span) => kwargs.push((
-                            "effect".to_string(),
-                            Expr {
-                                span,
-                                kind: ExprKind::Name(WILDCARD_ROW.to_string()),
-                            },
-                        )),
-                    }
+                                        span: eff.span,
+                                        kind: ExprKind::Call {
+                                            func: Box::new(path),
+                                            args: CallArgs {
+                                                args: eff.args,
+                                                kwargs: Vec::new(),
+                                            },
+                                        },
+                                    }
+                                }
+                            })
+                            .collect(),
+                        EffectRow::Wildcard(span) => vec![Expr {
+                            span,
+                            kind: ExprKind::Name(WILDCARD_ROW.to_string()),
+                        }],
+                    };
+                    kwargs.push((
+                        "!".to_string(),
+                        Expr {
+                            span: row_span.merge(self.prev_span()),
+                            kind: ExprKind::List(items),
+                        },
+                    ));
                 }
                 Tok::Ident(_)
                     if name != Directive::Bind && matches!(self.peek_at(1), Tok::Assign) =>
@@ -1856,7 +2002,39 @@ impl Parser {
                 }
             }
         }
-        self.expect_newline()?;
+        if body.is_none() {
+            self.expect_newline()?;
+        }
+        if let Some((span, params)) = on_params {
+            let Some(body) = body.as_mut() else {
+                return Err(
+                    self.err("an `on` signature with parameters requires a transition body")
+                );
+            };
+            body.insert(
+                0,
+                Stmt {
+                    span,
+                    kind: StmtKind::Def(Box::new(FnDef {
+                        span,
+                        decorators: Vec::new(),
+                        pub_: false,
+                        simulate: false,
+                        stream: false,
+                        mut_: false,
+                        name: "__head".to_string(),
+                        type_params: Vec::new(),
+                        params,
+                        ret: None,
+                        effects: EffectRow::Inferred,
+                        by: None,
+                        from: None,
+                        body: Vec::new(),
+                        sig_only: true,
+                    })),
+                },
+            );
+        }
         Ok(StmtKind::Directive {
             name,
             args,
@@ -1882,6 +2060,11 @@ impl Parser {
             });
         }
         let ty = self.type_()?;
+        if self.aug_op().is_some() {
+            return Err(self.err(
+                "augmented assignment cannot carry a type annotation; the target is an existing binding — write `x += …` (annotate where the binding is declared)",
+            ));
+        }
         // Protocol transition: `name: Type -> State | State`.
         if self.eat(&Tok::Arrow) {
             let mut states = vec![self.ident("state name")?];
@@ -1949,13 +2132,10 @@ impl Parser {
         } else {
             None
         };
-        // Collector-style trailing config (`mode series retention ring(1)`):
-        // swallow loosely into a directive if present.
-        if self.at_ident("mode") || self.at_ident("retention") {
-            while !matches!(self.peek(), Tok::Newline | Tok::Eof | Tok::Dedent) {
-                self.bump();
-            }
-        }
+        // Collector channel tail (`mode series retention ring(1_000)`, §5.16),
+        // parsed into its typed vocabulary; unknown or unimplemented modes and
+        // retentions are parse errors rather than silently becoming `series`.
+        let collect = self.collector_tail()?;
         self.expect_newline()?;
         let span = start.merge(self.prev_span());
         if self.in_struct_body
@@ -1963,6 +2143,7 @@ impl Parser {
             || where_.is_some()
             || coerce_by.is_some()
             || default.is_none()
+            || collect.is_some()
         {
             Ok(StmtKind::Field(FieldDecl {
                 span,
@@ -1973,6 +2154,7 @@ impl Parser {
                 coerce_by,
                 default,
                 named,
+                collect,
             }))
         } else {
             Ok(StmtKind::Assign {
@@ -1982,6 +2164,59 @@ impl Parser {
                 value: default.unwrap(),
             })
         }
+    }
+
+    /// `[mode <word>] [retention <kind>(<N>)]` after a field declaration.
+    fn collector_tail(&mut self) -> Result<Option<CollectorSpec>, ParseError> {
+        let mut spec = CollectorSpec {
+            mode: None,
+            retention: None,
+        };
+        loop {
+            if self.at_ident("mode") {
+                if spec.mode.is_some() {
+                    return Err(self.err("a collector field declares `mode` once"));
+                }
+                self.bump();
+                let span = self.span();
+                let word = self.ident("collector mode")?;
+                spec.mode = Some(
+                    CollectorMode::parse(&word).map_err(|message| ParseError { message, span })?,
+                );
+            } else if self.at_ident("retention") {
+                if spec.retention.is_some() {
+                    return Err(self.err("a collector field declares `retention` once"));
+                }
+                self.bump();
+                let span = self.span();
+                let kind = self.ident("retention kind")?;
+                if kind == "sample" {
+                    return Err(ParseError {
+                        message: Retention::parse("sample", 1).unwrap_err(),
+                        span,
+                    });
+                }
+                self.expect_tok(&Tok::LParen, "'(' after the retention kind")?;
+                let cap = match self.bump() {
+                    Tok::Int(n) if n >= 0 => n as u64,
+                    _ => {
+                        return Err(ParseError {
+                            message: format!(
+                                "`retention {kind}(N)` takes a positive integer literal"
+                            ),
+                            span,
+                        })
+                    }
+                };
+                self.expect_tok(&Tok::RParen, "')' closing the retention bound")?;
+                spec.retention = Some(
+                    Retention::parse(&kind, cap).map_err(|message| ParseError { message, span })?,
+                );
+            } else {
+                break;
+            }
+        }
+        Ok((spec.mode.is_some() || spec.retention.is_some()).then_some(spec))
     }
 
     /// Policy-group effect items may carry `except`/`where` tails:
@@ -2023,6 +2258,9 @@ impl Parser {
 
     /// After parsing a leading expression: assignment or expression stmt.
     fn finish_expr_stmt(&mut self, e: Expr) -> Result<StmtKind, ParseError> {
+        if let Some(op) = self.aug_op() {
+            return self.aug_assign(e, op);
+        }
         if self.eat(&Tok::Assign) {
             let value = self.expr()?;
             self.expect_newline()?;
@@ -2064,6 +2302,11 @@ impl Parser {
                 }
                 items.push(self.expr()?);
             }
+            if self.aug_op().is_some() {
+                return Err(self.err(
+                    "augmented assignment cannot target a destructuring pattern; expected a name, attribute, index, or slice",
+                ));
+            }
             if self.eat(&Tok::Assign) {
                 let patterns = items
                     .iter()
@@ -2096,6 +2339,66 @@ impl Parser {
         }
         self.expect_newline()?;
         Ok(StmtKind::Expr(e))
+    }
+
+    /// The binary operator of the augmented-assignment token at the cursor.
+    fn aug_op(&self) -> Option<BinOp> {
+        Self::aug_op_of(self.peek())
+    }
+
+    /// The binary operator an augmented-assignment token stands for.
+    fn aug_op_of(tok: &Tok) -> Option<BinOp> {
+        Some(match tok {
+            Tok::PlusAssign => BinOp::Add,
+            Tok::MinusAssign => BinOp::Sub,
+            Tok::StarAssign => BinOp::Mul,
+            Tok::SlashAssign => BinOp::Div,
+            Tok::SlashSlashAssign => BinOp::FloorDiv,
+            Tok::PercentAssign => BinOp::Mod,
+            _ => return None,
+        })
+    }
+
+    /// `target op= value` (LANGUAGE §3.8) desugars here to the plain
+    /// assignment `target = target op value`, so binding, mutability, and
+    /// mutable-struct rules are exactly those of `=`. The target expression
+    /// is evaluated twice (an index target re-evaluates its index).
+    fn aug_assign(&mut self, target: Expr, op: BinOp) -> Result<StmtKind, ParseError> {
+        let assign_target = match &target.kind {
+            ExprKind::Name(n) if n != "_" => AssignTarget::Name(n.clone()),
+            ExprKind::Attr { .. } | ExprKind::Index { .. } | ExprKind::Slice { .. } => {
+                AssignTarget::Expr(target.clone())
+            }
+            ExprKind::Tuple(_) | ExprKind::Call { .. } | ExprKind::Name(_) => {
+                return Err(ParseError {
+                    message: "augmented assignment cannot target a destructuring pattern; expected a name, attribute, index, or slice".into(),
+                    span: target.span,
+                });
+            }
+            _ => {
+                return Err(ParseError {
+                    message: "invalid augmented-assignment target; expected a name, attribute, index, or slice".into(),
+                    span: target.span,
+                });
+            }
+        };
+        self.bump(); // the `op=` token
+        let rhs = self.expr()?;
+        self.expect_newline()?;
+        let span = target.span.merge(rhs.span);
+        Ok(StmtKind::Assign {
+            mut_: false,
+            target: assign_target,
+            ty: None,
+            value: Expr {
+                span,
+                kind: ExprKind::Binary {
+                    op,
+                    left: Box::new(target),
+                    right: Box::new(rhs),
+                },
+            },
+        })
     }
 
     fn assignment_pattern(&self, expression: &Expr) -> Result<Pattern, ParseError> {

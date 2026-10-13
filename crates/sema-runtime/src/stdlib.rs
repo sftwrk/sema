@@ -32,10 +32,7 @@ pub const STDLIB: &[(&str, &str)] = &[
         "adaptive_dynamics",
         include_str!("../assets/stdlib/sema/adaptive_dynamics.sema"),
     ),
-    (
-        "quantities",
-        include_str!("../assets/stdlib/sema/quantities.sema"),
-    ),
+    ("units", include_str!("../assets/stdlib/sema/units.sema")),
     ("usage", include_str!("../assets/stdlib/sema/usage.sema")),
     (
         "provenance",

@@ -32,6 +32,22 @@ impl Interp {
         cap: &str,
         args: Vec<Value>,
     ) -> Result<Option<Value>, String> {
+        if self.complete_provider_boundary && !self.active_providers.is_empty() {
+            let delegated = cap == "generate"
+                && self.active_providers.contains("judge.bounded")
+                && !self.active_providers.contains("generate")
+                && self
+                    .complete_verifier_turn
+                    .as_ref()
+                    .is_some_and(|turn| turn.in_delegate);
+            if !delegated {
+                if let Some(turn) = self.complete_verifier_turn.as_mut() {
+                    turn.failure =
+                        Some("bounded verifier attempted an unreserved nested capability".into());
+                }
+                return Err("ModelResourceError: complete provider attempted an unreserved nested capability".into());
+            }
+        }
         if self.active_providers.contains(cap) {
             return Ok(None); // a provider called its own capability → use the default
         }

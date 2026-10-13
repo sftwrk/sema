@@ -14,7 +14,7 @@ def kernel(iterations: int) -> int !{observe.record}:
     mut state = 7
     for index in range(iterations):
         state = mix(state, index)
-        observe.record("kernel.step", index=index, state=state)
+        observe.record("kernel.step", {"index": index, "state": state})
     return state
 
 test "integer kernel remains deterministic":

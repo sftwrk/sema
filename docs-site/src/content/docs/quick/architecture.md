@@ -15,6 +15,8 @@ mechanics on [Project Layout](/start/project-layout/).
 
 ## The canonical skeleton
 
+**Non-runnable sketch.** Reference/output diagram, not executable source.
+
 ```text
 finops/
 ├── sema.toml            # identity + the dials: assurance floor, engine determinism, model lockfile
@@ -38,13 +40,12 @@ smaller examples are subsets of it (`examples/graphrag/src/` is
 `types / embed / similarity / store / api / main`). Two mechanics make it work
 (LANGUAGE.md §5.18, D80):
 
-- **Module identity is the file stem, globally unique.** `src/` is walked
-  recursively, so you may group files into subfolders — but grouping is
-  *physical only*. `src/storage.sema` and `src/adapters/storage.sema` are the
-  same module id, and having both is a loud error: `duplicate module 'storage':
-  … module ids are file stems, globally unique across src/ subfolders and
-  tests/`. Imports resolve by last segment, so moving a file into a folder
-  breaks no import.
+- **Module identity follows the path below `src/` or `tests/`.**
+  `src/storage.sema` is `storage`; `src/adapters/storage.sema` is
+  `adapters.storage`. A short alias is available only when unambiguous.
+  Project/package prefixes, visibility and reexports resolve through the shared
+  compiler catalog. Use definition/reference and impact queries when moving a
+  module; do not assume equal file stems or a physical move preserve every import.
 - **`tests/` is invisible to `run`.** A sibling `tests/` directory is
   discovered for `check` and `assure` only. Verification code can never leak
   into production control flow, and nothing in `run` will execute it.
@@ -71,17 +72,19 @@ The corpus pattern, module by module:
 `domain.sema` is where meaning is declared once — types carry their own
 documentation and their own checks:
 
+**Named real-context fragment — `quick-architecture-3`.** Real multi-module finops fixture includes domain algebra, the filesystem loader, reconciliation contracts and statement.txt; main exercises the advertised behavior. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
-enum MatchState:
+pub enum MatchState:
     unmatched | candidate | reconciled
 
-struct Money:
+pub struct Money:
     sem "A signed monetary amount in minor units"
     currency: str sem "Settlement currency code"
     minor_units: i64
     invariant len(currency) == 3
 
-def same_currency(a: Money, b: Money) -> bool !{}:
+pub def same_currency(a: Money, b: Money) -> bool !{}:
     return a.currency == b.currency
 
 operator +(left: Money, right: Money) -> Money !{}:
@@ -93,6 +96,8 @@ operator +(left: Money, right: Money) -> Money !{}:
 a log line. Everything with a decision in it lives in a module that `assure`
 can reach without going through `main`:
 
+**Named real-context fragment — `quick-architecture-3`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 from finops.domain import Money
 from finops.reconcile import amount_delta_abs
@@ -102,6 +107,8 @@ def main() -> None !{fs.read, observe.record}:
     lines = load_statement_lines("statement.txt")
     booked = Money(currency="EUR", minor_units=4200)
     posted = Money(currency="EUR", minor_units=4200)
+    ensure lines == ["ACME 4200", "GLOBEX 800"]
+    ensure amount_delta_abs(booked, posted) == 0
     log.info("batch loaded", lines=len(lines), delta=amount_delta_abs(booked, posted))
 ```
 
@@ -111,6 +118,41 @@ module granularity (§5.18), so a file that wants two of anything is two files.
 Don't split by layer reflexively: `policies.sema` keeps its helper functions
 *and their tests* in the same file, because the redaction helper is meaningless
 apart from the policy that requires it.
+
+## Compiler guidance before execution
+
+The language tooling uses one non-executing source catalog and semantic graph:
+inspect imports, packages, definitions, usages, effects and change impact before
+editing. Missing references/resources appear as diagnostics; dynamic or external
+availability remains explicitly unknown rather than being guessed.
+
+**Non-runnable foreign/configuration example.** Shell command recipe, not Sema source; run only after supplying the project paths, installed tools and external resources described in the surrounding instructions.
+
+```sh
+sema check .
+sema lint . --deny-warnings
+sema lsp index .
+sema-intelligence symbols --root . --query reconcile
+```
+
+Configure `[lint]` in `sema.toml` to select rule codes, thresholds and enforcement.
+`preset = "strict"` requires documentation headers and public-callable
+documentation; `enforce = true` makes selected warnings part of the check gate.
+`sem` descriptors and genuine docstrings are documentation, not reasons to add
+duplicate boilerplate. Complex bodies need comments explaining their non-obvious
+assumptions/invariants. Presence is mechanically checkable; prose quality is not.
+
+Architecture and performance suggestions remain advice: recurring comparison
+strings may deserve enums/constants, observer-style callback broadcasts may fit
+`event`/`subscriber`/`emit`, and loop reconstruction may merit append/join after
+alias review. They are not safe automatic rewrites. Only token-equivalent
+whitespace changes are auto-fixable.
+
+MCP exposes the same analysis, lint rules, source/package discovery and impact
+queries for coding agents. After edits, repeat analysis and exercise the affected
+runtime. `sema run . --vm --guidance` reports actual dispatch-frequency evidence;
+it does not infer latency, provider cost or a speedup. The authoritative detailed
+policy and rule guide is `docs/LINT.md` in the repository.
 
 ## Naming conventions
 
@@ -142,10 +184,12 @@ Sort every module onto one side of the `!{}` boundary and keep it there. The
 effectful edge is thin adapters; the core is pure and therefore fuzzable,
 memoizable, and replay-exempt:
 
+**Named real-context fragment — `quick-architecture-3`.** Real multi-module finops fixture includes domain algebra, the filesystem loader, reconciliation contracts and statement.txt; main exercises the advertised behavior. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 import io
 
-def load_statement_lines(path: str) -> list[str] !{fs.read}:
+pub def load_statement_lines(path: str) -> list[str] !{fs.read}:
     mut lines = []
     for line in io.lines(path):
         if len(line.strip()) > 0:
@@ -193,10 +237,12 @@ Each verification construct has one home:
 
 A feature module carries its contracts and its tests together:
 
+**Named real-context fragment — `quick-architecture-3`.** Real multi-module finops fixture includes domain algebra, the filesystem loader, reconciliation contracts and statement.txt; main exercises the advertised behavior. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 from finops.domain import Money, same_currency
 
-def amount_delta_abs(a: Money, b: Money) -> i64 !{}:
+pub def amount_delta_abs(a: Money, b: Money) -> i64 !{}:
     require same_currency(a, b)
     ensure result >= 0
     if a.minor_units >= b.minor_units:
@@ -232,6 +278,8 @@ All policies live in `policies.sema` as **named, reviewed declarations** — the
 finops ledger ships exactly three (`LedgerOps`, `RegulatedExport`,
 `AnalystWorkbench`), each attached by name (`@LedgerOps`) where it governs:
 
+**Named real-context fragment — `quick-architecture-7`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 from ledgergov.domain import BankLine
 
@@ -239,6 +287,7 @@ policy StatementIngest:
     allow:
         fs.read("inbound/**"), fs.write("state/**")
         model.invoke, model.embed
+        net.connect("bank-gateway.internal:443")
     forbid cap:
         net.connect except "bank-gateway.internal:443"
         code.exec, proc.spawn, policy.change
@@ -280,6 +329,8 @@ The escalation ladder — take the first rung that suffices:
    `sema circuit resume` reuses every finished leaf instead of re-spending
    the tokens.
 
+**Named real-context fragment — `quick-architecture-8`.** Explicit deterministic test engine in the fixture manifest; not evidence of model quality. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 from ledgergov.models import triage_writer
 
@@ -294,7 +345,7 @@ agent writer(evidence: list[str]) -> str by triage_writer:
     ensure len(result) >= 1
 
 circuit synthesize(questions: list[str]) -> str !{model.invoke}:
-    budget agents=8, spawn_depth=0, model_calls=16, tokens=8000
+    budget agent_calls=8, model_calls=16, tokens=8000
     evidence = parallel [researcher(question) for question in questions]
     return writer(evidence)
 ```
@@ -302,9 +353,10 @@ circuit synthesize(questions: list[str]) -> str !{model.invoke}:
 Every model path in the corpus carries a budget — every `agent` and every
 `circuit` in `examples/agent-research/src/main.sema` and
 `examples/agent-software/src/main.sema` declares `budget …` with model calls,
-tokens, and (on circuits) `agents` and `spawn_depth`. Treat a budget-less model
-path as a review defect: a child cannot mint a fresh budget, so the envelope
-you write at the circuit is the real spend ceiling.
+tokens, and (on circuits) `agent_calls` and `spawn_depth`. An absent key is
+uncapped, so treat a budget-less model path as a review defect: a child cannot
+mint a fresh budget, so the envelope you write at the circuit is the real spend
+ceiling (see the [budget vocabulary](/governance/budget/#one-budget-vocabulary)).
 
 **Placement:** model pins in `models.sema` (rev, quant, and — critically —
 `role=generator` vs `role=verifier`, so a convenient generator can't quietly
@@ -315,6 +367,8 @@ grab-bag, unless — like the harness above — agents *are* the feature.
 ## Prompts and templates
 
 Prompt text is program surface. Keep it out of expression position:
+
+**Named real-context fragment — `quick-architecture-9`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 template briefing_system(domain: str) -> Prompt[str]:
@@ -335,10 +389,12 @@ template briefing_system(domain: str) -> Prompt[str]:
   parameters, never as text, and its `validate` block is where the soft
   semantic check earns its keep:
 
-```sema
+**Non-runnable sketch.** Database adapter sketch, not a standalone executable: supply the real Db provider and BankLine schema. The semantic predicate also requires a configured judge or explicit deterministic test mode.
+
+```text
 from ledgergov.domain import BankLine
 
-def load_lines(db: Db, account_id: str) -> list[BankLine] !{db.read}:
+def load_lines(db: Db, account_id: str) -> list[BankLine] !{db.read, model.invoke, model.embed}:
     sem "Tenant-scoped read through a typed SQL interpolation"
     query = validate sql"""
         select id, raw_description
@@ -363,6 +419,8 @@ All wiring lives in `config.sema` — the finops file holds the *entire* chain
 `args → config → provide → component → container`, and nothing else in the
 codebase constructs a dependency by hand:
 
+**Named real-context fragment — `quick-architecture-11`.** Real config/provider/component/container fixture; optional YAML is absent and FINOPS_ environment overrides must be absent. This constructs a model handle but does not invoke it. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 from ledgergov.models import triage_writer
 
@@ -377,21 +435,21 @@ config LedgerConfig:
             temperature: f32 = 0.1 where 0.0 <= value <= 2.0
             max_tokens: int = 2048 where value > 0
 
-provide configured_writer(cfg: LedgerConfig) -> ModelClient lifetime singleton:
+provide configured_writer(cfg: LedgerConfig) -> Model lifetime singleton:
     sem "Attach validated sampling config to the pinned triage model"
     return triage_writer.with(cfg.models.triage_writer)
 
 component IngestRuntime:
-    sem "Scoped dependency object for one ingest invocation"
-    lifetime scoped(run)
+    sem "Shared dependency object for ingest runs"
+    lifetime singleton
     inject:
         cfg: LedgerConfig
-        writer: ModelClient named "triage_writer"
+        writer: Model named "triage_writer"
 
 container IngestApp:
     config LedgerConfig
-    bind ModelClient named "triage_writer" = configured_writer(LedgerConfig)
-    bind IngestRuntime lifetime scoped(run)
+    bind Model named "triage_writer" = configured_writer(LedgerConfig)
+    bind IngestRuntime lifetime singleton
 ```
 
 - **Source overlays, not env reads.** `source yaml … optional` + `source env
@@ -415,7 +473,7 @@ container IngestApp:
 | Prompts as inline f-strings at call sites | prompt drift is invisible in review; no types, no reuse | `template`/`context` suites in a prompts module; `sql"…"` for queries |
 | Committing `.sema/` | ships machine-local venvs, journals, and run state as source | it's in `.gitignore` for a reason; keep it there |
 | Expecting `test` blocks to run under `sema run` | tests are check/assure-only by design — `tests/` isn't even *discovered* by `run` (D80) | verification runs in `sema assure`; wire smoke behavior into `main` if you need a runtime probe |
-| Deep folder taxonomies as namespaces | folders are physical grouping only; module ids are file stems, and a duplicate stem across folders is a hard error | flat, well-named stems; folders only to shelve related files |
+| Moving modules by matching file stems alone | module identity follows the relative path; equal leaf names can become ambiguous short aliases | preserve qualified imports and consult the compiler catalog before moving modules |
 
 ## Next
 

@@ -96,6 +96,178 @@ fn complete(stdin: &mut ChildStdin, id: i64, uri: &str, line: u32, character: u3
 }
 
 #[test]
+fn embedded_json_completion_uses_actual_import_origin_and_stored_value_facts() {
+    let root = std::env::temp_dir().join(format!(
+        "sema-json-completion-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("sema.toml"), "[engine]\ndeterministic = true\n").unwrap();
+    // A sibling's unfinished edit must not erase facts for the repaired buffer.
+    std::fs::write(root.join("src/unfinished.sema"), "def unfinished(").unwrap();
+    let root = std::fs::canonicalize(root).unwrap();
+    let uri = format!("file://{}/src/main.sema", root.display());
+    let (mut child, mut stdin, receiver) = launch();
+    send(
+        &mut stdin,
+        json!({"jsonrpc":"2.0", "id":1, "method":"initialize", "params":{"rootUri":format!("file://{}",root.display())}}),
+    );
+    response(&receiver, 1);
+    let cases = [
+        ("import json\ndef main() -> any !{}:\n    value = json.\n    return value\n", 2, "dumps"),
+        ("import std.json as j\ndef main() -> any !{}:\n    value = j.\n    return value\n", 2, "dumps"),
+        ("import json as j\ndef main() -> any !{}:\n    saved = j\n    value = saved.\n    return value\n", 3, "dumps"),
+        ("from json import dumps as pack\ndef main() -> any !{}:\n    text = pack({})\n    value = text.\n    return value\n", 3, "upper"),
+        ("from std.json import dumps\ndef main() -> any !{}:\n    saved = dumps\n    text = saved({})\n    value = text.\n    return value\n", 4, "upper"),
+    ];
+    for (index, (text, line, expected)) in cases.into_iter().enumerate() {
+        std::fs::write(root.join("src/main.sema"), text).unwrap();
+        open_doc(&mut stdin, &uri, text);
+        let id = index as i64 + 2;
+        complete(
+            &mut stdin,
+            id,
+            &uri,
+            line,
+            text.lines().nth(line as usize).unwrap().len() as u32,
+        );
+        let result = response(&receiver, id);
+        let items = result.as_array().unwrap();
+        assert!(
+            items.iter().any(|item| item["label"] == expected),
+            "{text}\n{result}"
+        );
+        if expected == "dumps" {
+            let wrapper = items.iter().find(|item| item["label"] == "encode").unwrap();
+            assert!(
+                wrapper["detail"].as_str().unwrap().contains("value: any"),
+                "{wrapper}"
+            );
+            assert!(
+                items
+                    .iter()
+                    .any(|item| item["detail"] == "json.dumps(value) -> str"),
+                "{result}"
+            );
+        }
+    }
+    let text = "import json\ndef main(json: dict[str, int]) -> any !{}:\n    value = json.\n    return value\n";
+    open_doc(&mut stdin, &uri, text);
+    complete(
+        &mut stdin,
+        20,
+        &uri,
+        2,
+        text.lines().nth(2).unwrap().len() as u32,
+    );
+    let result = response(&receiver, 20);
+    assert!(
+        !result
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["label"] == "dumps"),
+        "lexical shadow: {result}"
+    );
+    std::fs::write(root.join("src/json.sema"), "pub def own() -> int !{}:\n    return 17\ndef dumps(value: any) -> str !{}:\n    return \"private\"\n").unwrap();
+    let text = "import json\ndef main() -> any !{}:\n    value = json.\n    return value\n";
+    open_doc(&mut stdin, &uri, text);
+    complete(
+        &mut stdin,
+        21,
+        &uri,
+        2,
+        text.lines().nth(2).unwrap().len() as u32,
+    );
+    let result = response(&receiver, 21);
+    assert!(
+        !result
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["label"] == "dumps"),
+        "project/private shadow: {result}"
+    );
+    // An invalid provider still occupies its physical name; skipping its AST
+    // must not turn either import spelling into the embedded JSON namespace.
+    std::fs::write(root.join("src/json.sema"), "pub def unfinished(").unwrap();
+    for (id, text) in [
+        (
+            22,
+            "import json\ndef main() -> any !{}:\n    value = json.\n    return value\n",
+        ),
+        (
+            23,
+            "import std.json as j\ndef main() -> any !{}:\n    value = j.\n    return value\n",
+        ),
+    ] {
+        open_doc(&mut stdin, &uri, text);
+        complete(
+            &mut stdin,
+            id,
+            &uri,
+            2,
+            text.lines().nth(2).unwrap().len() as u32,
+        );
+        let result = response(&receiver, id);
+        assert!(
+            !result
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|item| item["label"] == "dumps"),
+            "invalid project provider gained an embedded export: {result}"
+        );
+    }
+    std::fs::create_dir_all(root.join(".sema/packages/vendor/src")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(root.join(".sema"), std::fs::Permissions::from_mode(0o700))
+            .unwrap();
+    }
+    std::fs::write(
+        root.join(".sema/packages/vendor/src/json.sema"),
+        "pub def unfinished(",
+    )
+    .unwrap();
+    let text =
+        "import vendor.json as json\ndef main() -> any !{}:\n    value = json.\n    return value\n";
+    open_doc(&mut stdin, &uri, text);
+    complete(
+        &mut stdin,
+        24,
+        &uri,
+        2,
+        text.lines().nth(2).unwrap().len() as u32,
+    );
+    let result = response(&receiver, 24);
+    assert!(
+        !result
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["label"] == "dumps"),
+        "invalid installed provider gained an embedded export: {result}"
+    );
+    send(
+        &mut stdin,
+        json!({"jsonrpc":"2.0", "id":30, "method":"shutdown", "params":{}}),
+    );
+    response(&receiver, 30);
+    send(
+        &mut stdin,
+        json!({"jsonrpc":"2.0", "method":"exit", "params":{}}),
+    );
+    assert!(child.wait().unwrap().success());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn math_completions_come_from_the_registry() {
     let (mut child, mut stdin, receiver) = launch();
     send(
@@ -186,13 +358,12 @@ fn math_completions_come_from_the_registry() {
         ("dimension", "dimension(value) -> list[int]"),
         ("dimension_check", "dimension_check(left, right) -> bool"),
         ("simplify_unit", "simplify_unit(value) -> str"),
-        ("equivalent_unit", "equivalent_unit(left, right) -> bool"),
         ("base_units", "base_units() -> any"),
         ("derived_units", "derived_units() -> any"),
         ("unit_prefix", "unit_prefix(prefix) -> float"),
         (
             "quantity_uncertainty",
-            "quantity_uncertainty(center, uncertainty) -> any",
+            "quantity_uncertainty(center, uncertainty) -> tuple[quantity, quantity]",
         ),
         ("physical_constant", "physical_constant(name) -> quantity"),
     ] {
@@ -773,4 +944,61 @@ fn math_completions_come_from_the_registry() {
     );
     let status = child.wait().expect("lsp exit");
     assert!(status.success(), "sema-lsp exited with {status}");
+}
+
+#[test]
+fn native_completion_tracks_aliases_receivers_and_lexical_shadows() {
+    let (mut child, mut stdin, receiver) = launch();
+    send(
+        &mut stdin,
+        json!({"jsonrpc":"2.0", "id":1, "method":"initialize", "params":{}}),
+    );
+    response(&receiver, 1);
+    let cases = [
+        ("import math as m\n\ndef main() -> any !{}:\n    value = m.\n    return value\n", 3, Some("sin")),
+        ("def main() -> any !{}:\n    value = fs.\n    return value\n", 1, Some("write")),
+        ("def main() -> any !{}:\n    value = log.\n    return value\n", 1, Some("info")),
+        ("def main() -> any !{}:\n    q = 2s\n    value = q.\n    return value\n", 2, Some("value_in")),
+        ("import physics as p\n\ndef main() -> any !{}:\n    value = p.\n    return value\n", 3, Some("particles")),
+        ("def main() -> any !{}:\n    values = [1, 2]\n    value = values.\n    return value\n", 2, Some("append")),
+        ("import math\n\ndef use(math: any) -> any !{}:\n    value = math.\n    return value\ndef main() -> None !{}:\n    return None\n", 3, None),
+        ("import math\n\ndef main(flag: bool) -> any !{}:\n    if flag:\n        math = {}\n    value = math.\n    return value\n", 5, None),
+        ("import math\n\ndef main() -> any !{}:\n    for value in []:\n        math = {}\n    value = math.\n    return value\n", 5, None),
+    ];
+    for (index, (text, line, expected)) in cases.iter().enumerate() {
+        let uri = format!("file:///native-closure/{index}.sema");
+        open_doc(&mut stdin, &uri, text);
+        let id = index as i64 + 2;
+        let character = text.lines().nth(*line as usize).unwrap().len() as u32;
+        complete(&mut stdin, id, &uri, *line, character);
+        let result = response(&receiver, id);
+        let items = result.as_array().unwrap();
+        assert!(
+            !items.iter().any(|item| item["label"] == "*"),
+            "schema wildcard is not a valid inserted member: {result}"
+        );
+        if let Some(expected) = expected {
+            assert!(
+                items.iter().any(|item| item["label"] == *expected),
+                "{text}\n{result}"
+            );
+        } else {
+            assert!(
+                !items.iter().any(|item| item["detail"]
+                    .as_str()
+                    .is_some_and(|detail| detail.starts_with("math."))),
+                "{result}"
+            );
+        }
+    }
+    send(
+        &mut stdin,
+        json!({"jsonrpc":"2.0", "id":20, "method":"shutdown", "params":{}}),
+    );
+    response(&receiver, 20);
+    send(
+        &mut stdin,
+        json!({"jsonrpc":"2.0", "method":"exit", "params":{}}),
+    );
+    assert!(child.wait().unwrap().success());
 }

@@ -24,6 +24,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { verifiedCompiler } from './compiler-identity.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)); // docs-site/scripts
 const SITE = path.resolve(HERE, '..'); // docs-site
@@ -51,14 +52,11 @@ const NATIVE_API = new Map([
   ['native-smt', ['smt', 'Native bounded QF_LIA/QF_LRA decision operations.']],
 ]);
 
-function findCli() {
-  for (const rel of ['target/release/sema', 'target/debug/sema']) {
-    const p = path.join(SEMA, rel);
-    if (fs.existsSync(p)) return p;
-  }
-  return null;
-}
-const CLI = findCli();
+const CLI = verifiedCompiler(SEMA);
+const REPOSITORY = 'https://github.com/Xpitfire/sema/blob/main';
+const SKILL_SOURCE = path.join(SEMA, 'docs/skills/sema-language/SKILL.md');
+const PYTHON = process.env.SEMA_EXAMPLES_PYTHON;
+if (!PYTHON || !path.isAbsolute(PYTHON)) throw new Error('Set SEMA_EXAMPLES_PYTHON to the pinned managed Python 3.12.12 executable.');
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -70,6 +68,38 @@ function slugify(s) {
     .replace(/[`'".,()/]/g, '')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
+}
+
+/** Heading anchor as Starlight renders it (github-slugger): drop punctuation, keep letters/digits. */
+function headingAnchor(text) {
+  // Remove every character that is not a letter, mark, digit, space, `_` or `-`;
+  // then each single space becomes one hyphen (so ` / ` yields `--`).
+  return text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s_-]/gu, '').replace(/ /g, '-');
+}
+
+function sectionAnchors(section) {
+  const anchors = new Set([headingAnchor(`${section.num}. ${section.title}`)]);
+  let inFence = false;
+  for (const line of section.body) {
+    if (/^(```+|~~~+)/.test(line.trim())) inFence = !inFence;
+    // A Markdown ATX heading line (`##`…`######` followed by its text).
+    const heading = !inFence && line.match(/^#{2,6}\s+(.*?)\s*$/);
+    if (heading) anchors.add(headingAnchor(heading[1]));
+  }
+  return anchors;
+}
+
+/**
+ * LANGUAGE.md is one document, so it links between sections with bare `#anchor`
+ * fragments. Once split into pages, a fragment owned by another section must
+ * name that section's page; fragments on the same page stay unchanged.
+ */
+function rewriteSectionAnchors(md, ownAnchors, anchorPages) {
+  // `](#fragment)` — a Markdown link whose target is a same-document fragment.
+  return md.replace(/\]\(#([^)\s]+)\)/g, (match, anchor) => {
+    const page = anchorPages.get(anchor);
+    return ownAnchors.has(anchor) || !page ? match : `](/reference/language-spec/${page}/#${anchor})`;
+  });
 }
 
 function frontmatter(fields) {
@@ -192,7 +222,11 @@ function checkStaleGeneratedFiles() {
 }
 
 function sema(args, opts = {}) {
-  return execFileSync(CLI, args, { encoding: 'utf-8', ...opts });
+  try {
+    return execFileSync(CLI, args, { encoding: 'utf-8', timeout: 120_000, maxBuffer: 64 * 1024 * 1024, ...opts });
+  } catch (error) {
+    throw new Error(`sema ${args.join(' ')} failed: ${error.stderr?.toString() ?? error.message}`, { cause: error });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -203,16 +237,12 @@ const CITATIONS_PAGE = '/reference/citations/';
 
 /**
  * The design docs cite sibling repo files (`./research/05-*.md`, `./BRIEF.md`).
- * Those paths do not exist on the published site, so copying a spec section
- * verbatim would ship dead links. Repoint every repo-relative Markdown link at
- * the generated Citations & Sources page, which explains what each cited
- * document is: research digests get a per-digest anchor, sibling design docs
- * land on the design-documents section. External links are left untouched.
+ * Preserve each document and section anchor at its actual repository route.
+ * Related-reading pages are not interchangeable with the cited evidence.
  */
 function rewriteRepoLinks(md) {
   return md
-    .replace(/\]\(\.\/research\/(\d\d)-[^)]*\)/g, (_m, num) => `](${CITATIONS_PAGE}#digest-${num})`)
-    .replace(/\]\(\.\/[A-Za-z0-9_.-]+\.md(?:#[^)]*)?\)/g, `](${CITATIONS_PAGE}#design-documents)`);
+    .replace(/\]\(\.\/([^\s)]+\.md(?:#[^)]*)?)\)/g, (_match, target) => `](${REPOSITORY}/docs/${target})`);
 }
 
 function citedDigests(specSrc) {
@@ -247,10 +277,18 @@ function genLanguageSpec() {
     [1, 10], [2, 20], [3, 30], [4, 40], [5, 50],
     [6, 60], [7, 70], [8, 80], [9, 90],
   ]);
+  const pageSlug = (s) => `${String(s.num).padStart(2, '0')}-${slugify(s.title)}`;
+  const anchorsBySection = new Map(sections.map((s) => [s, sectionAnchors(s)]));
+  const anchorPages = new Map();
+  for (const [s, anchors] of anchorsBySection) {
+    for (const anchor of anchors) if (!anchorPages.has(anchor)) anchorPages.set(anchor, pageSlug(s));
+  }
   for (const s of sections) {
-    const slug = `${String(s.num).padStart(2, '0')}-${slugify(s.title)}`;
-    const body = rewriteRepoLinks(
-      sanitizeProse(demoteHeadings(s.body.join('\n').trim())),
+    const slug = pageSlug(s);
+    const body = rewriteSectionAnchors(
+      rewriteRepoLinks(sanitizeProse(demoteHeadings(s.body.join('\n').trim()))),
+      anchorsBySection.get(s),
+      anchorPages,
     ).replaceAll('```ebnf', '```text');
     const fm = frontmatter({
       title: `§${s.num}. ${s.title}`,
@@ -276,49 +314,34 @@ function docProjectToMarkdownFiles(projectDir) {
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sema-doc-'));
   try {
     sema(['doc', projectDir, '--out', outDir], { stdio: ['ignore', 'pipe', 'pipe'] });
-  } catch (e) {
-    // Fall back to default location <project>/docs/api if --out is unsupported.
-    const fallback = path.join(projectDir, 'docs/api');
-    if (fs.existsSync(fallback)) return readDocDir(fallback, projectDir);
-    throw e;
+    return readDocDir(outDir);
+  } finally {
+    // Only remove the temporary output this invocation created; project
+    // documentation can contain maintained source, not just generated files.
+    fs.rmSync(outDir, { recursive: true, force: true });
   }
-  return readDocDir(outDir, projectDir);
 }
 
-function readDocDir(dir, projectDir) {
+function readDocDir(dir) {
   const files = fs.readdirSync(dir).filter((f) => f.endsWith('.md') && f !== 'index.md');
   const result = {};
   for (const f of files) {
     result[f.replace(/\.md$/, '')] = fs.readFileSync(path.join(dir, f), 'utf-8');
   }
-  // best-effort cleanup of any in-tree docs the CLI wrote
-  const inTree = path.join(projectDir, 'docs');
-  if (fs.existsSync(inTree)) fs.rmSync(inTree, { recursive: true, force: true });
   return result;
 }
 
 function genStdlibApi() {
   cleanDir('reference/stdlib-api');
   cleanDir('reference/native-api');
-  if (!CLI) {
-    console.warn('  stdlib-api: SKIPPED (sema CLI not built)');
-    return;
-  }
   const modules = fs
     .readdirSync(STDLIB_DIR)
     .filter((f) => f.endsWith('.sema'))
     .map((f) => f.replace(/\.sema$/, ''));
-  // Build a temp project with the stdlib files as its src.
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sema-stdlib-'));
-  const tmpSrc = path.join(tmp, 'src');
-  fs.mkdirSync(tmpSrc, { recursive: true });
-  for (const m of modules) fs.copyFileSync(path.join(STDLIB_DIR, `${m}.sema`), path.join(tmpSrc, `${m}.sema`));
-  fs.writeFileSync(path.join(tmpSrc, 'main.sema'), 'def main() -> int !{}:\n    return 0\n');
-  let docs = {};
-  try {
-    docs = docProjectToMarkdownFiles(tmp);
-  } catch (e) {
-    console.warn(`  stdlib-api: doc failed (${String(e).split('\n')[0]})`);
+  // Ask the runtime for its actual embedded import surface, not a project copy.
+  const docs = docProjectToMarkdownFiles('--stdlib');
+  for (const module of [...modules, ...NATIVE_API.keys()]) {
+    if (!docs[module]?.trim()) throw new Error(`Missing required reflected module: ${module}`);
   }
   let count = 0;
   for (const m of modules) {
@@ -330,14 +353,13 @@ function genStdlibApi() {
       description: `Reflected API reference for the Sema standard-library module std.${m}.`,
       sidebar: { order },
     });
-    // Only 7 of the 21 modules have a hand-written narrative guide; linking the rest at
-    // /stdlib/<m>/ shipped 14 dead links, so the pointer is emitted only when the page exists.
+    // Narrative guides are curated; only link one when it actually exists.
     const guide = fs.existsSync(path.join(DOCS, `stdlib/${m}.md`))
       ? ` For a narrative introduction see [std.${m}](/stdlib/${m}/).`
       : '';
     write(
       `reference/stdlib-api/${m}.md`,
-      `${fm}> Generated by \`sema doc\` from \`${STDLIB_REL}/${m}.sema\`. Import with \`from std.${m} import …\`.` +
+      `${fm}> Generated by \`sema doc\` from \`${STDLIB_REL}/${m}.sema\` and the implemented native export registry. Import with \`from std.${m} import …\`.` +
         `${guide}\n\n${sanitizeProse(demoteHeadings(body)).trimEnd()}\n`,
     );
     count++;
@@ -358,7 +380,6 @@ function genStdlibApi() {
     );
     nativeCount++;
   }
-  fs.rmSync(tmp, { recursive: true, force: true });
   console.log(`  stdlib-api: ${count} modules`);
   console.log(`  native-api: ${nativeCount} modules`);
 }
@@ -367,76 +388,65 @@ function genStdlibApi() {
 // 3. Examples  (source + sema doc per example project)
 // ---------------------------------------------------------------------------
 
-const EXAMPLE_BLURB = {
-  'ai-console': 'An interactive AI console — simulate, semantic ops, and streaming in a REPL-shaped app.',
-  'crisis-logistics': 'Constraint-solving under pressure: solve, policy, and budgeted planning for relief routing.',
-  'finops-ledger': 'A governed financial reconciliation ledger — contracts, policy, supervision, and provenance.',
-  'graphrag': 'Graph-structured retrieval-augmented generation with semantic operations over a knowledge graph.',
-  'hybrid-interop': 'Sema ↔ Python interop: reuse the Python ecosystem, classes and all.',
-  'neurosymbolic-port': 'A neurosymbolic reasoning pipeline ported to Sema idioms end to end.',
-  polymorphism: 'Traits, enums, and generics — Sema polymorphism without classes or inheritance.',
-  'research-agent': 'A bounded research agent: loop … until, budgets, monitors, and tool calling.',
-  'robotics-cell': 'A robotics work-cell controller with protocols, supervision, and self-healing.',
-  'sdk-demo': 'Embedding Sema via the SDK — driving the runtime from a host program.',
-  'sdk-multimodal': 'Multimodal messages through the SDK — images and text as first-class content.',
-  'semantic-library': 'A semantic library/catalog built on ~=, semantic.rank, and belief tracking.',
-  'trial-safety': 'Clinical-trial safety triage — contracts + semantics() guards over sensitive decisions.',
-};
-
 function genExamples() {
+  const manifest = JSON.parse(fs.readFileSync(path.join(SEMA, 'scripts/examples-manifest.json'), 'utf8'));
+  const invokeInventory = (args) => JSON.parse(execFileSync(PYTHON, [
+    path.join(SEMA, 'scripts/examples_manifest.py'), ...args, '--root', SEMA,
+  ], { encoding: 'utf8', timeout: 120_000, maxBuffer: 16 * 1024 * 1024 }));
+  const reconciled = invokeInventory(['inventory']);
+  if (JSON.stringify(reconciled.entries) !== JSON.stringify(manifest.entries.map(row => row.id))) {
+    throw new Error('Documentation inventory differs from canonical release inventory');
+  }
   cleanDir('reference/examples-api');
-  const exDir = path.join(SEMA, 'examples');
-  const names = fs
-    .readdirSync(exDir)
-    .filter((n) => fs.existsSync(path.join(exDir, n, 'src')))
-    .sort();
   let count = 0;
-  for (const name of names) {
-    const projectDir = path.join(exDir, name);
-    const srcDir = path.join(projectDir, 'src');
-    const srcFiles = fs.readdirSync(srcDir).filter((f) => f.endsWith('.sema')).sort(
-      // main.sema first
-      (a, b) => (a === 'main.sema' ? -1 : b === 'main.sema' ? 1 : a.localeCompare(b)),
-    );
-    const blurb = EXAMPLE_BLURB[name] ?? `The ${name} worked example.`;
-    let api = {};
-    if (CLI) {
-      try {
-        api = docProjectToMarkdownFiles(projectDir);
-      } catch {
-        /* keep going without API for this example */
-      }
+  for (const row of manifest.entries) {
+    const projectDir = path.join(SEMA, row.project);
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'sema-doc-example-'));
+    let api;
+    try {
+      const admitted = invokeInventory(['isolate', '--id', row.id, '--work', scratch, '--binary', CLI]);
+      api = docProjectToMarkdownFiles(admitted.project);
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true });
     }
-    const parts = [];
-    parts.push(frontmatter({
-      title: name,
-      description: blurb,
-      sidebar: { order: 10 + count },
-    }));
-    parts.push(`> ${blurb}\n`);
-    parts.push(`Run it from \`sema/\`:\n\n\`\`\`bash\nsema check examples/${name}\nSEMA_STRICT=1 sema run examples/${name}\nsema assure examples/${name} --grade silver\n\`\`\`\n`);
-
-    parts.push('## Source\n');
-    for (const f of srcFiles) {
-      const code = fs.readFileSync(path.join(srcDir, f), 'utf-8').trimEnd();
-      parts.push(`### \`src/${f}\`\n`);
-      parts.push('```sema\n' + code + '\n```\n');
+    const modules = Object.keys(api).filter(module => !NATIVE_API.has(module)).sort();
+    if (!modules.length) throw new Error(`No reflected project modules: ${row.id}`);
+    const source = fs.readFileSync(path.join(projectDir, row.entry), 'utf8').trimEnd().split('\n');
+    const parts = [frontmatter({ title: row.id, description: row.description, sidebar: { order: 10 + count } })];
+    parts.push(`> ${row.description}\n`);
+    parts.push(`Classification: **${row.kind}**. Required assurance: **${row.grade ?? 'not applicable (intentional rejection)'}**. These are requirements, not a claim of passing evidence.\n`);
+    parts.push(`The [canonical release manifest](${REPOSITORY}/scripts/examples-manifest.json) owns admitted source/data, profile environment, package bootstrap and behavioral validators. Portable consumer evidence does not certify real models, clinical decisions, hardware or qualified performance.\n`);
+    const readme = path.join(projectDir, 'README.md');
+    if (fs.existsSync(readme)) parts.push(`Read the maintained [project README and prerequisites](${REPOSITORY}/${row.project}/README.md) before running.\n`);
+    else parts.push('This project has no separate README; the profile prerequisites below and canonical manifest are authoritative.\n');
+    parts.push('## Profiles and prerequisites\n');
+    for (const profile of row.profiles) {
+      parts.push(`- **${profile.id}**: lane \`${profile.lane}\`, expected \`${profile.expected}\`; program arguments \`${JSON.stringify(profile.args)}\`.`);
+      if (profile.prerequisites?.length) parts.push(`  Prerequisites: ${profile.prerequisites.join('; ')}.`);
+      parts.push(`  Explicit profile environment: \`${JSON.stringify(profile.env ?? {})}\`.`);
     }
-
-    // `sema doc` emits native-registry pages for every project. Publish those
-    // once under native-api instead of duplicating the full registry in every
-    // worked example.
-    const apiModules = Object.keys(api).filter((m) => !NATIVE_API.has(m)).sort();
-    if (apiModules.length) {
-      parts.push('## Reflected API\n');
-      for (const m of apiModules) {
-        parts.push(sanitizeProse(demoteHeadings(api[m])) + '\n');
-      }
-    }
-    write(`reference/examples-api/${name}.md`, parts.join('\n'));
+    parts.push('\n## Source preview\n');
+    parts.push(`Named real-context fragment: [\`${row.project}/${row.entry}\`](${REPOSITORY}/${row.project}/${row.entry}), lines 1–${Math.min(source.length, 80)} of ${source.length}. This bounded preview is not a standalone runnable program. Run the admitted whole project; do not paste an excerpt as a demo.\n`);
+    parts.push('```text\n' + source.slice(0, 80).join('\n') + '\n```\n');
+    parts.push(`The complete [source tree](https://github.com/Xpitfire/sema/tree/main/${row.project}) contains ${row.source.length} admitted source files and ${row.data.length} admitted data files. No source or data is silently treated as optional.\n`);
+    parts.push('## Reflected module inventory\n');
+    parts.push('Generation reflects every admitted project with the current compiler and fails if reflection fails. The gallery is deliberately bounded; read complete declarations in the linked source, and native signatures in the shared [native API](/reference/native-api/native-builtins/).\n');
+    parts.push(modules.map(module => `- \`${module}\``).join('\n'));
+    write(`reference/examples-api/${row.id}.md`, parts.join('\n') + '\n');
     count++;
   }
-  console.log(`  examples-api: ${count} examples`);
+  const inventory = [frontmatter({ title: 'Example release inventory', description: 'Canonical example, pilot, benchmark and SDK consumer lanes.' }),
+    'Generated from `scripts/examples-manifest.json`; a portable PASS is not full-release qualification. Required grade/lane values below are acceptance contracts, not fresh results.\n',
+    '| Entry | Classification | Required grade | Profile | Lane |', '|---|---|---|---|---|'];
+  for (const row of manifest.entries) for (const profile of row.profiles) {
+    inventory.push(`| [${row.id}](/reference/examples-api/${row.id}/) | ${row.kind} | ${row.grade ?? 'n/a'} | ${profile.id} | ${profile.lane} |`);
+  }
+  inventory.push('\n## Canonical SDK packages\n');
+  for (const pkg of manifest.packages) inventory.push(`- \`${pkg.namespace}\` ${pkg.version}: [\`${pkg.project}\`](https://github.com/Xpitfire/sema/tree/main/${pkg.project}); install with the real \`sema add\` command in each fresh consumer root. Installer does not supply a version/hash lock; the gate compares installed bytes.`);
+  inventory.push('\n## External and lifecycle lanes\n');
+  for (const lane of manifest.external_lanes) inventory.push(`- **${lane.id}**: ${lane.prerequisites.join('; ')}. Missing/unexercised prerequisites remain BLOCKED/INCOMPLETE, not PASS.`);
+  write('reference/examples-api/inventory.md', inventory.join('\n') + '\n');
+  console.log(`  examples-api: ${count} bounded galleries plus canonical consumer inventory`);
 }
 
 // ---------------------------------------------------------------------------
@@ -446,8 +456,7 @@ function genExamples() {
 function genGrammar() {
   const ebnfPath = path.join(SEMA, 'grammar/sema.ebnf');
   if (!fs.existsSync(ebnfPath)) {
-    console.warn('  grammar: SKIPPED (grammar/sema.ebnf not found)');
-    return;
+    throw new Error('Required input missing: grammar/sema.ebnf');
   }
   const ebnf = fs.readFileSync(ebnfPath, 'utf-8').trimEnd();
   const fm = frontmatter({
@@ -559,16 +568,16 @@ function genCitations() {
 
   const out = [];
   out.push(
-    'The specification cites two kinds of source, and this page resolves both.',
+    'This index covers Markdown publication links in docs/LANGUAGE.md, not every URL embedded in source code. Producer source ledgers remain separate scientific evidence.',
     '',
     '**External publications.** The originating work for a pattern Sema makes native, plus the',
     'empirical studies behind individual design decisions. Each is linked inline in the spec and',
     'listed again here, by DOI or publisher/preprint page.',
     '',
     '**Design digest keys.** Citations shaped like `05 §4.4` or `12 §2.3` point at the research',
-    'digests written during the design phase. Those digests are repo-only working documents and',
-    'are not published, so the spec links them here instead of at a dead path; the section below',
-    'says what each digest covers.',
+    'digests written during the design phase. Exact source links retain their document and',
+    'section anchors in the repository; the digest summaries below provide orientation,',
+    'not substitute evidence.',
     '',
     '## Origins of the patterns',
     '',
@@ -606,14 +615,18 @@ function genCitations() {
     '## Design documents',
     '',
     'The spec also cross-references its sibling design documents. Like the digests, these live in the',
-    'repository beside the spec and are **not published**; the site pages below are the closest',
-    'published reading for each.',
+    'repository beside the spec. Exact source links preserve the intended document and anchor;',
+    'related reading is not a substitute for a release matrix or producer evidence ledger.',
     '',
     '| Repo document (not published) | Related site reading |',
     '|---|---|',
     '| `BRIEF.md` — the requirements the spec implements | the normative rules throughout the [Language Spec](/reference/language-spec/01-design-principles/) |',
     '| `ROADMAP.md` — phase gates and sequencing | [Decision Log](/reference/decision-log/) |',
-    '| `SCIENTIFIC-COMPUTING.md` — the release-blocking matrix for number domains, solvers, and formal adapters | [Equations & Math](/language/equations/) |',
+    `| [SCIENTIFIC-COMPUTING.md](${REPOSITORY}/docs/SCIENTIFIC-COMPUTING.md) — release matrix | [Equations & Math](/language/equations/) |`,
+    `| [PHYSICS.md](${REPOSITORY}/docs/PHYSICS.md) — physical engines and limitations | [Physics Engines](/guides/physics/) |`,
+    `| [RUNTIME.md](${REPOSITORY}/docs/RUNTIME.md) — execution boundaries | [Toolchain](/start/toolchain/) |`,
+    `| [DEBUGGING.md](${REPOSITORY}/docs/DEBUGGING.md) — journal and debugging contract | [CLI debugging](/reference/cli/#sema-debug) |`,
+    `| [INTEROP.md](${REPOSITORY}/docs/INTEROP.md) — bridge/foreign authority | [Python Interop](/guides/python-interop/) |`,
     '| `FUNDAMENTAL_MATHEMATICAL_OPERATORS.md` — the operator inventory behind `equation` | [Native API: math](/reference/native-api/native-math/) |',
     '',
   );
@@ -625,16 +638,15 @@ function genCitations() {
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// 5. Skill  (the harness SKILL.md → public/skills, served for one-click install)
+// 5. Skill  (canonical docs/skills/sema-language/SKILL.md → public/skills)
 // ---------------------------------------------------------------------------
 
 function genSkill() {
-  const src = path.join(REPO_ROOT, '.agents/skills/sema-language/SKILL.md');
+  const src = SKILL_SOURCE;
   const destDir = path.join(SITE, 'public/skills/sema-language');
   const dest = path.join(destDir, 'SKILL.md');
   if (!fs.existsSync(src)) {
-    console.warn('  skill: SKIPPED (source .agents/skills/sema-language/SKILL.md not found)');
-    return;
+    throw new Error('Required canonical skill missing: docs/skills/sema-language/SKILL.md');
   }
   const content = fs.readFileSync(src, 'utf-8');
   if (CHECK) {
@@ -665,8 +677,7 @@ function genHighlightGrammar() {
   const src = path.join(SEMA, 'editors/vscode/syntaxes/sema.tmLanguage.json');
   const dest = path.join(SITE, 'src/grammars/sema.tmLanguage.json');
   if (!fs.existsSync(src)) {
-    console.warn('  highlighting: SKIPPED (editors/vscode/syntaxes/sema.tmLanguage.json not found)');
-    return;
+    throw new Error('Required highlighting grammar missing: editors/vscode/syntaxes/sema.tmLanguage.json');
   }
   const content = fs.readFileSync(src, 'utf-8');
   if (CHECK) {
@@ -684,12 +695,25 @@ function genHighlightGrammar() {
 
 function main() {
   console.log(`[generate] ${CHECK ? 'checking' : 'writing'} generated reference…`);
-  console.log(`  sema CLI: ${CLI ?? '(not built)'}`);
-  if (!CLI) {
-    console.error('Generated reference requires a built Sema CLI (target/release/sema or target/debug/sema).');
-    process.exitCode = 2;
-    return;
+  console.log(`  source-matched sema CLI: ${CLI}`);
+  for (const input of ['docs/LANGUAGE.md', 'docs/BRIEF.md', 'grammar/sema.ebnf', 'editors/vscode/syntaxes/sema.tmLanguage.json', 'scripts/examples-manifest.json', 'scripts/examples_manifest.py', 'docs/skills/sema-language/SKILL.md']) {
+    fs.accessSync(path.join(SEMA, input), fs.constants.R_OK);
   }
+  const syncMirrors = process.argv.includes('--sync-cortex-skills');
+  if (CHECK && syncMirrors) throw new Error('--check cannot write Cortex skill mirrors');
+  if (syncMirrors && !fs.existsSync(path.join(REPO_ROOT, '.cortex/sema-docs.app.yml'))) throw new Error('Cortex mirror synchronization requires the Cortex parent checkout');
+  for (const relative of ['.agents/skills/sema-language/SKILL.md', '.claude/skills/sema-language/SKILL.md']) {
+    const mirror = path.join(REPO_ROOT, relative);
+    const canonical = fs.readFileSync(SKILL_SOURCE, 'utf8');
+    if (syncMirrors) {
+      fs.mkdirSync(path.dirname(mirror), { recursive: true });
+      fs.writeFileSync(mirror, canonical);
+    } else if (fs.existsSync(mirror) && fs.readFileSync(mirror, 'utf8') !== canonical) {
+      throw new Error(`${relative} differs from canonical docs/skills/sema-language/SKILL.md; use --sync-cortex-skills before publication.`);
+    }
+  }
+  const pythonVersion = execFileSync(PYTHON, ['--version'], { encoding: 'utf8', timeout: 10_000 }).trim();
+  if (pythonVersion !== 'Python 3.12.12') throw new Error(`Expected managed Python 3.12.12, got ${pythonVersion}`);
   genLanguageSpec();
   genCitations();
   genGrammar();

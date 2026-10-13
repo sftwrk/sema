@@ -70,18 +70,15 @@
   "rejections": {
     "tensor": {
       "kind": "TypeError",
-      "stage": "runtime-self-repair",
-      "message": "modint value must be an exact integer"
+      "stage": "runtime-self-repair"
     },
     "tensor-rank2": {
       "kind": "TypeError",
-      "stage": "runtime-self-repair",
-      "message": "modint value must be an exact integer"
+      "stage": "runtime-self-repair"
     },
     "bridge": {
-      "kind": "JsonError",
-      "stage": "runtime-self-repair",
-      "message": "Python bridge does not understand modint values; convert explicitly to a tagged record or str"
+      "kind": "BridgeArgumentError",
+      "stage": "runtime-self-repair"
     }
   }
 }

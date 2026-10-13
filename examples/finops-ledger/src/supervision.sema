@@ -1,9 +1,24 @@
-from finops_ledger.ingest import import_ledger_snapshot, parse_statement_file
+from finops_ledger.domain import EvidenceRef, ReconciliationDecision, SuspiciousActivityDraft
+from finops_ledger.ingest import ParsedStatement, import_ledger_snapshot, parse_statement_file
 from finops_ledger.policies import LedgerOps
 from finops_ledger.reconcile import reconcile_statement
 from finops_ledger.reporting import prepare_case_drafts
 
+from std.json import encode as encode_json
+
 assure gold
+
+struct BatchRecord:
+    sem "Durable record of one reconciled statement batch, keyed by the statement's evidence digest"
+    account_id: str
+    statement: EvidenceRef
+    decisions: list[ReconciliationDecision]
+    drafts: list[SuspiciousActivityDraft] sem "Unapproved analyst drafts; never an export"
+
+pub def batch_record_path(statement: ParsedStatement) -> str !{}:
+    # The digest is 64 hex characters (EvidenceRef invariant), so the path
+    # cannot escape state/batches and re-running a statement overwrites its record.
+    return f"state/batches/{statement.evidence.sha256}.json"
 
 pub struct LedgerRunSummary:
     sem "Replayable summary of one reconciliation batch"
@@ -36,11 +51,16 @@ pub def failed_batch_replays_fixed() -> bool !{}:
     return false
 
 @LedgerOps
+def persist_batch(statement: ParsedStatement, decisions: list[ReconciliationDecision], drafts: list[SuspiciousActivityDraft]) -> None !{fs.write}:
+    record = BatchRecord(account_id=statement.account_id, statement=statement.evidence, decisions=decisions, drafts=drafts)
+    fs.write_text(batch_record_path(statement), encode_json(record))?
+
+@LedgerOps
 pub def run_reconciliation_batch(statement_path: str, ledger_path: str) -> LedgerRunSummary !{fs.read, fs.write, ffi.call, model.invoke, model.embed, net.connect, code.patch, observe.record}:
     supervise ledger_batch:
         restart limit=2
         fallback degraded_summary(0)
-        heal budget=1:
+        heal attempts=1:
             # Acceptance gates are ordinary user predicates (LANGUAGE §5.11):
             # each is evaluated and journaled as decision:heal.gate.
             require degraded_summary_is_safe()
@@ -61,6 +81,17 @@ pub def run_reconciliation_batch(statement_path: str, ledger_path: str) -> Ledge
             # A snapshot row that fails its typed boundary aborts the batch;
             # report an explicit degraded result without claiming decisions or
             # drafts were produced from rejected ledger data.
-            alert("ledger snapshot failed its typed boundary", evidence=violation)
+            alert({"message": "ledger snapshot failed its typed boundary", "evidence": violation})
             return degraded_summary(len(statement.lines))
-    return degraded_summary(0)
+
+test "supervised batch reports accepted inputs as non-degraded with real counts":
+    summary = run_reconciliation_batch("inbound/alternate/03-changed.csv", "state/ledger/current.json")
+    ensure not summary.degraded
+    ensure summary.statement_lines == 1
+    ensure summary.decisions == 1
+
+test "supervised batch degrades on a rejected ledger snapshot without claiming results":
+    summary = run_reconciliation_batch("inbound/statements/01-primary.csv", "state/invalid-ledger.json")
+    ensure summary.degraded
+    ensure summary.statement_lines == 2
+    ensure summary.decisions == 0 and summary.drafts == 0

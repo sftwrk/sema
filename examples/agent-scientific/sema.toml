@@ -7,4 +7,7 @@ version = "0.1.0"
 default = "silver"
 
 [engine]
-deterministic = true
+deterministic = false
+
+[notes]
+status = "runnable explicit finite synthetic agent.execute provider; input-sensitive correction/no-correction branches and fail-closed verifier; no builtin model fallback, scientific validity or ML accuracy claim"

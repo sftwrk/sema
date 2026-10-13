@@ -1,31 +1,93 @@
-# Using the Sema SDK (sdk/sema/ai.sema, vendored here as `ai`). Text runs on the
-# built-in/GGUF engine out of the box; vision/OCR/STT/TTS bind small HF models
-# via the Python bridge once `sema get-models` + the SDK extras are installed.
+# Canonical consumer: explicit scripted providers, no weather/model claim.
+from sema_sdk.ai import ask, chat, complete, chat_stream, chat_batch, embed_text, similarity
+import tools
+import fs
+import json
 
-from sdk_demo.ai import ask, chat, embed_text, similarity
+assure silver
 
-def weather(city: str):
-    sem "Get the weather for a city"
-    return "sunny in " + city
+@provides("generate")
+def scripted_generate(prompt: str, max_tokens: int) -> str !{}:
+    if prompt.contains("<tool_result>\nsynthetic sunny in Berlin\n</tool_result>"):
+        return "synthetic sunny in Berlin"
+    if prompt.contains("<tool_result>\nerror: unknown tool 'forbidden_weather'\n</tool_result>"):
+        return "forbidden tool was not executed"
+    if prompt.contains("<tool_result>\n"):
+        return "unexpected tool result rejected"
+    if prompt.contains("FORBIDDEN_TOOL_PROBE"):
+        return '<tool_call>{"name":"forbidden_weather","arguments":{"city":"Berlin"}}</tool_call>'
+    if prompt.contains("weather in Berlin"):
+        return '<tool_call>{"name":"weather","arguments":{"city":"Berlin"}}</tool_call>'
+    if prompt.contains("batch one"):
+        return "scripted batch one"
+    if prompt.contains("batch two"):
+        return "scripted batch two"
+    if prompt.contains("stream probe"):
+        return "scripted stream"
+    if prompt.contains("completion probe"):
+        return "scripted completion"
+    if prompt.contains("hello"):
+        return "scripted hello"
+    return "undeclared scripted input rejected"
 
-test "SDK text, embedding, similarity, and tool surfaces are deterministic":
-    ensure weather("Berlin") == "sunny in Berlin"
-    first = embed_text("deterministic embedding probe")
-    second = embed_text("deterministic embedding probe")
-    ensure len(first) > 0
-    ensure first == second
-    ensure abs(similarity("same phrase", "same phrase") - 1.0) < 0.000000001
-    ensure abs(similarity("red sunset", "crimson dusk") - similarity("crimson dusk", "red sunset")) < 0.000000001
-    reply = chat("Say hello in one word.")
-    answer = ask("what is the weather in Berlin?", [weather])
-    ensure len(reply) > 0
-    ensure len(answer) > 0
+@provides("embed")
+def scripted_embed(text: str) -> list[f64] !{}:
+    return [float(len(text)), 1.0]
 
-def main() !{model.invoke, model.embed, ffi.call, observe.record}:
-    # Text generation via the configured model (mock by default, real GGUF when
-    # sema.toml points [models] generate at a real model — §5.43).
-    log.info("chat", reply=chat("Say hello in one word."))
-    # Embedding similarity (built-in embedder; a real one swaps in via config).
-    log.info("similarity", score=similarity("a red sunset", "a crimson dusk"))
-    # Tool-using agent (the SDK's ask() = model + your Sema functions as tools).
-    log.info("agent", answer=ask("what is the weather in Berlin?", [weather]))
+def exercise() !{model.invoke, model.load, model.embed, proc.run, fs.read, ffi.call, fs.write}:
+    mut actions: list[str] = []
+    def weather(city: str) -> str !{}:
+        sem "Synthetic demonstration data; never live weather"
+        actions.append(city)
+        return "synthetic sunny in " + city
+    hello = chat("hello")
+    completion = complete("completion probe", 32)
+    streamed = "".join(chat_stream("stream probe", 32))
+    batched = chat_batch(["batch one", "batch two"], 32)
+    ensure hello == "scripted hello"
+    ensure completion == "scripted completion"
+    ensure streamed == "scripted stream"
+    ensure batched == ["scripted batch one", "scripted batch two"]
+    ensure embed_text("a") == [1.0, 1.0]
+    ensure embed_text("abcd") == [4.0, 1.0]
+    ensure embed_text("a") != embed_text("abcd")
+    ensure abs(similarity("same", "same") - 1.0) < 0.000000001
+    called = tools.run("weather in Berlin", [weather], max_steps=4)
+    ensure called.get("status") == "final"
+    ensure called.get("answer") == "synthetic sunny in Berlin"
+    trace = called.get("trace")
+    ensure len(trace) == 1
+    ensure trace[0].get("tool") == "weather"
+    ensure trace[0].get("arguments").get("city") == "Berlin"
+    ensure trace[0].get("result") == "synthetic sunny in Berlin"
+    ensure trace[0].get("truncated") == false
+    ensure actions == ["Berlin"]
+    ensure ask("weather in Berlin", [weather]) == "synthetic sunny in Berlin"
+    ensure actions == ["Berlin", "Berlin"]
+    mut strict_denied = false
+    mut soft_denial = None
+    expect denied_call = tools.run("FORBIDDEN_TOOL_PROBE", [weather], max_steps=4):
+        soft_denial = denied_call
+    except StrictDegrade:
+        strict_denied = true
+    # The callback has no filesystem authority: action proof is captured state.
+    # Assertion errors cannot be swallowed by the tool-operation catch.
+    ensure actions == ["Berlin", "Berlin"]
+    if not strict_denied:
+        ensure soft_denial.get("answer") == "forbidden tool was not executed"
+        ensure soft_denial.get("trace")[0].get("tool") == "forbidden_weather"
+        ensure soft_denial.get("trace")[0].get("result").contains("unknown tool")
+    marker = "<tool_result>\n" + trace[0].get("result") + "\n</tool_result>"
+    ensure scripted_generate(marker, 32) == called.get("answer")
+    report = {"tool_result_marker": marker, "profile": "scripted-sdk-tools", "tool": trace[0], "actions": actions, "action_count": len(actions), "forbidden_action_count": 0, "strict_denied": strict_denied, "unknown_boundary": "StrictDegrade" if strict_denied else "soft-unknown-tool", "embedding_short": embed_text("a"), "embedding_long": embed_text("abcd"), "hello": hello, "completion": completion, "stream": streamed, "batch": batched}
+    # Persistence belongs to the admitted caller, not the pure callback.
+    fs.write_text("sdk-receipt.json", json.dumps(report))?
+    return report
+
+def main() !{model.invoke, model.load, model.embed, proc.run, fs.read, ffi.call, fs.write}:
+    return exercise()
+
+test "canonical SDK tool callback executes admitted pure actions only":
+    report = exercise()
+    ensure report.get("action_count") == 2
+    ensure report.get("forbidden_action_count") == 0

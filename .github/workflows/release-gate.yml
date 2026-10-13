@@ -1,241 +1,219 @@
-name: Sema release gate
-
-on:
+# Security-owned thin adapter; local phases are canonical.
+name: Sema implementation gates (partial qualification)
+'on':
   workflow_call: {}
-
+  workflow_dispatch: {}
 permissions:
   contents: read
-
+  actions: read
+defaults:
+  run:
+    working-directory: qualification/source
+env:
+  RUSTUP_HOME: ${{ runner.temp }}/sema-rustup
+  RUSTUP_TOOLCHAIN: 1.98.0
+  CARGO_HOME: ${{ runner.temp }}/sema-cargo
+  GIT_CONFIG_COUNT: '2'
+  GIT_CONFIG_KEY_0: core.longpaths
+  GIT_CONFIG_VALUE_0: 'true'
+  GIT_CONFIG_KEY_1: core.autocrlf
+  GIT_CONFIG_VALUE_1: 'false'
 jobs:
   security:
-    name: Dependency, provenance, and source-surface gate
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
-        with:
-          persist-credentials: false
+    - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+      with:
+        persist-credentials: false
+        submodules: recursive
+        path: qualification/source
+    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      with:
+        python-version: 3.12.12
+        architecture: x64
+    - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
+      with:
+        version: 0.9.17
+        enable-cache: true
+        cache-dependency-glob: qualification/source/.github/*oracle*/uv.lock
+    - name: Provision private pinned Rust
+      shell: bash
+      run: 'rustup toolchain install 1.98.0 --profile minimal --component rustfmt --no-self-update
 
-      - name: Set up pinned Python 3.12.12 for license validation
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
-        with:
-          python-version: 3.12.12
-
-      - name: Select pinned Rust 1.92.0
-        run: |
-          rustup toolchain install 1.92.0 --profile minimal --no-self-update
-          rustup default 1.92.0
-
-      - name: Run Sema-local security release gate
-        run: bash scripts/security-release-gate.sh --surface github-cargo-dist
-
+        rustup which --toolchain 1.98.0 cargo | python -c ''import pathlib,sys,os; p=pathlib.Path(sys.stdin.read().strip()).parent;
+        open(os.environ["GITHUB_PATH"],"a").write(str(p)+"\n")'''
+    - name: Canonical security
+      shell: bash
+      run: python scripts/workflow_gate.py security --source "$GITHUB_WORKSPACE/qualification/source" --work "$GITHUB_WORKSPACE/qualification"
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      if: always()
+      with:
+        name: qualification-security-${{ github.run_attempt }}
+        path: qualification/evidence/security/
+        if-no-files-found: error
+        retention-days: 7
   verify:
-    name: Rust, scientific, and formal gates
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
-        with:
-          persist-credentials: false
+    - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+      with:
+        persist-credentials: false
+        submodules: recursive
+        path: qualification/source
+    - name: Select pinned Quarks CPython
+      id: quarks-python
+      uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      with:
+        python-version: 3.14.7
+        architecture: x64
+    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      with:
+        python-version: 3.12.12
+        architecture: x64
+    - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
+      with:
+        version: 0.9.17
+        enable-cache: true
+        cache-dependency-glob: qualification/source/.github/*oracle*/uv.lock
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: 22.14.0
+    - name: Provision private pinned Rust
+      shell: bash
+      run: 'rustup toolchain install 1.98.0 --profile minimal --component rustfmt --no-self-update
 
-      - name: Set up pinned uv
-        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
-        with:
-          version: 0.9.17
-          enable-cache: true
-          cache-dependency-glob: .github/science-oracles/uv.lock
+        rustup which --toolchain 1.98.0 cargo | python -c ''import pathlib,sys,os; p=pathlib.Path(sys.stdin.read().strip()).parent;
+        open(os.environ["GITHUB_PATH"],"a").write(str(p)+"\n")'''
+    - name: Provision checksum-pinned Lean 4.10.0
+      shell: bash
+      run: 'archive="$RUNNER_TEMP/lean.tar.zst"
 
-      - name: Sync locked scientific Python oracles
-        run: |
-          uv python install 3.12.12
-          uv sync --locked --no-dev --no-install-project \
-            --project .github/science-oracles --python 3.12.12
-          oracle_python="$GITHUB_WORKSPACE/.github/science-oracles/.venv/bin/python"
-          oracle_z3="$GITHUB_WORKSPACE/.github/science-oracles/.venv/bin/z3"
-          "$oracle_python" -c 'import numpy, scipy, sympy, torch; assert (numpy.__version__, scipy.__version__, sympy.__version__, torch.__version__) == ("2.4.6", "1.17.1", "1.14.0", "2.12.1+cpu")'
-          "$oracle_z3" --version | grep -Fx 'Z3 version 4.15.4 - 64 bit'
-          echo "SEMA_ORACLE_PYTHON=$oracle_python" >> "$GITHUB_ENV"
-          echo "SEMA_PYTHON=$oracle_python" >> "$GITHUB_ENV"
-          echo "SEMA_Z3=$oracle_z3" >> "$GITHUB_ENV"
+        root="$RUNNER_TEMP/lean"
 
-      - name: Install checksum-pinned Lean 4.10.0
-        run: |
-          archive="$RUNNER_TEMP/lean-4.10.0-linux.tar.zst"
-          root="$RUNNER_TEMP/lean-4.10.0"
-          curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error \
-            --retry 3 --output "$archive" \
-            https://github.com/leanprover/lean4/releases/download/v4.10.0/lean-4.10.0-linux.tar.zst
-          echo '8cb7855e8f9cad9747d70fc6626fb7eaa3eb2bffdf23454373220a9dab373de5  '"$archive" | sha256sum --check --strict
-          mkdir -p "$root"
-          tar --zstd --extract --file "$archive" --directory "$root" --strip-components=1
-          rm -f "$archive"
-          "$root/bin/lean" --version | grep -F 'Lean (version 4.10.0,'
-          echo "$root/bin" >> "$GITHUB_PATH"
+        curl --proto ''=https'' --tlsv1.2 --fail --location --silent --show-error --output "$archive" https://github.com/leanprover/lean4/releases/download/v4.10.0/lean-4.10.0-linux.tar.zst
 
-      - name: Set up pinned Node.js for hybrid interop
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: 22.14.0
+        echo "8cb7855e8f9cad9747d70fc6626fb7eaa3eb2bffdf23454373220a9dab373de5  $archive" | sha256sum --check --strict
 
-      - name: Select pinned Rust 1.92.0
-        run: |
-          rustup toolchain install 1.92.0 --profile minimal --no-self-update
-          rustup component add rustfmt --toolchain 1.92.0
-          rustup default 1.92.0
+        mkdir -p "$root"
 
-      - name: Record toolchain
-        run: |
-          rustc --version --verbose
-          cargo --version --verbose
-          "$SEMA_ORACLE_PYTHON" --version
-          "$SEMA_Z3" --version
-          lean --version
-          node --version | grep -Fx 'v22.14.0'
-          cc --version | head -n 1
+        tar --zstd --extract --file "$archive" --directory "$root" --strip-components=1
 
-      - name: Runtime asset copy drift
-        run: |
-          "$SEMA_ORACLE_PYTHON" packaging/pypi/sync_runtime_assets.py --check
+        echo "$root/bin" >> "$GITHUB_PATH"'
+    - name: Canonical verify
+      shell: bash
+      run: python scripts/workflow_gate.py verify --source "$GITHUB_WORKSPACE/qualification/source" --work "$GITHUB_WORKSPACE/qualification"
+        --tool "python-3.14.7=$QUARKS_RUNTIME"
+      env:
+        QUARKS_RUNTIME: ${{ steps.quarks-python.outputs.python-path }}
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      if: always()
+      with:
+        name: sema-corpus-evidence-${{ github.run_attempt }}
+        path: 'qualification/source/target/examples-gate-evidence.json
 
-      - name: Python distribution lifecycle
-        env:
-          PYTHON: "${{ env.SEMA_ORACLE_PYTHON }}"
-          UV: uv
-        run: bash packaging/pypi/validate_packages.sh
+          qualification/source/target/examples-gate-evidence-artifacts/'
+        if-no-files-found: error
+        retention-days: 7
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: sema-release-gate-cli-${{ github.run_attempt }}
+        path: 'qualification/source/target/workflow-subjects/
 
-      - name: Locked portable workspace tests
-        run: cargo test --locked --workspace --all-targets
+          qualification/source/target/sema-docs-cli.json'
+        if-no-files-found: error
+        retention-days: 1
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      if: always()
+      with:
+        name: qualification-verify-${{ github.run_attempt }}
+        path: 'qualification/evidence/verify/**
 
-      - name: Release CLI example gate
-        run: |
-          cargo build --locked --release -p sema-cli
-          SEMA_RELEASE_BINARY=target/release/sema \
-            bash scripts/test-release-examples.sh
+          !qualification/evidence/verify/*-build-work/home/**
 
-      - name: Mandatory scientific oracle gate
-        run: |
-          SEMA_PYTHON="$SEMA_PYTHON" \
-          CARGO="$(command -v cargo)" \
-          RUSTC="$(command -v rustc)" \
-          RUSTDOC="$(command -v rustdoc)" \
-            bash scripts/run_scientific_release_gates.sh
+          !qualification/evidence/verify/*-build-work/cargo-home/**
 
-      - name: Conformance inventories
-        run: |
-          "$SEMA_ORACLE_PYTHON" scripts/validate_conformance.py
-          "$SEMA_ORACLE_PYTHON" scripts/test_validate_conformance.py
-          "$SEMA_ORACLE_PYTHON" scripts/validate_scientific_conformance.py
-          "$SEMA_ORACLE_PYTHON" scripts/test_validate_scientific_conformance.py
-          "$SEMA_ORACLE_PYTHON" scripts/test_scientific_machine_evidence.py
-
-      - name: Format and grammar drift
-        run: |
-          cargo fmt --all -- --check
-          bash grammar/check-drift.sh
-
-      - name: Build CLI for generated documentation audit
-        run: cargo build --locked -p sema-cli
-
-      - name: Source installer and packaged-CLI validator tests
-        run: |
-          "$SEMA_ORACLE_PYTHON" -W error::ResourceWarning -m unittest discover \
-            -s packaging -p 'test_validate_installed_cli.py'
-          SEMA_INSTALL_TEST_BINARY=target/debug/sema bash scripts/test_install.sh
-
-      - name: Export documentation CLI
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: sema-release-gate-cli
-          path: target/debug/sema
-          if-no-files-found: error
-          retention-days: 1
-
+          !qualification/evidence/verify/*-build-work/tmp/**'
+        if-no-files-found: error
+        include-hidden-files: true
+        retention-days: 7
+    name: Rust/scientific/formal implementation proof (not final software qualification)
   tooling:
-    name: Debugger, grammar, editor, and documentation gates
-    needs: verify
     runs-on: ubuntu-22.04
     timeout-minutes: 30
+    needs: verify
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
-        with:
-          persist-credentials: false
-
-      - name: Set up pinned Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: 22.14.0
-          cache: npm
-          cache-dependency-path: |
-            debug-ui/package-lock.json
-            docs-site/package-lock.json
-            editors/vscode/package-lock.json
-            grammar/tree-sitter-sema/package-lock.json
-
-      - name: Restore documentation CLI
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
-        with:
-          name: sema-release-gate-cli
-          path: target/debug
-
-      - name: Debug UI build and tests
-        run: |
-          chmod 0755 target/debug/sema
-          npm --prefix debug-ui ci
-          npm --prefix debug-ui test
-          git diff --exit-code -- debug-ui/dist/app.js
-
-      - name: Tree-sitter corpus and generated-parser drift
-        run: |
-          npm --prefix grammar/tree-sitter-sema ci
-          npm --prefix grammar/tree-sitter-sema test
-          git diff --exit-code -- \
-            grammar/tree-sitter-sema/src/grammar.json \
-            grammar/tree-sitter-sema/src/node-types.json \
-            grammar/tree-sitter-sema/src/parser.c
-
-      - name: VS Code extension compile
-        run: |
-          npm --prefix editors/vscode ci
-          npm --prefix editors/vscode run compile
-
-      - name: Documentation audit, generation drift, and build
-        run: |
-          npm --prefix docs-site ci
-          npm --prefix docs-site audit
-          npm --prefix docs-site run generate -- --check
-          npm --prefix docs-site run build
-          git diff --exit-code -- docs-site/src/content/docs/reference
-
+    - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+      with:
+        persist-credentials: false
+        submodules: recursive
+        path: qualification/source
+    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      with:
+        python-version: 3.12.12
+        architecture: x64
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: 24.21.0
+    - name: Provision private npm 11.13.0
+      shell: bash
+      run: npm install --prefix "$GITHUB_WORKSPACE/qualification/npm-tool" --no-audit --no-fund --package-lock=false npm@11.13.0
+    - name: Fetch actual verify producer artifacts
+      shell: bash
+      run: python scripts/workflow_artifacts.py --work "$GITHUB_WORKSPACE/qualification" --family sema-release-gate-cli --family qualification-verify
+      env:
+        GH_TOKEN: ${{ github.token }}
+    - name: Canonical tooling
+      shell: bash
+      run: python scripts/workflow_gate.py tooling --source "$GITHUB_WORKSPACE/qualification/source" --work "$GITHUB_WORKSPACE/qualification"
+        --tool "npm=$GITHUB_WORKSPACE/qualification/npm-tool/node_modules/npm/bin/npm-cli.js"
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      with:
+        name: qualified-docs-${{ github.run_attempt }}
+        path: qualification/source/docs-site/dist/
+        if-no-files-found: error
+        retention-days: 1
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      if: always()
+      with:
+        name: qualification-tooling-${{ github.run_attempt }}
+        path: qualification/evidence/tooling/
+        if-no-files-found: error
+        retention-days: 7
   windows-installer:
-    name: Windows source-installer lifecycle
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
-        with:
-          persist-credentials: false
-      - name: Set up pinned Python 3.12.12
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
-        with:
-          python-version: 3.12.12
-      - name: Select pinned Rust 1.92.0
-        shell: powershell
-        run: |
-          rustup toolchain install 1.92.0 --profile minimal --no-self-update
-          rustup default 1.92.0
-          rustc --version | Select-String -SimpleMatch 'rustc 1.92.0 '
-      - name: Windows packaged-validator process-tree tests
-        shell: powershell
-        run: |
-          python -W error::ResourceWarning -m unittest discover `
-            -s packaging -p 'test_validate_installed_cli.py'
-      - name: Windows PowerShell 5.1 lifecycle
-        shell: powershell
-        run: |
-          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass `
-            -File scripts\test_install_windows.ps1
-      - name: PowerShell 7 lifecycle
-        shell: pwsh
-        run: |
-          pwsh.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass `
-            -File scripts\test_install_windows.ps1
+    - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+      with:
+        persist-credentials: false
+        submodules: recursive
+        path: qualification/source
+    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      with:
+        python-version: 3.12.12
+        architecture: x64
+    - name: Provision private pinned Rust
+      shell: bash
+      run: 'rustup toolchain install 1.98.0 --profile minimal --component rustfmt --no-self-update
+
+        rustup which --toolchain 1.98.0 cargo | python -c ''import pathlib,sys,os; p=pathlib.Path(sys.stdin.read().strip()).parent;
+        open(os.environ["GITHUB_PATH"],"a").write(str(p)+"\n")'''
+    - name: Record actual GitHub executor provenance
+      shell: bash
+      run: python -c 'import json,os,pathlib; assert os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted", "explicit administrator
+        provenance is required for a nonstandard executor"; arch={"ARM64":"arm64","X64":"x86_64"}[os.environ["RUNNER_ARCH"]];
+        p=pathlib.Path(os.environ["GITHUB_WORKSPACE"])/"qualification/executor.json"; p.write_text(json.dumps({"kind":"github-actions","id":os.environ["GITHUB_RUN_ID"]+":"+os.environ["GITHUB_JOB"],"environment":"native-vm","physical_architecture":arch,"basis":"GitHub-hosted
+        standard native-ISA runner contract; https://docs.github.com/en/actions/reference/runners/github-hosted-runners"}))'
+    - name: Canonical windows-installers
+      shell: bash
+      run: python scripts/workflow_gate.py windows-installers --source "$GITHUB_WORKSPACE/qualification/source" --work "$GITHUB_WORKSPACE/qualification"
+        --executor-provenance "$GITHUB_WORKSPACE/qualification/executor.json"
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      if: always()
+      with:
+        name: qualification-windows-installers-${{ github.run_attempt }}
+        path: qualification/evidence/windows-installers/
+        if-no-files-found: error
+        retention-days: 7

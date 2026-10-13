@@ -60,7 +60,7 @@ pub fn show_run(root: &Path, run_id: &str) -> Result<String, String> {
 
 pub fn cancel_run(root: &Path, run_id: &str) -> Result<(), String> {
     let state = show_run(root, run_id)?;
-    if state.contains("\"status\":\"complete\"") || state.contains("\"status\":\"failed\"") {
+    if state.contains("\"status\":\"complete\"") {
         return Err("terminal circuit runs cannot be cancelled".to_string());
     }
     if state.contains("\"status\":\"cancelled\"") {
@@ -68,7 +68,13 @@ pub fn cancel_run(root: &Path, run_id: &str) -> Result<(), String> {
     }
     let path = root.join(".sema/runs").join(run_id).join("state.json");
     let mut cancelled = state;
-    for status in ["pending", "running", "awaiting_signal", "suspended"] {
+    for status in [
+        "pending",
+        "running",
+        "awaiting_signal",
+        "suspended",
+        "failed",
+    ] {
         cancelled = cancelled.replace(
             &format!("\"status\":\"{status}\""),
             "\"status\":\"cancelled\"",

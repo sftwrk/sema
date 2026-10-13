@@ -115,15 +115,15 @@ def invalid_actions(observations: list[np.ndarray], adaptation_step: int | None 
     return invalid
 
 
-def run_sema(binary: Path, vm: bool = False) -> dict[str, str]:
+def run_sema(binary: Path, project: Path, vm: bool = False) -> dict[str, str]:
     environment = os.environ.copy()
     environment["SEMA_STRICT"] = "1"
-    command = [str(binary), "run", "pilot"]
+    command = [str(binary), "run", str(project)]
     if vm:
         command.append("--vm")
     completed = subprocess.run(
         command,
-        cwd=ROOT,
+        cwd=project,
         env=environment,
         text=True,
         capture_output=True,
@@ -144,10 +144,21 @@ def run_sema(binary: Path, vm: bool = False) -> dict[str, str]:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--sema-bin", type=Path, default=ROOT / "target/debug/sema")
+    parser.add_argument("--project", type=Path, required=True, help="fresh manifest-admitted tree project")
+    parser.add_argument("--vm-project", type=Path, required=True, help="independently admitted VM project")
     args = parser.parse_args()
     require(np.__version__ == "2.4.6", f"expected NumPy 2.4.6, got {np.__version__}")
     require(scipy.__version__ == "1.17.1", f"expected SciPy 1.17.1, got {scipy.__version__}")
     require(args.sema_bin.is_file(), f"Sema binary not found: {args.sema_bin}")
+    args.sema_bin = args.sema_bin.resolve()
+    args.project = args.project.resolve()
+    args.vm_project = args.vm_project.resolve()
+    require(args.project != args.vm_project, "tree and VM require independent admitted roots")
+    require(not args.project.is_relative_to(args.vm_project) and not args.vm_project.is_relative_to(args.project), "engine roots cannot overlap")
+    for project in (args.project, args.vm_project):
+        require(project != (ROOT / "pilot").resolve(), "oracle must not mutate working pilot journals")
+        require((project / "sema.toml").is_file() and (project / "src").is_dir(), f"missing admitted pilot project: {project}")
+        require(not (project / ".sema").exists(), f"pilot root is not fresh: {project}")
 
     states, observations = world()
     detection, _, _ = detect_shift(observations)
@@ -160,8 +171,8 @@ def main() -> None:
         for index in range(adaptation + 1, len(observations))
         if horizon(observations, index, 28.0, structural["value"]) >= 4
     )
-    report = run_sema(args.sema_bin)
-    vm_report = run_sema(args.sema_bin, vm=True)
+    report = run_sema(args.sema_bin, args.project)
+    vm_report = run_sema(args.sema_bin, args.vm_project, vm=True)
     require(report == vm_report, f"tree/VM summaries diverged: tree={report}, vm={vm_report}")
 
     require(int(report["samples"]) == len(observations), "sample count diverged")

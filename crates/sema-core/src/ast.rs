@@ -6,7 +6,7 @@
 
 use crate::span::Span;
 
-pub use sema_syntax::{Directive, Membrane, SuiteKind};
+pub use sema_syntax::{CollectorMode, CollectorSpec, Directive, Membrane, Retention, SuiteKind};
 
 /// A callable's declared effect row over this crate's [`Effect`] entries.
 /// The three states — omitted, spelled out, wildcard — are
@@ -23,6 +23,10 @@ pub struct Module {
 pub struct Decl {
     pub span: Span,
     pub kind: DeclKind,
+    /// `pub NAME = expr`: a module-level binding exported to importers
+    /// (§5.18). Declarations (`pub def`, `pub struct`, …) carry their own
+    /// marker; this is set only on a `DeclKind::Stmt` name binding.
+    pub pub_binding: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -76,8 +80,8 @@ pub enum DeclKind {
     /// context/protocol/supervise/service/scope... Head shape varies and is
     /// captured; the body is a Block of statements/directives.
     Suite(Box<SuiteDecl>),
-    /// `provide name(params) -> type [lifetime l]: block`.
-    Provide(Box<FnDef>),
+    /// `provide name(params) -> type [lifetime singleton]: block` (§5.15).
+    Provide(Box<FnDef>, ProvideLifetime),
     /// `equation name(params) [-> T]: math block` (LANGUAGE §5.28).
     Equation(Box<crate::math_ast::EquationDef>),
     /// `theorem name(params): math block` — a proposition elaborated to Lean 4
@@ -204,6 +208,19 @@ pub struct FieldDecl {
     pub default: Option<Expr>,
     /// DI qualifier: `writer: ModelClient named "anomaly_writer"` (§5.15).
     pub named: Option<String>,
+    /// Collector channel tail: `loss: f32 mode series retention ring(1_000)`
+    /// (§5.16). Legal only on a `collector` field.
+    pub collect: Option<CollectorSpec>,
+}
+
+/// How often a `provide` function's body runs (LANGUAGE §5.15).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProvideLifetime {
+    /// No `lifetime` clause: every call runs the body, like any function.
+    Transient,
+    /// `lifetime singleton`: the first call's result is reused for the rest
+    /// of the run; a later call with different arguments is an error.
+    Singleton,
 }
 
 #[derive(Debug, Clone)]
@@ -593,6 +610,13 @@ pub enum Lit {
     Int(i64),
     BigInt(String),
     Float(f64),
+    /// Quantity literal `250ms` (LANGUAGE §5.55): magnitude in `unit`. It is
+    /// sugar for `Quantity(value, "unit")` — equivalently `value * Quantity(1,
+    /// "unit")` — and evaluates to the same native quantity value.
+    Quantity {
+        value: f64,
+        unit: String,
+    },
     Str(String),
     Bool(bool),
     NoneLit,
@@ -663,11 +687,13 @@ pub enum ExprKind {
         else_: Box<Expr>,
     },
     /// `value is Type` / `value is not Type` — runtime type/trait-conformance
-    /// test (§3.9 trait objects). `type_name` is a concrete type or a trait; the
+    /// test (§3.9 trait objects). `type_name` is a concrete type or a trait
+    /// (the last segment of a dotted `mod.Type`, with `qualified` set); the
     /// result is `bool`.
     Is {
         value: Box<Expr>,
         type_name: String,
+        qualified: bool,
         negated: bool,
     },
     /// `x => body` / `(a, b) => body`.
@@ -676,14 +702,15 @@ pub enum ExprKind {
         body: Box<Expr>,
     },
     /// `parallel xs <op> lambda [reduce init with lambda] [opts]` and
-    /// `parallel stream xs map lambda [opts]`.
+    /// `parallel stream xs map lambda [opts]`. `merge` is the written merge
+    /// mode; `opts` holds `limit`/`chunk` (expressions validated at run time)
+    /// and `on_error` (a `Name` of `fail_fast`/`collect`/`skip`).
     Parallel {
         stream: bool,
         iterable: Box<Expr>,
         op: String,
         init: Option<Box<Expr>>,
         lambda: Box<Expr>,
-        by: Option<Box<Expr>>,
         merge: Option<String>,
         opts: Vec<(String, Expr)>,
     },

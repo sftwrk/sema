@@ -61,9 +61,8 @@ pub enum Value {
     /// Immutable canonical CSR matrix. Sparse storage survives equation/runtime
     /// crossings and can re-enter any sparse kernel without densification.
     SparseMatrix(Rc<sema_math::CsrMatrix>),
-    /// Owned, lazy task handle. The captured expression starts on `join`/
-    /// `await`, may be cancelled before start, and records a typed terminal
-    /// result instead of pretending an already-computed value is asynchronous.
+    /// Owned deferred task: join or successful owner exit executes it under
+    /// captured authority; cancellation prevents pending work from starting.
     Task(Rc<TaskVal>),
     Agent(Rc<AgentVal>),
     Circuit(Rc<CircuitVal>),
@@ -82,13 +81,21 @@ pub enum Value {
     Bridge(Rc<BridgeVal>),
     /// Typed error value (ContractViolation, SemanticsViolation, Denied, ...).
     Error(Rc<ErrorVal>),
-    Duration(f64),
     /// A callable `equation` (LANGUAGE §5.28), evaluated by the math engine.
     Equation(Rc<sema_core::math_ast::EquationDef>),
     /// A user-decorated callable (§5.53): calling it dispatches to
     /// `decorator(inner, [args], *dec_args)`; the decorator uses `call(inner,
     /// args)` to proceed. Chains for stacked decorators.
     Decorated(Rc<DecoratedVal>),
+    /// Invocation-scoped decorator forwarding; never an ambient effect grant.
+    Proceed(Rc<ProceedVal>),
+    /// Immutable byte string (`bytes`, §3.1): physics snapshot frames and
+    /// binary HTTP bodies travel as these without a base64 round trip.
+    Bytes(Rc<Vec<u8>>),
+    /// Opaque native physics engine handle (`import physics`, docs/PHYSICS.md).
+    /// The engine itself is `Send` and may step on a background thread; this
+    /// handle stays on the interpreter thread.
+    Physics(Rc<crate::physics::PhysicsHandle>),
 }
 
 /// Exact-integer work is bounded so hostile source or exponentiation cannot
@@ -157,11 +164,31 @@ pub struct DecoratedVal {
     pub dec_args: Vec<Value>,
 }
 
+/// A decorator invocation's forwarding right. The row buffers are swapped
+/// with exactly its owner's frame while proceeding, then restored on every
+/// result path. Copies share revocation state, never extend the lifetime.
+pub struct ProceedVal {
+    pub inner: Value,
+    pub owner: Rc<FnVal>,
+    pub context: Rc<()>,
+    pub frame: std::cell::Cell<ProceedFrame>,
+    pub rows: RefCell<(Vec<String>, Vec<(String, Vec<String>)>)>,
+}
+
+#[derive(Clone, Copy)]
+pub enum ProceedFrame {
+    Pending,
+    Active(usize),
+    Suspended,
+    Expired,
+}
+
 pub struct StructVal {
     pub ty: String,
     pub fields: RefCell<BTreeMap<String, Value>>,
 }
 
+#[derive(Clone)]
 pub struct EnumVal {
     pub enum_name: String,
     pub variant: String,
@@ -176,6 +203,7 @@ pub struct FnVal {
     /// the call frame's parent is this env instead of the bare module scope, so
     /// the nested function sees the enclosing locals. `None` for top-level fns.
     pub captured: Option<crate::env::Env>,
+    pub policies: Vec<Rc<PolicyVal>>,
 }
 
 pub struct AgentVal {
@@ -186,9 +214,12 @@ pub struct AgentVal {
     /// Policy meet captured when `Agent.build` admitted the specification.
     pub policies: Vec<Rc<PolicyVal>>,
     pub completion: String,
-    pub validated: bool,
-    /// Canonical source/spec identity for durable memo invalidation.
-    pub semantic_source: String,
+    /// Admitted under an `Agent.build`/staged envelope: its `by` names the
+    /// envelope's model (`model_admission=envelope`). A statically declared
+    /// agent is never envelope-admitted — its `by` resolves like any other.
+    pub envelope_admitted: bool,
+    /// Precomputed comment-insensitive source/spec fingerprint.
+    pub semantic_identity: String,
 }
 
 pub struct CircuitVal {
@@ -206,6 +237,7 @@ pub struct CodeVal {
     pub module: String,
     pub source: String,
     pub digest: String,
+    pub semantic_identity: String,
     pub sandbox: String,
     pub tools: Vec<Value>,
     pub policies: Vec<Rc<PolicyVal>>,
@@ -214,10 +246,16 @@ pub struct CodeVal {
 
 #[derive(Clone)]
 pub enum TaskState {
+    /// Deferred work executes at join or successful owner exit under captured
+    /// authority met with the current authority.
     Pending {
         expr: Expr,
         module: String,
         env: Env,
+        row: Option<(Vec<String>, Vec<(String, Vec<String>)>)>,
+        budgets: Vec<Rc<crate::budget::BudgetFrame>>,
+        policies: Vec<Rc<PolicyVal>>,
+        tainted: bool,
     },
     Running,
     Complete(Value),
@@ -227,7 +265,10 @@ pub enum TaskState {
 
 pub struct TaskVal {
     pub id: u64,
+    pub identity: String,
     pub spawn_depth: u64,
+    pub observed: std::cell::Cell<bool>,
+    pub output_tainted: std::cell::Cell<bool>,
     pub state: RefCell<TaskState>,
 }
 
@@ -262,6 +303,9 @@ pub struct ModelVal {
     pub name: String,
     pub id: String,
     pub role: String,
+    /// The rest of the declared identity — `rev=`, `quant=`, `calibration=`,
+    /// ... — journaled with every generation routed through the binding.
+    pub identity: Vec<(String, String)>,
     pub config: RefCell<Option<Value>>,
 }
 
@@ -280,6 +324,20 @@ pub struct PolicyVal {
     /// policy must admit / must deny. Verified at load — no longer decorative.
     pub examples_allow: Vec<EffectPat>,
     pub examples_deny: Vec<EffectPat>,
+    /// The `justification "…"` clause, quoted in every denial this policy
+    /// issues (§5.8). `None` for policies without one (and the Cortex root).
+    pub justification: Option<String>,
+}
+
+impl PolicyVal {
+    /// A denial message naming this policy: `policy <name> <detail>`, with the
+    /// policy's justification appended when it has one.
+    pub fn denial(&self, detail: &str) -> String {
+        match &self.justification {
+            Some(reason) => format!("policy {} {detail} — justification: {reason}", self.name),
+            None => format!("policy {} {detail}", self.name),
+        }
+    }
 }
 
 pub struct PromptVal {
@@ -298,9 +356,6 @@ impl PromptVal {
             .map(|(r, t)| format!("[{r}] {t}"))
             .collect::<Vec<_>>()
             .join("\n")
-    }
-    pub fn tokens(&self) -> i64 {
-        (self.text().len() as i64) / 4 + 1
     }
 
     /// The distinct roles present, in first-seen order.
@@ -383,15 +438,16 @@ impl PromptVal {
     }
 
     /// A structured, human- and LLM-readable render of the fully-composed prompt
-    /// (§5.14/§5.48): each role block, the line count, token estimate, and any
-    /// composition warnings — so a wrong prompt is visible before the model call.
-    pub fn debug_view(&self) -> String {
+    /// (§5.14/§5.48): each role block, the line count, its token count (the
+    /// caller's [`crate::interp::Interp::count_tokens`], the one budget unit),
+    /// and any composition warnings — so a wrong prompt is visible before the
+    /// model call.
+    pub fn debug_view(&self, tokens: i64) -> String {
         let mut s = String::from("# Composed prompt\n\n");
         s.push_str(&format!(
-            "roles: {} · lines: {} · ~{} tokens\n\n",
+            "roles: {} · lines: {} · ~{tokens} tokens\n\n",
             self.roles().join(", "),
             self.lines.len(),
-            self.tokens()
         ));
         let mut cur = "";
         for (r, t) in &self.lines {
@@ -438,10 +494,14 @@ pub struct BridgeVal {
     pub module: String,
 }
 
+#[derive(Clone)]
 pub struct ErrorVal {
     pub kind: String,
     pub message: String,
     pub evidence: Vec<Value>,
+    /// Typed payload fields readable as attributes (`e.dimension` on a
+    /// `BudgetExceeded`).
+    pub fields: Vec<(String, Value)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -895,6 +955,7 @@ impl Value {
             kind: kind.to_string(),
             message: message.into(),
             evidence: Vec::new(),
+            fields: Vec::new(),
         }))
     }
 
@@ -931,9 +992,11 @@ impl Value {
             Value::Suite(s) => s.name.clone(),
             Value::Bridge(b) => b.name.clone(),
             Value::Error(e) => e.kind.clone(),
-            Value::Duration(_) => "Duration".into(),
             Value::Equation(_) => "equation".into(),
             Value::Decorated(_) => "function".into(),
+            Value::Proceed(value) => value.inner.type_name(),
+            Value::Bytes(_) => "bytes".into(),
+            Value::Physics(handle) => format!("physics.{}", handle.kind()),
         }
     }
 
@@ -947,6 +1010,7 @@ impl Value {
             Value::Domain(value) => crate::domains::truthy(value),
             Value::Float(f) => *f != 0.0,
             Value::Str(s) => !s.is_empty(),
+            Value::Bytes(b) => !b.is_empty(),
             Value::List(l) => !l.borrow().is_empty(),
             Value::Dict(d) => !d.borrow().is_empty(),
             Value::Tuple(t) => !t.is_empty(),
@@ -1056,6 +1120,7 @@ impl Value {
             (Value::None, Value::None) => true,
             (Value::Bool(a), Value::Bool(b)) => a == b,
             (Value::Str(a), Value::Str(b)) => a == b,
+            (Value::Bytes(a), Value::Bytes(b)) => a == b,
             (Value::Domain(_), _) | (_, Value::Domain(_)) => crate::domains::equal(self, other),
             (
                 Value::Int(_)
@@ -1347,6 +1412,8 @@ impl Renderer {
                 }
                 self.push(")")
             }
+            Value::Bytes(value) => self.push(&crate::byteseq::render(value)),
+            Value::Physics(handle) => self.push(&handle.describe()),
             Value::Fn(value) => self.wrapped("fn<", &value.def.name, ">"),
             Value::Lambda(_) => self.push("fn<lambda>"),
             Value::Builtin(value) => self.wrapped("fn<", value, ">"),
@@ -1397,11 +1464,8 @@ impl Renderer {
                 self.push(": ")?;
                 self.push(&value.message)
             }
-            Value::Duration(value) => {
-                self.push(&value.to_string())?;
-                self.push("s")
-            }
             Value::Equation(value) => self.wrapped("equation<", &value.name, ">"),
+            Value::Proceed(value) => self.value(&value.inner, depth + 1, false),
             Value::Decorated(value) => {
                 self.push("fn<decorated ")?;
                 self.value(&value.inner, depth + 1, false)?;

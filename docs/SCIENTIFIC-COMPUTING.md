@@ -51,7 +51,7 @@ exists but the domain is not yet complete enough to claim compatibility.
 | Symbolic expression | Typed AST, assumptions, canonical domains, safe rewrites | Partial: bounded CAS exists; domain-aware completion is open |
 | Dense tensor/matrix | Shape, dtype, device, elementwise/reduction/linalg semantics | Partial dense CPU `f64`/`bool`/`complex`: NumPy trailing-axis real/complex arithmetic, real/bool comparisons, same-dtype boolean-mask `where`, real and complex numeric signed-axis reductions, boolean reductions, explicit dtype introspection/validation, and bounded equation `matmul`/`matvec`/`solve` with exact real-to-complex promotion. Integer/device tensors, ordered complex reductions, complex inverse/decompositions, reshaping/indexing breadth, batched linalg, benchmarks, and platforms remain open |
 | Sparse/structured tensor | Sparse formats, structure preservation, sparse solvers | First-class bounded CPU-f64 CSR: validated COO canonicalization, immutable runtime/equation/VM re-entry, stable JSON and inspectable fields, CSR×dense and CSR×CSR products, transpose, pivoted sparse LU/solve without densification, normal-equation least squares, and dominant-eigen iteration with residual/convergence evidence. Established SciPy construction/product/solve parity remains green; focused tests cover the added kernels. Alternate formats, complex/symbolic/unit domains, batching/acceleration, benchmarks, and platforms remain open |
-| Units/dimensions | Quantity types, conversion, dimensional checking | Missing |
+| Units/dimensions | Quantity types, conversion, dimensional checking | Partial public native domain (LANGUAGE §5.55, D154–D158): the full SI base/derived table plus `L M Da eV cal bar min h day angstrom atm` with the 2022 SI prefixes and a documented exact-symbol-first disambiguation; prefixed literals (`2.5nm`, `310K`, `5mM`, `1.2kDa`, `2m^2`); unit-expression constructor/conversion (`Quantity(1e8, "M^-1*s^-1")`, `.to`, `.value_in`); dimension-checked arithmetic with integral rational powers, `sqrt`, reductions, and dimensionless collapse; `Quantity[<unit expr>]` types checked statically (where inferable) and at call boundaries; CODATA 2018 constants in `std.units`; lossless `{value, unit}` JSON. Kelvin only (Celsius via explicit `celsius()`/`.to_celsius()`); equations and the equation engine take plain numbers (`.value_in(u)` at the boundary, D157); unit-aware tensors, uncertainty propagation, and logarithmic units remain open |
 
 ## 3. Scientific operation inventory
 
@@ -104,6 +104,49 @@ gaps, not broad-CAS completion.
 | Sets and logic | exact finite sets, membership/algebra, bounded quantifiers, explicit Unknown | Partial bounded `FiniteSet`/strong-Kleene `Truth` slice with tree/VM-safe evidence and pinned Python/SymPy/PyTorch comparisons; tensor/symbolic/infinite sets, interchange, complements/quotients/partitions/suprema/infima, benchmarks, and platforms remain open |
 
 ### 3.1 Implemented scientific slices (2026-07-11)
+
+- **Physics engines (2026-10-10, D160; `docs/PHYSICS.md`).** `import physics`:
+  `physics.network` integrates N cells of one kernel-able right-hand side (Heun/RK4, per-cell
+  parameters, exact per-stage gap-junction coupling, integrated output kernels) and
+  `physics.field` runs flux-form FTCS diffusion (closed walls, `StabilityError` above
+  `dx²/(6D)`, Dirichlet voxels, sources/sinks, trilinear `sample`, `slice`). Background
+  stepping, non-blocking binary snapshots (`bytes` frames + bundle container + reference
+  decoder), journaled commands; bit-identical for any thread count. Evidence:
+  `crates/sema-physics/tests` — IOM2 + CWS08 as Sema equations matches science-spec §4.6
+  (period 387 s, spike interval 257 ms, peak −20.9 mV, Ca²⁺ 0.060–0.198 µM); 1200 coupled
+  cells at 4.5× real time (8 workers); FTCS mass change 2.8×10⁻¹⁵, Gaussian variance 2Dt to
+  6.9×10⁻⁹; frame round trip; `crates/sema-runtime/tests/physics_module.rs` (tree/VM fixture,
+  typed boundary errors, `sema check` kernel report, HTTP bytes).
+
+- **Particles (2026-10-10, D161; `docs/PHYSICS.md` §5).** `physics.particles`: periodic,
+  sphere and slab (membrane) boxes with reflecting or energy walls; Brownian Euler–Maruyama,
+  Langevin BAOAB and NVE velocity Verlet; pair energies `U(r, …)` (forces from the symbolic
+  `dU/dr`, engine cutoff/shift, WCA from species radii), external fields (`−∇U`), drift;
+  Doi `fuse`/`split`/`convert` with `physics.doi_rate` (Erban–Chapman Eq. 31 solved for λ)
+  and uniform-ball fission placement (detailed balance for non-interacting products);
+  per-particle Markov states with input/position-dependent rates, membrane/site guards and
+  zero-order supply; motor tracks; seeded random sequential addition; binary frames with
+  reaction/transition/motor events and keyframe strides. Counter-based random streams make
+  trajectories bit-identical for any thread count. Evidence: `crates/sema-physics/tests/
+  particles.rs` — free-diffusion MSD = 6Dt (+1.6 %), BAOAB ⟨T⟩/T = 0.989, Verlet LJ
+  |ΔE|/N = 1.5×10⁻⁴ ε over 2000 steps, Doi rate vs k_on +0.8 % (2637 events), reversible
+  dimerisation vs K_d −1.0 %, Markov decay within 1σ of e^{−kt}, exact motor speed,
+  determinism across 1/3/8 partitions and background run; 3×10⁴ WCA BD particles at
+  503–562 steps/s (target ≥ 300), 10⁴ granules with tracks + Markov at 15× real time;
+  `crates/sema-runtime/tests/physics_particles.rs` (tree/VM fixture, typed errors, `sema check`
+  of `.pair` energies). Open: iPRD-DB energy correction for interacting products, Markov
+  sub-stepping, orientations.
+
+- **Native kernels + the f64 lane (2026-10-10, D159).** Equations whose parameters are all
+  `f64`/`Vec[f64]` evaluate in IEEE binary64 (nearest-f64 literals, IEEE `/`, NaN/∞-propagating
+  library calls). Kernel-able ones compile through `crates/sema-kernel` (Cranelift JIT; explicit
+  `SEMA_KERNEL_BACKEND=interp`) bit-identically to interpretation; `ode`/`dae`/`orbit`/`Fix`/
+  `nonlinear_program` callbacks and Sema calls use them transparently; `math.kernel(eq)` requires
+  one (`sema check` reports `KernelError` statically); `diff(eq, "r")` returns the CAS derivative
+  as an equation. Evidence: `crates/sema-kernel/tests/kernels.rs` differential corpus (LJ, WCA,
+  Debye–Hückel, Hodgkin–Huxley gating, all-functions, 20-state RHS; edge values incl. ±0,
+  subnormals, ±∞, NaN, random bit patterns), derivative-vs-hand/finite-difference checks, rayon
+  thread test, cache test; measured ns/call and `ode` speed-ups (16–52×) in the ignored bench.
 
 - Bounded equation discrete mathematics exposes 14 canonical operations over
   exact integers or finite dense-real graph/state values. Enumeration,
@@ -171,7 +214,8 @@ gaps, not broad-CAS completion.
 - Bounded scalar Normal inverse-CDF evaluation is exposed only as
   `normal_ppf(p, loc, scale)`. It requires finite `0 < p < 1`, finite `loc`, and
   finite positive `scale`; endpoints fail typed instead of returning infinity.
-  A local near-median inverse series or bounded Acklam seed plus at most two
+  A local near-median inverse series or pinned statrs 0.19.1 erfc-inverse seed
+  (Boost-derived; see THIRD-PARTY-PROVENANCE.md) plus at most two
   residual-improving direct-log-tail refinements returns a finite
   result or a typed error. The shared pinned oracle adds 1,024 PPF cases for
   7,174 Normal outcomes in the D118 corpus. Distribution objects/defaults,
@@ -641,7 +685,7 @@ deterministic in-profile counts, per-class evidence-gap histograms, and
 denominator (the exact computation is specified in
 [CONFORMANCE.md](./CONFORMANCE.md)). Histogram zero is necessary but not
 sufficient: the shipping flip itself still requires the ledger's exact
-`sema.scientific-machine-evidence/v2` artifacts.
+`sema.scientific-machine-evidence/v3` artifacts.
 
 At the current proposal baseline (2026-07-13), the conservative boundary
 advertises every ledger row with status `implemented` or `partial` backed by

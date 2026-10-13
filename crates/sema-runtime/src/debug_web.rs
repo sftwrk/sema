@@ -3321,15 +3321,9 @@ fn validate_execution_provenance(
             return Err("execution provenance embedded stdlib content is not canonical".into());
         }
     }
-    for module in &shadowed {
-        let canonical_source = canonical_stdlib.get(module.as_str()).ok_or_else(|| {
-            "execution provenance classifies an unknown stdlib module".to_string()
-        })?;
-        let canonical_id = stable_source_id(module, canonical_source);
-        if source_by_module.get(module.as_str()) == Some(&canonical_id.as_str()) {
-            return Err("execution provenance shadowed stdlib content is canonical".into());
-        }
-    }
+    // A File shadow may be byte-identical to the shipped source. The origin
+    // and classification checks above—not content inequality—preserve that
+    // distinction on replay. Embedded entries still require canonical content.
     let classified_bytes = embedded
         .iter()
         .chain(&shadowed)
@@ -5188,7 +5182,7 @@ mod tests {
                         ObservationPayload::None,
                         ObservationRecord::Budget {
                             node_id: node.clone(),
-                            resource: "agents",
+                            resource: "agent_calls",
                             used: 1,
                             limit: 1,
                         },

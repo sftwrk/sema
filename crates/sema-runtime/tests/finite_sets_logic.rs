@@ -196,7 +196,7 @@ fn coercions_nonfinite_unknown_and_resource_failures_are_typed() {
                 "4096-element",
             ),
             ("bool(Truth.unknown(\"reason\"))", "no implicit bool value"),
-            ("FiniteSet(x=1)", "does not accept keyword arguments"),
+            ("FiniteSet(x=1)", "does not accept keyword `x`"),
             ("FiniteSet(1) \\ FiniteSet(2)", "unexpected character"),
         ] {
             let error = expression(source_expression, vm).unwrap_err();
@@ -213,10 +213,7 @@ fn coercions_nonfinite_unknown_and_resource_failures_are_typed() {
             vm,
         )
         .unwrap_err();
-        assert!(
-            error.contains("does not accept keyword arguments"),
-            "{error}"
-        );
+        assert!(error.contains("does not accept keyword `x`"), "{error}");
         let source = r#"def keep_set(value: set[int]) -> FiniteSet !{}:
     return value
 
@@ -404,7 +401,7 @@ fn seeded_python_sympy_and_pytorch_oracle_matches_both_engines() {
     const CASES: usize = 128;
     const ORACLE: &str = r#"import sympy, torch, sys
 assert sympy.__version__ == "1.14.0", sympy.__version__
-assert torch.__version__.split('+', 1)[0] == "2.12.1", torch.__version__
+assert torch.__version__.split('+', 1)[0] == "2.14.1", torch.__version__
 print(f"VERSIONS|{sympy.__version__}|{torch.__version__}")
 for line in sys.stdin:
     left, right = (set(map(int, field.split(','))) if field else set() for field in line.strip().split('|'))
@@ -484,7 +481,7 @@ for left, right in states:
     let mut lines = oracle.lines();
     let versions = lines.next().unwrap().split('|').collect::<Vec<_>>();
     assert_eq!(versions[..2], ["VERSIONS", "1.14.0"]);
-    assert_eq!(versions[2].split('+').next(), Some("2.12.1"));
+    assert_eq!(versions[2].split('+').next(), Some("2.14.1"));
     let expected = lines.by_ref().take(CASES).collect::<Vec<_>>();
     let pytorch_expected = lines.collect::<Vec<_>>();
     assert_eq!(pytorch_expected.len(), 4);

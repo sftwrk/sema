@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Instant;
 
-use sema_core::ast::{Directive, ExprKind, FnDef, Lit, StmtKind, Type, TypeKind};
+use sema_core::ast::{FnDef, Type, TypeKind};
 use sema_core::span::Span;
 
 use crate::circuit_store::{atomic_write, new_run_id, safe_id};
@@ -58,16 +58,37 @@ pub const STATUSES: &[&str] = &[
     "cancelled",
 ];
 
+/// The spend of a durable circuit run's budget, shared with its active
+/// [`crate::budget::BudgetFrame`] so `state.json` always records it and a
+/// resumed run continues the same invocation's budget (§5.54).
+pub(crate) struct CircuitSpend {
+    pub spend: Rc<crate::budget::Spend>,
+    pub started: Instant,
+    pub prior_seconds: f64,
+}
+
+/// Spend recorded by an earlier execution of a resumed run.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct RestoredSpend {
+    pub model_calls: u64,
+    pub tokens: u64,
+    pub agent_calls: u64,
+    pub seconds: f64,
+}
+
 pub(crate) struct CircuitFrame {
     pub run_id: String,
     pub symbol: String,
     dir: PathBuf,
     parent_run_id: Option<String>,
     fork_checkpoint: Option<String>,
-    agent_limit: u64,
-    spawn_depth_limit: u64,
-    agents_used: u64,
+    /// Spend restored from `state.json` when resuming.
+    pub(crate) restored: RestoredSpend,
+    spend: Option<CircuitSpend>,
     ordinal: u64,
+    occurrences: std::collections::BTreeMap<String, u64>,
+    semantic_identity: String,
+    binding_calls: std::collections::BTreeMap<String, (Rc<CallSite>, bool)>,
     status: &'static str,
     stall_reason: String,
     stall_reason_sha256: String,
@@ -81,6 +102,20 @@ pub(crate) struct CircuitFrame {
     observation_supervise_ordinal: u64,
     observation_fanout_ordinal: u32,
     observation_work_nodes: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Clone)]
+pub(crate) struct CallSite {
+    site: String,
+    parent: String,
+    occurrence: u64,
+    slot: String,
+    pre_identity: String,
+}
+
+pub(crate) enum CallStart {
+    Memo { leaf: LeafStart, tainted: bool },
+    Execute(Rc<CallSite>),
 }
 
 pub(crate) enum LeafStart {
@@ -101,8 +136,8 @@ pub(crate) enum SignalPoll {
 }
 
 pub(crate) struct CircuitAttemptSnapshot {
-    agents_used: u64,
     ordinal: u64,
+    occurrences: std::collections::BTreeMap<String, u64>,
     status: &'static str,
     stall_reason: String,
     stall_reason_sha256: String,
@@ -110,12 +145,16 @@ pub(crate) struct CircuitAttemptSnapshot {
     frontier: std::collections::BTreeMap<String, Vec<String>>,
     tasks_len: usize,
     signals_consumed_this_execution: std::collections::BTreeSet<String>,
-    memos: std::collections::BTreeSet<String>,
     signals: std::collections::BTreeSet<String>,
 }
 
 impl CircuitFrame {
-    pub fn start(root: &Path, def: &FnDef, observations_enabled: bool) -> Result<Self, String> {
+    pub fn start(
+        root: &Path,
+        def: &FnDef,
+        observations_enabled: bool,
+        semantic_identity: &str,
+    ) -> Result<Self, String> {
         let requested = RESUME_RUN_ID.with(|slot| slot.borrow().clone());
         let resuming = requested.is_some();
         let run_id = match requested {
@@ -128,9 +167,17 @@ impl CircuitFrame {
         if resuming {
             let state = fs::read_to_string(dir.join("state.json"))
                 .map_err(|_| format!("circuit run `{run_id}` does not exist"))?;
+            let expected = format!("\"semantic_identity\":\"{semantic_identity}\"");
+            if !state.contains(&expected)
+                || !state.contains(&format!(
+                    "\"identity_schema\":\"{}\"",
+                    crate::replay_identity::SCHEMA
+                ))
+            {
+                return Err("NeedsReconciliation: incompatible or legacy run identity; refusing replay before effects".to_string());
+            }
             if state.contains("\"status\":\"cancelled\"")
                 || state.contains("\"status\":\"complete\"")
-                || state.contains("\"status\":\"failed\"")
             {
                 return Err(format!(
                     "circuit run `{run_id}` is terminal and cannot resume"
@@ -149,6 +196,7 @@ impl CircuitFrame {
         private_directory(&dir.join("memos"))?;
         private_directory(&dir.join("artifacts"))?;
         private_directory(&dir.join("signals"))?;
+        private_directory(&dir.join("calls"))?;
         let fork = if resuming {
             None
         } else {
@@ -160,6 +208,20 @@ impl CircuitFrame {
             })
         };
         if let Some(request) = &fork {
+            let source_dir = runs_dir.join(&request.source_run_id);
+            let source_state = fs::read_to_string(source_dir.join("state.json"))
+                .map_err(|error| error.to_string())?;
+            if !source_state.contains(&format!(
+                "\"identity_schema\":\"{}\"",
+                crate::replay_identity::SCHEMA
+            )) || !source_state
+                .contains(&format!("\"semantic_identity\":\"{semantic_identity}\""))
+            {
+                return Err(
+                    "NeedsReconciliation: fork source has incompatible semantics".to_string(),
+                );
+            }
+            validate_fork_evidence(&source_dir)?;
             seed_fork_checkpoint(root, &request.source_run_id, &request.checkpoint, &dir)?;
             FORK_REQUEST.with(|slot| {
                 if let Some(active) = slot.borrow_mut().as_mut() {
@@ -167,16 +229,23 @@ impl CircuitFrame {
                 }
             });
         }
+        let restored = if resuming {
+            restored_spend(&dir)?
+        } else {
+            RestoredSpend::default()
+        };
         let frame = CircuitFrame {
             run_id,
             parent_run_id: fork.as_ref().map(|request| request.source_run_id.clone()),
             fork_checkpoint: fork.as_ref().map(|request| request.checkpoint.clone()),
             symbol: def.name.clone(),
             dir,
-            agent_limit: budget(def, "agents").unwrap_or(1),
-            spawn_depth_limit: budget(def, "spawn_depth").unwrap_or(0),
-            agents_used: 0,
+            restored,
+            spend: None,
             ordinal: 0,
+            occurrences: std::collections::BTreeMap::new(),
+            binding_calls: std::collections::BTreeMap::new(),
+            semantic_identity: semantic_identity.to_string(),
             status: "running",
             stall_reason: String::new(),
             stall_reason_sha256: String::new(),
@@ -216,8 +285,8 @@ impl CircuitFrame {
             );
         }
         Ok(CircuitAttemptSnapshot {
-            agents_used: self.agents_used,
             ordinal: self.ordinal,
+            occurrences: self.occurrences.clone(),
             status: self.status,
             stall_reason: self.stall_reason.clone(),
             stall_reason_sha256: self.stall_reason_sha256.clone(),
@@ -225,7 +294,6 @@ impl CircuitFrame {
             frontier: self.frontier.clone(),
             tasks_len: self.tasks.len(),
             signals_consumed_this_execution: self.signals_consumed_this_execution.clone(),
-            memos: retry_directory_entries(&self.dir.join("memos"))?,
             signals: retry_directory_entries(&self.dir.join("signals"))?,
         })
     }
@@ -238,12 +306,11 @@ impl CircuitFrame {
             *task.state.borrow_mut() = TaskState::Cancelled;
         }
         self.tasks.truncate(snapshot.tasks_len);
-        remove_retry_entries(&self.dir.join("memos"), &snapshot.memos, |_| true)?;
         remove_retry_entries(&self.dir.join("signals"), &snapshot.signals, |name| {
             name.ends_with(".request.json") || name.ends_with(".consumed.json")
         })?;
-        self.agents_used = snapshot.agents_used;
         self.ordinal = snapshot.ordinal;
+        self.occurrences.clone_from(&snapshot.occurrences);
         self.status = snapshot.status;
         self.stall_reason.clone_from(&snapshot.stall_reason);
         self.stall_reason_sha256
@@ -255,21 +322,13 @@ impl CircuitFrame {
         self.persist()
     }
 
-    pub fn check_spawn(&mut self, depth: u64) -> Result<(), String> {
-        if depth > self.spawn_depth_limit {
-            self.status = "failed";
-            self.stall_reason = format!(
-                "spawn depth {depth} exceeds limit {}",
-                self.spawn_depth_limit
-            );
-            self.persist()?;
-            return Err(self.stall_reason.clone());
-        }
+    /// Journal a spawn; the depth cap is a budget check (§5.54).
+    pub fn record_spawn(&mut self, depth: u64) -> Result<(), String> {
         self.event("task.spawned", &[("depth", depth.to_string())])
     }
 
     pub fn register_task(&mut self, task: Rc<TaskVal>, parent: String) -> Result<(), String> {
-        let id = format!("task-{}", task.id);
+        let id = task.identity.clone();
         if !self.tree.graft(id.clone(), parent.clone(), Vec::new()) {
             return Err(format!("duplicate owned task {}", task.id));
         }
@@ -286,55 +345,133 @@ impl CircuitFrame {
             TaskState::Pending { .. } => WorkStatus::Pending,
             TaskState::Running => WorkStatus::Running,
         };
-        self.tree
-            .set_status(&format!("task-{}", task.id), status, "");
+        self.tree.set_status(&task.identity, status, "");
         self.persist()
     }
 
-    pub fn begin_leaf(
+    /// Durable admission precedes defaults, injection, coercion or model work.
+    /// The pre-binding record is independent of the eventual bound-input key.
+    pub fn begin_call(
         &mut self,
-        callsite: Span,
-        agent: &FnDef,
-        args: &[Value],
-        semantic_source: &str,
+        site: &str,
+        parent: &str,
+        pre_identity: String,
         mutating: bool,
+    ) -> Result<CallStart, String> {
+        self.ordinal += 1;
+        let occurrence = self
+            .occurrences
+            .entry(format!("{parent}|{site}"))
+            .or_default();
+        *occurrence += 1;
+        let call = CallSite {
+            site: site.to_string(),
+            parent: parent.to_string(),
+            occurrence: *occurrence,
+            slot: crate::observation::sha256_hex(
+                format!("{parent}|{site}|{occurrence}").as_bytes(),
+            ),
+            pre_identity,
+        };
+        let path = self.dir.join("calls").join(format!("{}.json", call.slot));
+        if path.exists() {
+            let record = read_signal_object(&path)?;
+            let previous = signal_text_field(&record, "pre_identity").ok_or_else(|| {
+                "NeedsReconciliation: invalid call admission identity".to_string()
+            })?;
+            let Value::Dict(fields) = &record else {
+                unreachable!()
+            };
+            let mutating = match fields.borrow().get("mutating") {
+                Some(Value::Bool(value)) => *value,
+                _ => {
+                    return Err("NeedsReconciliation: invalid call admission authority".to_string())
+                }
+            };
+            let tainted = match fields.borrow().get("tainted") {
+                Some(Value::Bool(value)) => *value,
+                _ => return Err("NeedsReconciliation: invalid call admission trust".to_string()),
+            };
+            let key = signal_text_field(&record, "memo_key");
+            if let Some(key) = &key {
+                if key.len() != 64 || !key.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                    return Err("NeedsReconciliation: invalid call admission memo key".to_string());
+                }
+            }
+            if previous != call.pre_identity && mutating {
+                return Err(format!(
+                    "NeedsReconciliation: mutating call slot {} changed input or authority",
+                    call.slot
+                ));
+            }
+            if previous == call.pre_identity {
+                if let Some(key) = key {
+                    if self.dir.join("memos").join(format!("{key}.json")).exists() {
+                        let digest = signal_text_field(&record, "artifact_sha256")
+                            .ok_or_else(|| "NeedsReconciliation: completed call has no committed artifact identity".to_string())?;
+                        let bytes = fs::read(self.dir.join("memos").join(format!("{key}.json")))
+                            .map_err(|error| error.to_string())?;
+                        if crate::observation::sha256_hex(&bytes) != digest {
+                            return Err("NeedsReconciliation: completed memo differs from its committed artifact identity".to_string());
+                        }
+                        self.graft_leaf(&key, parent, None)?;
+                        return self
+                            .memo_leaf(key, parent)
+                            .map(|leaf| CallStart::Memo { leaf, tainted });
+                    }
+                }
+                if mutating {
+                    return Err(format!("NeedsReconciliation: call slot {} began binding or work without verified completion", call.slot));
+                }
+            }
+        }
+        self.write_call(&call, None, mutating, true, None)?;
+        self.event(
+            "work.binding_started",
+            &[("slot", call.slot.clone()), ("parent", parent.to_string())],
+        )?;
+        Ok(CallStart::Execute(Rc::new(call)))
+    }
+
+    fn write_call(
+        &self,
+        call: &CallSite,
+        key: Option<&str>,
+        mutating: bool,
+        tainted: bool,
+        digest: Option<&str>,
+    ) -> Result<(), String> {
+        let key = key
+            .map(|key| format!("\"{key}\""))
+            .unwrap_or_else(|| "null".to_string());
+        let digest = digest
+            .map(|digest| format!("\"{digest}\""))
+            .unwrap_or_else(|| "null".to_string());
+        atomic_write(&self.dir.join("calls").join(format!("{}.json", call.slot)),
+            &format!("{{\"pre_identity\":\"{}\",\"memo_key\":{key},\"mutating\":{mutating},\"tainted\":{tainted},\"artifact_sha256\":{digest}}}\n", call.pre_identity))
+    }
+
+    fn graft_leaf(
+        &mut self,
+        key: &str,
         parent: &str,
         dependencies: Option<Vec<String>>,
-    ) -> Result<LeafStart, String> {
-        self.agents_used += 1;
-        if self.agents_used > self.agent_limit {
-            self.status = "failed";
-            self.stall_reason = format!(
-                "agent count {} exceeds limit {}",
-                self.agents_used, self.agent_limit
-            );
-            self.persist()?;
-            return Err(self.stall_reason.clone());
-        }
-        self.ordinal += 1;
-        let inputs = args.iter().map(Value::repr).collect::<Vec<_>>().join("|");
-        let identity = format!(
-            "{}|{}:{}|{}|{}|{}|{}",
-            self.symbol,
-            callsite.start,
-            callsite.end,
-            util::fnv1a(semantic_source.as_bytes()),
-            util::fnv1a(inputs.as_bytes()),
-            parent,
-            self.ordinal,
-        );
-        let key = format!("{:016x}", util::fnv1a(identity.as_bytes()));
-        let memo = self.dir.join("memos").join(format!("{key}.json"));
+    ) -> Result<(), String> {
         let dependencies = dependencies.unwrap_or_else(|| self.frontier(parent));
         if !self
             .tree
-            .graft(key.clone(), parent.to_string(), dependencies)
+            .graft(key.to_string(), parent.to_string(), dependencies)
         {
             self.status = "suspended";
             self.stall_reason = format!("non-progressing decomposition repeated work key {key}");
             self.persist()?;
             return Err(self.stall_reason.clone());
         }
+        Ok(())
+    }
+
+    fn memo_leaf(&mut self, key: String, parent: &str) -> Result<LeafStart, String> {
+        let memo = self.dir.join("memos").join(format!("{key}.json"));
         if memo.exists() {
             let bytes = fs::read(&memo).map_err(|error| error.to_string())?;
             let artifact_sha256 = crate::observation::sha256_hex(&bytes);
@@ -380,7 +517,8 @@ impl CircuitFrame {
                     "leaf artifact {artifact_sha256} differs from memo {key}"
                 ));
             }
-            let value = json::parse(text).map_err(|e| format!("invalid leaf memo {key}: {e}"))?;
+            let value =
+                json::parse_durable(text).map_err(|e| format!("invalid leaf memo {key}: {e}"))?;
             self.event("work.memo_hit", &[("key", key.clone())])?;
             self.tree.set_status(&key, WorkStatus::Complete, "memoized");
             self.frontier.insert(parent.to_string(), vec![key.clone()]);
@@ -389,6 +527,66 @@ impl CircuitFrame {
                 value,
                 artifact_sha256,
             });
+        }
+        Err(format!("completed call lost its memo {key}"))
+    }
+
+    pub fn begin_leaf(
+        &mut self,
+        call: &Rc<CallSite>,
+        agent: &FnDef,
+        args: &[Value],
+        mutating: bool,
+        dependencies: Option<Vec<String>>,
+    ) -> Result<LeafStart, String> {
+        let mut inputs = String::new();
+        for argument in args {
+            let encoded = json::try_to_durable_json(argument)
+                .map_err(|error| format!("durable input cannot be encoded exactly: {error}"))?;
+            inputs.push_str(&format!(
+                "{}:{}:{encoded};",
+                argument.type_name(),
+                encoded.len()
+            ));
+        }
+        let identity = format!(
+            "{}|{}|{}|{}|{}|{}",
+            self.symbol,
+            call.site,
+            call.pre_identity,
+            crate::observation::sha256_hex(inputs.as_bytes()),
+            call.parent,
+            call.occurrence,
+        );
+        let key = crate::observation::sha256_hex(identity.as_bytes());
+        // Input/semantic keys cannot hide an earlier mutation in the same slot.
+        let slot = &call.slot;
+        let slot_path = self.dir.join("memos").join(format!("{slot}.identity"));
+        let slot_identity = format!("{key}\n{mutating}");
+        match fs::read_to_string(&slot_path) {
+            Ok(previous)
+                if previous != slot_identity && (mutating || !previous.ends_with("\nfalse")) =>
+            {
+                self.status = "suspended";
+                self.stall_reason = format!(
+                    "NeedsReconciliation: mutating work slot {slot} changed input or semantics"
+                );
+                self.persist()?;
+                self.event("work.reconciliation_required", &[("slot", slot.clone())])?;
+                return Err(self.stall_reason.clone());
+            }
+            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.to_string()),
+            _ => {}
+        }
+        atomic_write(&slot_path, &slot_identity)?;
+        self.write_call(call, Some(&key), mutating, true, None)?;
+        self.binding_calls
+            .insert(key.clone(), (Rc::clone(call), mutating));
+        let parent = call.parent.as_str();
+        let memo = self.dir.join("memos").join(format!("{key}.json"));
+        self.graft_leaf(&key, parent, dependencies)?;
+        if memo.exists() {
+            return self.memo_leaf(key, parent);
         }
         let started = self.dir.join("memos").join(format!("{key}.started"));
         if started.exists() && mutating {
@@ -413,23 +611,13 @@ impl CircuitFrame {
         Ok(LeafStart::Execute(key))
     }
 
-    pub fn preflight_agents(&self, count: usize) -> Result<(), String> {
-        let count = u64::try_from(count).map_err(|_| "agent count exceeds u64".to_string())?;
-        let requested = self
-            .agents_used
-            .checked_add(count)
-            .ok_or_else(|| "agent count overflowed".to_string())?;
-        if requested > self.agent_limit {
-            return Err(format!(
-                "agent count {requested} exceeds limit {}",
-                self.agent_limit
-            ));
-        }
-        Ok(())
-    }
-
-    pub fn complete_leaf(&mut self, key: &str, value: &Value) -> Result<String, String> {
-        let encoded = json::try_to_json(value).map_err(|error| error.to_string())?;
+    pub fn complete_leaf(
+        &mut self,
+        key: &str,
+        value: &Value,
+        tainted: bool,
+    ) -> Result<String, String> {
+        let encoded = json::try_to_durable_json(value).map_err(|error| error.to_string())?;
         let content_sha256 = crate::observation::sha256_hex(encoded.as_bytes());
         #[cfg(test)]
         if FAIL_NEXT_ARTIFACT_STORE.with(|flag| flag.replace(false)) {
@@ -442,6 +630,9 @@ impl CircuitFrame {
                 .join(format!("{content_sha256}.json")),
             &encoded,
         )?;
+        if let Some((call, mutating)) = self.binding_calls.get(key) {
+            self.write_call(call, Some(key), *mutating, tainted, Some(&content_sha256))?;
+        }
         let memo = self.dir.join("memos").join(format!("{key}.json"));
         atomic_write(&memo, &encoded)?;
         let _ = fs::remove_file(self.dir.join("memos").join(format!("{key}.started")));
@@ -463,7 +654,6 @@ impl CircuitFrame {
     }
 
     pub fn fail_leaf(&mut self, key: &str, reason: &str) -> Result<(), String> {
-        let _ = fs::remove_file(self.dir.join("memos").join(format!("{key}.started")));
         let digest = crate::observation::sha256_hex(reason.as_bytes());
         let redacted = "runtime detail retained only as a SHA-256 digest";
         self.tree.set_status(key, WorkStatus::Failed, redacted);
@@ -497,8 +687,22 @@ impl CircuitFrame {
             .min(i64::MAX as u128) as u64
     }
 
-    pub(crate) fn observation_budget(&self) -> (u64, u64) {
-        (self.agents_used, self.agent_limit)
+    /// Attach the run's budget spend so `state.json` records it.
+    pub(crate) fn attach_spend(&mut self, spend: CircuitSpend) {
+        self.spend = Some(spend);
+    }
+
+    /// `(model_calls, tokens, agent_calls, seconds)` spent by this run so far.
+    pub(crate) fn spent(&self) -> RestoredSpend {
+        let Some(spend) = &self.spend else {
+            return self.restored;
+        };
+        RestoredSpend {
+            model_calls: spend.spend.model_calls.get(),
+            tokens: spend.spend.tokens.get(),
+            agent_calls: spend.spend.agent_calls.get(),
+            seconds: spend.prior_seconds + spend.started.elapsed().as_secs_f64(),
+        }
     }
 
     pub(crate) fn observation_status(&self) -> (&'static str, &str) {
@@ -762,22 +966,21 @@ impl CircuitFrame {
         for task in &self.tasks {
             let mut state = task.state.borrow_mut();
             if matches!(*state, TaskState::Pending { .. }) {
+                if status == "complete" {
+                    return Err(
+                        "successful circuit exit contains undrained pending task work".to_string(),
+                    );
+                }
                 *state = TaskState::Cancelled;
-                cancelled.push(task.id);
-                self.tree.set_status(
-                    &format!("task-{}", task.id),
-                    WorkStatus::Cancelled,
-                    "circuit exited",
-                );
+                cancelled.push(task.identity.clone());
+                self.tree
+                    .set_status(&task.identity, WorkStatus::Cancelled, "circuit exited");
             }
         }
         for id in cancelled {
             self.event(
                 "task.cancelled",
-                &[
-                    ("id", format!("task-{id}")),
-                    ("reason", "circuit exited".to_string()),
-                ],
+                &[("id", id), ("reason", "circuit exited".to_string())],
             )?;
         }
         if status == "complete" && !self.tree.is_terminal() {
@@ -816,16 +1019,20 @@ impl CircuitFrame {
             .as_ref()
             .map(|value| format!("\"{}\"", json::escape(value)))
             .unwrap_or_else(|| "null".to_string());
+        let spent = self.spent();
         let state = format!(
-            "{{\"run_id\":\"{}\",\"circuit\":\"{}\",\"status\":\"{}\",\"parent_run_id\":{},\"fork_checkpoint\":{},\"agents_used\":{},\"agent_limit\":{},\"spawn_depth_limit\":{},\"work_units\":{},\"stall_reason\":\"{}\",\"stall_reason_sha256\":\"{}\"}}\n",
+            "{{\"identity_schema\":\"{}\",\"semantic_identity\":\"{}\",\"run_id\":\"{}\",\"circuit\":\"{}\",\"status\":\"{}\",\"parent_run_id\":{},\"fork_checkpoint\":{},\"budget_spent\":{{\"model_calls\":{},\"tokens\":{},\"agent_calls\":{},\"time_ms\":{}}},\"work_units\":{},\"stall_reason\":\"{}\",\"stall_reason_sha256\":\"{}\"}}\n",
+            crate::replay_identity::SCHEMA,
+            self.semantic_identity,
             json::escape(&self.run_id),
             json::escape(&self.symbol),
             self.status,
             parent_run_id,
             fork_checkpoint,
-            self.agents_used,
-            self.agent_limit,
-            self.spawn_depth_limit,
+            spent.model_calls,
+            spent.tokens,
+            spent.agent_calls,
+            (spent.seconds * 1_000.0) as u64,
             self.tree.units.len(),
             json::escape(&self.stall_reason),
             self.stall_reason_sha256,
@@ -1116,7 +1323,7 @@ pub fn list_checkpoints(root: &Path, run_id: &str) -> Result<Vec<CircuitCheckpoi
                     "checkpoint `{key}` does not match artifact `{artifact_sha256}`"
                 ));
             }
-            json::parse(
+            json::parse_durable(
                 std::str::from_utf8(&bytes)
                     .map_err(|error| format!("checkpoint `{key}` is not UTF-8: {error}"))?,
             )
@@ -1175,6 +1382,17 @@ fn seed_fork_checkpoint(
     destination: &Path,
 ) -> Result<(), String> {
     let source = root.join(".sema/runs").join(source_run_id);
+    let call_records: Vec<(std::ffi::OsString, String, Option<String>)> =
+        fs::read_dir(source.join("calls"))
+            .map_err(|error| error.to_string())?
+            .map(|entry| {
+                let entry = entry.map_err(|error| error.to_string())?;
+                let record = read_signal_object(&entry.path())?;
+                let key = signal_text_field(&record, "memo_key");
+                let text = read_bounded_text(&entry.path(), MAX_SIGNAL_RECORD_BYTES)?;
+                Ok((entry.file_name(), text, key))
+            })
+            .collect::<Result<_, String>>()?;
     for entry in list_checkpoints(root, source_run_id)? {
         let memo_name = format!("{}.json", entry.key);
         let memo = fs::read(source.join("memos").join(&memo_name))
@@ -1206,6 +1424,11 @@ fn seed_fork_checkpoint(
             &destination.join("artifacts").join(&artifact_name),
             memo_text,
         )?;
+        for (name, text, key) in &call_records {
+            if key.as_deref() == Some(entry.key.as_str()) {
+                atomic_write(&destination.join("calls").join(name), text)?;
+            }
+        }
         if entry.key == checkpoint {
             return Ok(());
         }
@@ -1216,7 +1439,7 @@ fn seed_fork_checkpoint(
 }
 
 fn valid_checkpoint_key(key: &str) -> bool {
-    key.len() == 16 && key.bytes().all(|byte| byte.is_ascii_hexdigit())
+    matches!(key.len(), 16 | 64) && key.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 pub fn deliver_signal(
@@ -1389,6 +1612,85 @@ fn signal_sequence_matches_type(values: &[Value], types: &[Type]) -> bool {
             .all(|(value, ty)| signal_value_matches_type(value, ty))
 }
 
+fn validate_fork_evidence(source: &Path) -> Result<(), String> {
+    for entry in fs::read_dir(source.join("memos"))
+        .map_err(|error| format!("NeedsReconciliation: {error}"))?
+    {
+        if entry
+            .map_err(|error| format!("NeedsReconciliation: {error}"))?
+            .path()
+            .extension()
+            .is_some_and(|extension| extension == "started")
+        {
+            return Err("NeedsReconciliation: fork source has uncertain work".to_string());
+        }
+    }
+    for entry in fs::read_dir(source.join("calls"))
+        .map_err(|error| format!("NeedsReconciliation: {error}"))?
+    {
+        let record = read_signal_object(&entry.map_err(|error| error.to_string())?.path())?;
+        let Value::Dict(fields) = &record else {
+            unreachable!()
+        };
+        let mutating = match fields.borrow().get("mutating") {
+            Some(Value::Bool(mutating)) => *mutating,
+            _ => {
+                return Err(
+                    "NeedsReconciliation: fork source has invalid call authority".to_string(),
+                )
+            }
+        };
+        if mutating && signal_text_field(&record, "artifact_sha256").is_none() {
+            return Err("NeedsReconciliation: fork source has uncertain mutation during argument binding or execution".to_string());
+        }
+    }
+    Ok(())
+}
+
+/// Reentry is checked before declaration registration or top-level effects.
+pub(crate) fn validate_reentry(
+    root: &Path,
+    sources: &std::collections::BTreeMap<String, String>,
+    config: &crate::config::Config,
+) -> Result<(), String> {
+    let resumed = RESUME_RUN_ID.with(|slot| slot.borrow().clone());
+    let forked = FORK_REQUEST.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|request| request.source_run_id.clone())
+    });
+    let Some(run_id) = resumed.as_ref().or(forked.as_ref()) else {
+        return Ok(());
+    };
+    let text = fs::read_to_string(root.join(".sema/runs").join(&run_id).join("state.json"))
+        .map_err(|error| format!("CircuitStoreError: {error}"))?;
+    let state = json::parse(&text)
+        .map_err(|error| format!("NeedsReconciliation: invalid run state: {error}"))?;
+    let Value::Dict(state) = state else {
+        return Err("NeedsReconciliation: invalid run state".to_string());
+    };
+    let state = state.borrow();
+    let text_field = |name: &str| {
+        state.get(name).and_then(|value| match value {
+            Value::Str(s) => Some(s.as_str()),
+            _ => None,
+        })
+    };
+    if resumed.is_some() && matches!(text_field("status"), Some("complete" | "cancelled")) {
+        return Err("CircuitError: terminal circuit cannot resume".to_string());
+    }
+    let (identity, _) = crate::replay_identity::project(sources, config)?;
+    if text_field("identity_schema") != Some(crate::replay_identity::SCHEMA)
+        || text_field("semantic_identity") != Some(identity.as_str())
+    {
+        return Err("NeedsReconciliation: incompatible, changed, or legacy run semantics; refusing reentry before effects".to_string());
+    }
+    if forked.is_some() {
+        validate_fork_evidence(&root.join(".sema/runs").join(run_id))?;
+    }
+    Ok(())
+}
+
 pub fn resume_project(root: &Path, run_id: &str) -> Result<crate::loader::RunOutcome, String> {
     if !safe_id(run_id) {
         return Err("invalid circuit run id".to_string());
@@ -1401,15 +1703,30 @@ pub fn resume_project(root: &Path, run_id: &str) -> Result<crate::loader::RunOut
     })
 }
 
-pub(crate) fn budget(def: &FnDef, key: &str) -> Option<u64> {
-    def.body.iter().find_map(|stmt| match &stmt.kind {
-        StmtKind::Directive { name, kwargs, .. } if name == &Directive::Budget => kwargs
-            .iter()
-            .find(|(name, _)| name == key)
-            .and_then(|(_, expr)| match expr.kind {
-                ExprKind::Lit(Lit::Int(value)) if value >= 0 => Some(value as u64),
-                _ => None,
-            }),
-        _ => None,
+/// The spend an earlier execution of this run recorded in `state.json`, so a
+/// resumed run continues the same invocation's budget (§5.54).
+fn restored_spend(dir: &Path) -> Result<RestoredSpend, String> {
+    let text = fs::read_to_string(dir.join("state.json")).map_err(|error| error.to_string())?;
+    let state = json::parse(&text).map_err(|error| format!("invalid circuit state: {error}"))?;
+    let Value::Dict(state) = state else {
+        return Err("invalid circuit state: not an object".into());
+    };
+    let spent = state.borrow().get("budget_spent").cloned();
+    let Some(Value::Dict(spent)) = spent else {
+        // A run recorded before budgets were persisted spent nothing we know of.
+        return Ok(RestoredSpend::default());
+    };
+    let spent = spent.borrow();
+    let field = |name: &str| {
+        spent
+            .get(name)
+            .and_then(|value| value.as_f64())
+            .map_or(0.0, |value| value.max(0.0))
+    };
+    Ok(RestoredSpend {
+        model_calls: field("model_calls") as u64,
+        tokens: field("tokens") as u64,
+        agent_calls: field("agent_calls") as u64,
+        seconds: field("time_ms") / 1_000.0,
     })
 }

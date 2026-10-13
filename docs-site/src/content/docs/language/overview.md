@@ -39,8 +39,12 @@ Before the tour, three sentences that everything else hangs on:
 
 ## A one-screen tour
 
+**Named real-context fragment — `language-overview-1`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
-from finops.domain import Currency
+enum Currency:
+    eur
+    usd
 
 # An algebraic data type: a product (struct) with fields and an invariant.
 struct Money (Mergeable, Semantic):
@@ -55,7 +59,7 @@ struct Money (Mergeable, Semantic):
 enum Escalation:
     none
     notify(channel: str)
-    page(oncall: str, deadline: Duration)
+    page(oncall: str, deadline: duration)
 
 # A trait declares required behavior + provided defaults. No base class.
 trait Mergeable:
@@ -65,6 +69,7 @@ trait Mergeable:
 
 # A bounded generic: works for any T that is Ord; the bound is the obligation.
 def maximum[T: Ord](xs: list[T]) -> T !{}:
+    require len(xs) > 0
     mut best = xs[0]
     for x in xs:
         best = best.max2(x)          # a default method provided by the Ord trait
@@ -72,6 +77,7 @@ def maximum[T: Ord](xs: list[T]) -> T !{}:
 
 # The effect row `!{}` is a proof: this function performs no model calls and no I/O.
 def total(prices: list[Money]) -> Money !{}:
+    require len(prices) > 0
     mut sum = prices[0]
     for p in prices[1:]:
         sum = sum.combine(p)
@@ -164,14 +170,16 @@ dynamic features that break static compilation are gone.
 - **No classes / inheritance / metaclasses / monkey-patching** — traits + ADTs.
 - **No `null`** — `Option[T]` / `Result[T, E]`.
 - **No `try`/`raise`/`finally` unwinding** — typed failures + `expect`/`except` + `with`.
-- **No `assert`** — it is a reserved, rejected token with a fix-it to `ensure`/`check`.
+- **No `assert`** — it is a reserved token; an `assert` statement is a parse error with a fix-it to `ensure`/`check`.
 - **No heterogeneous collections** — `list[T]`, `dict[K, V]`, `set[T]` are homogeneous.
-- **Immutable bindings by default** — `mut` opts into rebinding; aggregates are reference-semantic.
+- **Immutable bindings by default** — `mut` opts into rebinding; aggregates are reference-semantic. `x += 1` is sugar for `x = x + 1`, so it needs `mut x` too.
 - **Checked arithmetic** — overflow and division-by-zero raise, no silent wrap or `NaN`.
 
-Everything that parses must have an effect or fail loudly — Sema's **no silent
-no-ops** ethos. `sema check` flags any directive it does not recognize, so a typo
-never quietly does nothing.
+Sema's **no silent no-ops** ethos requires meaningful execution or a loud
+diagnostic. `sema check <project>` checks name/type resolution, immutable
+rebinding and recognized body directives. Its static coverage is conservative:
+dynamic dispatch, foreign bindings and model availability still need execution
+with the stated prerequisites; a clean check is not proof that every path runs.
 
 :::tip[Verify as you go]
 The syntax on this site is new. Run `sema check <project>` after every edit — it

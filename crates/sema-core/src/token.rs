@@ -122,6 +122,11 @@ pub enum Tok {
     /// consume the text to construct an exact rational (LANGUAGE §5.28), so
     /// the lexer must never be the place where decimal exactness is lost.
     Float(f64, String),
+    /// Quantity literal `250ms` / `1.5s`: a numeric literal immediately
+    /// followed by a registered literal unit symbol (LANGUAGE §5.55). Carries
+    /// the magnitude in that unit and the unit symbol; it means
+    /// `Quantity(magnitude, "unit")`.
+    Quantity(f64, String),
     Str(String),
     /// f"..." / rf"..." — body with escapes resolved (raw form: untouched)
     /// except `{`/`}` interpolation, which the parser splits and sub-parses.
@@ -183,6 +188,14 @@ pub enum Tok {
     Bang,     // !
     Question, // ?
     Ellipsis, // ...
+    // Augmented assignment (statement position only; the parser desugars
+    // `target op= e` to `target = target op e`, LANGUAGE §3.8).
+    PlusAssign,       // +=
+    MinusAssign,      // -=
+    StarAssign,       // *=
+    SlashAssign,      // /=
+    SlashSlashAssign, // //=
+    PercentAssign,    // %=
     /// Unicode mathematical symbol (equation blocks, LANGUAGE §5.28).
     /// Normalized: ∑→Σ, ∏→Π. ≤/≥/≠ lex as LtEq/GtEq/NotEq instead.
     Math(char),

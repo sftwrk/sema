@@ -54,10 +54,16 @@ pub struct EvalCtx {
     /// Functions defined *during* this evaluation (`f(x) := ...` block items).
     /// Shadows `base_funcs` and is never written back, so per-evaluation
     /// definitions cannot leak into the shared program table.
-    pub(crate) funcs: FuncTable,
+    pub(crate) funcs: Rc<FuncTable>,
     /// Top-level program equations, built once and shared by every context
     /// created from the same program (see `with_funcs`).
     pub(crate) base_funcs: Rc<FuncTable>,
+    /// True while evaluating the body of an f64-lane equation (all
+    /// parameters `f64`/`Vec[f64]`, `crate::native`): literals are the
+    /// nearest `f64` and scalar arithmetic/library calls follow IEEE-754.
+    pub(crate) ieee: bool,
+    /// Native backend for kernel-able equation callbacks (`crate::native`).
+    pub(crate) kernels: Option<Rc<dyn crate::native::KernelProvider>>,
 }
 
 pub(crate) type R<T> = Result<T, MathError>;
@@ -65,20 +71,32 @@ pub(crate) type R<T> = Result<T, MathError>;
 /// Name -> callable for top-level equations.
 pub type FuncTable = BTreeMap<String, Rc<FuncVal>>;
 
-/// The mathematical constants every equation scope opens with (§5.28).
+/// The constants every equation scope opens with; resolution shares this table.
+const REAL_CONSTANTS: &[(&str, f64)] = &[
+    ("pi", std::f64::consts::PI),
+    ("π", std::f64::consts::PI),
+    ("e", std::f64::consts::E),
+    ("ℯ", std::f64::consts::E),
+    ("tau", std::f64::consts::TAU),
+    ("τ", std::f64::consts::TAU),
+    ("inf", f64::INFINITY),
+    ("infinity", f64::INFINITY),
+];
+const IMAGINARY_CONSTANTS: &[&str] = &["imaginary_unit", "ⅈ"];
+pub fn is_constant_name(name: &str) -> bool {
+    REAL_CONSTANTS.iter().any(|(key, _)| *key == name) || IMAGINARY_CONSTANTS.contains(&name)
+}
 pub(crate) fn constant_vars() -> BTreeMap<String, MathValue> {
-    let mut vars = BTreeMap::new();
-    vars.insert("pi".into(), MathValue::Num(std::f64::consts::PI));
-    vars.insert("π".into(), MathValue::Num(std::f64::consts::PI));
-    vars.insert("e".into(), MathValue::Num(std::f64::consts::E));
-    vars.insert("ℯ".into(), MathValue::Num(std::f64::consts::E));
-    vars.insert("tau".into(), MathValue::Num(std::f64::consts::TAU));
-    vars.insert("τ".into(), MathValue::Num(std::f64::consts::TAU));
-    vars.insert("inf".into(), MathValue::Num(f64::INFINITY));
-    vars.insert("infinity".into(), MathValue::Num(f64::INFINITY));
-    let imaginary_unit = MathValue::Complex(crate::Complex64::new(0.0, 1.0).expect("i is finite"));
-    vars.insert("imaginary_unit".into(), imaginary_unit.clone());
-    vars.insert("ⅈ".into(), imaginary_unit);
+    let mut vars: BTreeMap<String, MathValue> = REAL_CONSTANTS
+        .iter()
+        .map(|(name, value)| (name.to_string(), MathValue::Num(*value)))
+        .collect();
+    for name in IMAGINARY_CONSTANTS {
+        vars.insert(
+            name.to_string(),
+            MathValue::Complex(crate::Complex64::new(0.0, 1.0).expect("i is finite")),
+        );
+    }
     vars
 }
 
@@ -90,7 +108,20 @@ pub fn func_val(def: &Rc<EquationDef>) -> Rc<FuncVal> {
         param_types: def.params.iter().map(|p| p.ty.clone()).collect(),
         ret: def.ret.clone(),
         body: FuncBody::Block(def.clone()),
+        captures: Rc::new(BTreeMap::new()),
+        scope: None,
     })
+}
+
+pub fn scoped_func_val(
+    def: &Rc<EquationDef>,
+    scope: &Rc<std::cell::OnceCell<Rc<FuncTable>>>,
+) -> Rc<FuncVal> {
+    let mut value = func_val(def);
+    Rc::get_mut(&mut value)
+        .expect("fresh equation callable")
+        .scope = Some(FuncScope::Module(Rc::downgrade(scope)));
+    value
 }
 
 impl EvalCtx {
@@ -103,9 +134,60 @@ impl EvalCtx {
     pub fn with_funcs(base_funcs: Rc<FuncTable>) -> EvalCtx {
         EvalCtx {
             vars: constant_vars(),
-            funcs: FuncTable::new(),
+            funcs: Rc::new(FuncTable::new()),
             base_funcs,
+            ieee: false,
+            kernels: None,
         }
+    }
+
+    /// Install the native backend that callback consumers (`ode`, `dae`,
+    /// `orbit`, `Fix`, `nonlinear_program`, geometry callbacks) use for
+    /// kernel-able f64-lane equations. Results are bit-identical either way.
+    pub fn set_kernel_provider(&mut self, provider: Rc<dyn crate::native::KernelProvider>) {
+        self.kernels = Some(provider);
+    }
+
+    /// The native form of a callback, when a provider is installed and the
+    /// callback is a kernel-able f64-lane equation.
+    pub(crate) fn native_callback(&self, f: &Rc<FuncVal>) -> R<Option<crate::native::NativeFn>> {
+        let Some(provider) = self.kernels.clone() else {
+            return Ok(None);
+        };
+        if crate::native::block_def(f).is_none() || !crate::native::func_is_f64_lane(&f.param_types)
+        {
+            return Ok(None);
+        }
+        provider.native(f, &|name| self.func(name))
+    }
+
+    /// Apply a callback, through its native form when it has one and the
+    /// arguments fit it; otherwise (or without a native form) interpret.
+    pub(crate) fn apply_callback(
+        &mut self,
+        f: &Rc<FuncVal>,
+        native: Option<&crate::native::NativeFn>,
+        args: Vec<MathValue>,
+    ) -> R<MathValue> {
+        if let Some(native) = native {
+            if let Some(result) = crate::native::call_native(f, native.as_ref(), &args) {
+                return result;
+            }
+        }
+        self.apply(f, args)
+    }
+
+    /// Apply a top-level equation definition directly (not by table name), so
+    /// a derived equation (`diff(eq, "x")`) is callable like a declared one.
+    pub fn call_def(&mut self, def: &Rc<EquationDef>, args: Vec<MathValue>) -> R<MathValue> {
+        self.apply(&func_val(def), args)
+    }
+
+    /// Resolve a callee name exactly as an equation call site does
+    /// (block-local definitions, then program equations). Native-kernel
+    /// lowering uses this so inlining resolves the same callee.
+    pub fn resolve(&self, name: &str) -> Option<Rc<FuncVal>> {
+        self.func(name)
     }
 
     /// Resolve a callable: block-local definitions shadow program equations.
@@ -116,13 +198,56 @@ impl EvalCtx {
             .cloned()
     }
 
+    fn function_value(&self, name: &str) -> Option<Rc<FuncVal>> {
+        if let Some(function) = self.funcs.get(name) {
+            let mut value = (**function).clone();
+            value.scope = Some(FuncScope::Local {
+                locals: self.funcs.clone(),
+                program: self.base_funcs.clone(),
+            });
+            Some(Rc::new(value))
+        } else {
+            self.base_funcs.get(name).cloned()
+        }
+    }
+
+    pub(crate) fn enter_function_scope(
+        &mut self,
+        function: &FuncVal,
+    ) -> Option<(Rc<FuncTable>, Rc<FuncTable>)> {
+        let (locals, program) = match &function.scope {
+            Some(FuncScope::Local { locals, program }) => (locals.clone(), program.clone()),
+            _ if matches!(&function.body, FuncBody::Block(_)) => (
+                Rc::new(FuncTable::new()),
+                function
+                    .scope_table()
+                    .unwrap_or_else(|| self.base_funcs.clone()),
+            ),
+            _ => return None,
+        };
+        Some((
+            std::mem::replace(&mut self.funcs, locals),
+            std::mem::replace(&mut self.base_funcs, program),
+        ))
+    }
+
+    pub(crate) fn restore_function_scope(
+        &mut self,
+        previous: Option<(Rc<FuncTable>, Rc<FuncTable>)>,
+    ) {
+        if let Some((locals, program)) = previous {
+            self.funcs = locals;
+            self.base_funcs = program;
+        }
+    }
+
     pub(crate) fn has_func(&self, name: &str) -> bool {
         self.funcs.contains_key(name) || self.base_funcs.contains_key(name)
     }
 
     /// Register a top-level equation as a callable.
     pub fn register(&mut self, def: &Rc<EquationDef>) {
-        self.funcs.insert(def.name.clone(), func_val(def));
+        Rc::make_mut(&mut self.base_funcs).insert(def.name.clone(), func_val(def));
     }
 
     pub fn set_var(&mut self, name: &str, v: MathValue) {
@@ -141,13 +266,24 @@ impl EvalCtx {
                 params: Some(ps),
                 expr,
             } => {
+                let params: Vec<String> = ps.iter().map(|p| p.name.clone()).collect();
+                let mut captures = BTreeMap::new();
+                sema_core::math_ast::visit_names(expr, &params, &mut |name, _, bound, _| {
+                    if !bound {
+                        if let Some(value) = self.vars.get(name) {
+                            captures.insert(name.to_string(), value.clone());
+                        }
+                    }
+                });
                 let f = Rc::new(FuncVal {
-                    params: ps.iter().map(|p| p.name.clone()).collect(),
+                    params,
                     param_types: ps.iter().map(|p| p.ty.clone()).collect(),
                     ret: None,
-                    body: FuncBody::Expr(expr.clone()),
+                    body: FuncBody::Expr(Rc::new(expr.clone())),
+                    captures: Rc::new(captures),
+                    scope: None,
                 });
-                self.funcs.insert(name.clone(), f);
+                Rc::make_mut(&mut self.funcs).insert(name.clone(), f);
                 Ok(ItemOutcome::Bound(name.clone(), MathValue::Bool(true)))
             }
             EqItemKind::Define {
@@ -188,7 +324,7 @@ impl EvalCtx {
                     .into_iter()
                     .next()
                     .expect("native composition operands are unary by construction");
-                return map_scientific_unary(canonical, *kernel, arg);
+                return self.scientific(canonical, *kernel, arg);
             }
             // Right-to-left application. Recursion depth equals the length of
             // the `∘` chain, which is bounded by the source expression.
@@ -211,8 +347,20 @@ impl EvalCtx {
         // bound, sharing the global function table + constants.
         let saved = std::mem::take(&mut self.vars);
         self.vars = constant_vars(); // constants only
+        self.vars.extend(
+            f.captures
+                .iter()
+                .map(|(name, value)| (name.clone(), value.clone())),
+        );
+        let saved_scope = self.enter_function_scope(f);
         for (p, a) in f.params.iter().zip(args.into_iter()) {
             self.vars.insert(p.clone(), a);
+        }
+        // A top-level equation's lane is fixed by its own signature; a local
+        // `g(x) := …` runs in the lane of the equation that calls it.
+        let saved_lane = self.ieee;
+        if let FuncBody::Block(_) = &f.body {
+            self.ieee = crate::native::func_is_f64_lane(&f.param_types);
         }
         let out = (|| match &f.body {
             FuncBody::Expr(e) => self.eval(e),
@@ -236,6 +384,8 @@ impl EvalCtx {
             }
         })();
         self.vars = saved;
+        self.restore_function_scope(saved_scope);
+        self.ieee = saved_lane;
         out.and_then(|value| coerce_equation_annotation(value, f.ret.as_ref(), "return value"))
     }
 
@@ -243,6 +393,11 @@ impl EvalCtx {
 
     pub fn eval(&mut self, e: &MathExpr) -> R<MathValue> {
         match &e.kind {
+            MathKind::Int(_) | MathKind::BigInt(_) | MathKind::Decimal(_) if self.ieee => {
+                crate::native::f64_literal(&e.kind)
+                    .expect("numeric literal kinds have an f64 reading")
+                    .map(MathValue::Num)
+            }
             MathKind::Int(i) => Ok(MathValue::Int(*i)),
             // Oversized integer and decimal literals lower exactly: the only
             // text→number constructors for equations live in `value.rs` and
@@ -259,7 +414,7 @@ impl EvalCtx {
                 .vars
                 .get(n)
                 .cloned()
-                .or_else(|| self.func(n).map(MathValue::Func))
+                .or_else(|| self.function_value(n).map(MathValue::Func))
                 .ok_or_else(|| MathError::Undefined { name: n.clone() }),
             MathKind::List(items) => Ok(MathValue::List(self.eval_all(items)?)),
             MathKind::Tuple(items) => Ok(MathValue::Tuple(self.eval_all(items)?)),
@@ -290,7 +445,10 @@ impl EvalCtx {
             }),
             MathKind::Unary { op, expr } => self.eval_unary(*op, expr),
             MathKind::Binary { op, left, right } => self.eval_binary(*op, left, right),
-            MathKind::Abs(x) => map_scientific_unary("abs", f64::abs, self.eval(x)?),
+            MathKind::Abs(x) => {
+                let value = self.eval(x)?;
+                self.scientific("abs", f64::abs, value)
+            }
             MathKind::Norm { expr, p } => {
                 let v = self.eval(expr)?.as_vector().ok_or(MathError::ShapeError {
                     expected: "vector".into(),
@@ -438,6 +596,22 @@ impl EvalCtx {
         out
     }
 
+    /// A scientific unary kernel at its call site. In the f64 lane a scalar or
+    /// vector input maps through `function` with IEEE semantics (no
+    /// finite-domain check); everywhere else the checked exact-lane rules hold.
+    fn scientific(&self, name: &str, function: fn(f64) -> f64, value: MathValue) -> R<MathValue> {
+        if self.ieee {
+            match value {
+                MathValue::Num(x) => return Ok(MathValue::Num(function(x))),
+                MathValue::Vector(xs) => {
+                    return Ok(MathValue::Vector(xs.into_iter().map(function).collect()))
+                }
+                other => return map_scientific_unary(name, function, other),
+            }
+        }
+        map_scientific_unary(name, function, value)
+    }
+
     fn eval_unary(&mut self, op: MathUnary, e: &MathExpr) -> R<MathValue> {
         match op {
             MathUnary::Neg => {
@@ -463,8 +637,14 @@ impl EvalCtx {
                 }
             }
             MathUnary::Not => Ok(MathValue::Truth(explicit_truth(&self.eval(e)?)?.not())),
-            MathUnary::Sqrt => map_scientific_unary("sqrt", f64::sqrt, self.eval(e)?),
-            MathUnary::Cbrt => map_scientific_unary("cbrt", f64::cbrt, self.eval(e)?),
+            MathUnary::Sqrt => {
+                let value = self.eval(e)?;
+                self.scientific("sqrt", f64::sqrt, value)
+            }
+            MathUnary::Cbrt => {
+                let value = self.eval(e)?;
+                self.scientific("cbrt", f64::cbrt, value)
+            }
         }
     }
 
@@ -579,6 +759,8 @@ impl EvalCtx {
             param_types: inner.param_types.clone(),
             ret: outer.ret.clone(),
             body: FuncBody::Compose { outer, inner },
+            captures: Rc::new(BTreeMap::new()),
+            scope: None,
         })))
     }
 
@@ -600,6 +782,8 @@ impl EvalCtx {
                         param_types: vec![None],
                         ret: None,
                         body: FuncBody::Native { canonical, kernel },
+                        captures: Rc::new(BTreeMap::new()),
+                        scope: None,
                     }));
                 }
             }
@@ -710,9 +894,13 @@ impl EvalCtx {
                 return Ok(Some(MathValue::Sym(Rc::new(res))));
             }
         }
-        // Scalar op Scalar in the approximate lane (any float operand).
+        // Scalar op Scalar in the approximate lane (any float operand). In the
+        // f64 lane `/` is IEEE division (x/0 = ±inf, 0/0 = NaN); `//` and `%`
+        // keep Python's ZeroDivisionError semantics in both lanes.
+        let zero_division_checked =
+            |op: MathBin| matches!(op, FloorDiv | Mod) || (op == Div && !self.ieee);
         if let (Some(a), Some(b)) = (l.as_f64(), r.as_f64()) {
-            if matches!(op, Div | FloorDiv | Mod) && b == 0.0 {
+            if zero_division_checked(op) && b == 0.0 {
                 return Err(MathError::DomainError {
                     msg: "division by zero".into(),
                 });
@@ -724,7 +912,7 @@ impl EvalCtx {
                 Div => a / b,
                 FloorDiv => crate::python_float_divmod(a, b).0,
                 Mod => crate::python_float_divmod(a, b).1,
-                Pow => a.powf(b),
+                Pow => crate::native::F64_POW(a, b),
                 _ => return Ok(None),
             };
             return Ok(Some(MathValue::Num(val)));
@@ -734,7 +922,7 @@ impl EvalCtx {
         // Scalar/vector broadcasting. Division-family zero checks are shared
         // with ordinary tensor semantics.
         if let (Some(s), Some(v)) = (l.as_f64(), &rv) {
-            if matches!(op, Div | FloorDiv | Mod) && v.iter().any(|value| *value == 0.0) {
+            if zero_division_checked(op) && v.iter().any(|value| *value == 0.0) {
                 return Err(MathError::DomainError {
                     msg: "vector division by zero".into(),
                 });
@@ -756,7 +944,7 @@ impl EvalCtx {
             }
         }
         if let (Some(v), Some(s)) = (&lv, r.as_f64()) {
-            if matches!(op, Div | FloorDiv | Mod) && s == 0.0 {
+            if zero_division_checked(op) && s == 0.0 {
                 return Err(MathError::DomainError {
                     msg: "vector division by zero".into(),
                 });
@@ -784,7 +972,7 @@ impl EvalCtx {
                     Add => Some(|x, y| x + y),
                     Sub => Some(|x, y| x - y),
                     Hadamard => Some(|x, y| x * y),
-                    Div if b.iter().all(|value| *value != 0.0) => Some(|x, y| x / y),
+                    Div if self.ieee || b.iter().all(|value| *value != 0.0) => Some(|x, y| x / y),
                     FloorDiv if b.iter().all(|value| *value != 0.0) => {
                         Some(|x, y| crate::python_float_divmod(x, y).0)
                     }
@@ -1101,7 +1289,8 @@ impl EvalCtx {
             if args.len() != 1 {
                 return Err(unary_arity_error(name, args.len()));
             }
-            return map_scientific_unary(canonical, function, self.eval(&args[0])?);
+            let value = self.eval(&args[0])?;
+            return self.scientific(canonical, function, value);
         }
         if name == "norm" && !matches!(args.len(), 1 | 2) {
             return Err(MathError::ShapeError {
@@ -1400,8 +1589,16 @@ impl EvalCtx {
             "real_part" | "Re" => equation_real_part(&a[0]),
             "imag_part" | "Im" => equation_imag_part(&a[0]),
             "polar" => equation_polar(&a[0]),
-            "atan2" => equation_real_binary("atan2", f64::atan2, &a),
-            "hypot" => equation_real_binary("hypot", f64::hypot, &a),
+            "atan2" if self.ieee && all_num(&a) => Ok(MathValue::Num(crate::native::F64_ATAN2(
+                num(&a[0]),
+                num(&a[1]),
+            ))),
+            "hypot" if self.ieee && all_num(&a) => Ok(MathValue::Num(crate::native::F64_HYPOT(
+                num(&a[0]),
+                num(&a[1]),
+            ))),
+            "atan2" => equation_real_binary("atan2", crate::native::F64_ATAN2, &a),
+            "hypot" => equation_real_binary("hypot", crate::native::F64_HYPOT, &a),
             "supremum" | "sup" => Ok(MathValue::Num(fold_args(&a, f64::max)?)),
             "infimum" | "inf" => Ok(MathValue::Num(fold_args(&a, f64::min)?)),
             "greater" => Ok(MathValue::Bool(
@@ -1418,8 +1615,20 @@ impl EvalCtx {
                     expected: "two compatible numeric operands for mod".into(),
                     got: format!("{} and {}", a[0].type_name(), a[1].type_name()),
                 }),
-            "min" => Ok(MathValue::Num(fold_args(&a, f64::min)?)),
-            "max" => Ok(MathValue::Num(fold_args(&a, f64::max)?)),
+            // f64 lane: IEEE minNum/maxNum left fold over scalar arguments and
+            // IEEE rounding to an f64 (NaN/inf propagate, no exact detour).
+            "min" if self.ieee && all_num(&a) => {
+                Ok(MathValue::Num(ieee_fold(&a, crate::native::F64_MIN)))
+            }
+            "max" if self.ieee && all_num(&a) => {
+                Ok(MathValue::Num(ieee_fold(&a, crate::native::F64_MAX)))
+            }
+            "min" => Ok(MathValue::Num(fold_args(&a, crate::native::F64_MIN)?)),
+            "max" => Ok(MathValue::Num(fold_args(&a, crate::native::F64_MAX)?)),
+            "floor" if self.ieee && all_num(&a) => Ok(MathValue::Num(num(&a[0]).floor())),
+            "ceil" if self.ieee && all_num(&a) => Ok(MathValue::Num(num(&a[0]).ceil())),
+            "round" if self.ieee && all_num(&a) => Ok(MathValue::Num(num(&a[0]).round_ties_even())),
+            "trunc" if self.ieee && all_num(&a) => Ok(MathValue::Num(num(&a[0]).trunc())),
             "floor" => exact_rounding("floor", RoundMode::Floor, &a),
             "ceil" => exact_rounding("ceil", RoundMode::Ceil, &a),
             "round" => exact_rounding("round", RoundMode::HalfEven, &a),
@@ -2092,6 +2301,16 @@ impl EvalCtx {
             "expand" => {
                 symbolic_result(as_sym(&a[0])?.expand()).map(|value| MathValue::Sym(Rc::new(value)))
             }
+            // `diff(eq, "x")` on an f64-lane equation: the derivative is a new
+            // equation with the same signature (§5.28 "Native kernels").
+            "diff" | "partial" if a.len() == 2 && matches!(a[0], MathValue::Func(_)) => {
+                let MathValue::Func(f) = &a[0] else {
+                    unreachable!("guarded by the arm pattern")
+                };
+                let variable = sym_var(&a[1]);
+                let def = crate::derive::derive_equation(f, &variable, &|name| self.func(name))?;
+                Ok(MathValue::Func(func_val(&def)))
+            }
             "diff" | "partial" if a.len() >= 2 => {
                 symbolic_result(as_sym(&a[0])?.diff(&sym_var(&a[1])))
                     .map(|value| MathValue::Sym(Rc::new(value)))
@@ -2184,7 +2403,7 @@ impl From<crate::CalcError> for MathError {
 
 /// Canonical equation scientific-unary name and its numeric kernel. Aliases
 /// share one symbolic spelling so evaluation, AD, and rendered forms agree.
-pub(crate) fn scientific_unary(name: &str) -> Option<(&'static str, fn(f64) -> f64)> {
+pub fn scientific_unary(name: &str) -> Option<(&'static str, fn(f64) -> f64)> {
     Some(match name {
         "sin" => ("sin", f64::sin),
         "cos" => ("cos", f64::cos),
@@ -2461,7 +2680,7 @@ fn symbolic_result(result: Result<crate::symbolic::Sym, String>) -> R<crate::sym
     result.map_err(|msg| MathError::DomainError { msg })
 }
 
-fn coerce_equation_annotation(
+pub(crate) fn coerce_equation_annotation(
     value: MathValue,
     annotation: Option<&sema_core::ast::Type>,
     position: &str,
@@ -3231,6 +3450,26 @@ fn explicit_truth(v: &MathValue) -> R<crate::MathTruth> {
             got: other.type_name().into(),
         }),
     }
+}
+
+/// Every argument is a plain f64 scalar (the f64-lane fast forms).
+fn all_num(a: &[MathValue]) -> bool {
+    !a.is_empty() && a.iter().all(|value| matches!(value, MathValue::Num(_)))
+}
+
+fn num(value: &MathValue) -> f64 {
+    match value {
+        MathValue::Num(x) => *x,
+        _ => unreachable!("guarded by all_num"),
+    }
+}
+
+/// Left fold in argument order — the order a native kernel uses too.
+fn ieee_fold(a: &[MathValue], function: fn(f64, f64) -> f64) -> f64 {
+    a.iter()
+        .map(num)
+        .reduce(function)
+        .expect("guarded by all_num")
 }
 
 fn fold_args(a: &[MathValue], function: fn(f64, f64) -> f64) -> R<f64> {

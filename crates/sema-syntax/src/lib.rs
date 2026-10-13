@@ -18,12 +18,17 @@
 //! and a vocabulary crate that could not name a source location would push every
 //! consumer into a generic span parameter for no gain.
 
+pub mod budget;
+pub mod collector;
 pub mod directive;
 pub mod effect;
 pub mod membrane;
 pub mod span;
 pub mod suite;
+pub mod units;
 
+pub use budget::{BudgetKey, BudgetSite};
+pub use collector::{CollectorMode, CollectorSpec, Retention};
 pub use directive::{Directive, DirectiveHandling};
 pub use effect::EffectRow;
 pub use membrane::Membrane;

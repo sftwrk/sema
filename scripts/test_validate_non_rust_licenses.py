@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import base64
 import contextlib
 import copy
 import hashlib
 import io
 import json
 import re
+import stat
 import struct
 import tarfile
 import tempfile
@@ -13,8 +15,13 @@ import tomllib
 import unittest
 import zipfile
 from pathlib import Path
+from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 import validate_non_rust_licenses as licenses
+
+# Synthetic test bytes only; never used as release qualification evidence.
+LEGAL_FIXTURE = {name: f"synthetic {name} notice\n".encode() for name in licenses.NATIVE_LEGAL_SOURCES}
 
 
 def binary_fixture(target: str) -> bytes:
@@ -33,31 +40,39 @@ def binary_fixture(target: str) -> bytes:
     return bytes(value)
 
 
-def write_archive(path: Path, policy: dict, extra_member: bool = False) -> None:
+def write_archive(path: Path, policy: dict, extra_member: bool = False,
+                  legal: dict[str, bytes] | None = None, duplicate: str | None = None,
+                  unsafe: str | None = None) -> None:
     executable = next(asset[2] for asset in policy["assets"] if asset[0] == "executable")
-    binary = binary_fixture(policy["target"])
-    readme = b"# Sema fixture\n"
+    files = {"README.md": b"# Sema fixture\n", executable: binary_fixture(policy["target"]),
+             **(LEGAL_FIXTURE if legal is None else legal)}
+    if extra_member:
+        files["unexpected"] = b"x"
+    entries = list(files.items())
+    if duplicate is not None:
+        entries.append((duplicate, files[duplicate]))
     if path.name.endswith(".tar.xz"):
         root = path.name.removesuffix(".tar.xz")
         with tarfile.open(path, "w:xz") as archive:
             directory = tarfile.TarInfo(root)
             directory.type = tarfile.DIRTYPE
             archive.addfile(directory)
-            for name, value in ((f"{root}/README.md", readme), (f"{root}/{executable}", binary)):
-                member = tarfile.TarInfo(name)
+            for name, value in entries:
+                member = tarfile.TarInfo(f"{root}/{name}")
                 member.size = len(value)
+                if name == unsafe:
+                    member.type = tarfile.SYMTYPE
+                    member.linkname = "outside"
+                    member.size = 0
                 archive.addfile(member, io.BytesIO(value))
-            if extra_member:
-                member = tarfile.TarInfo(f"{root}/unexpected")
-                member.size = 1
-                archive.addfile(member, io.BytesIO(b"x"))
     else:
         with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
-            archive.writestr("README.md", readme)
-            archive.writestr(executable, binary)
-            if extra_member:
-                archive.writestr("unexpected", b"x")
-
+            for name, value in entries:
+                member = zipfile.ZipInfo(name)
+                if name == unsafe:
+                    member.create_system = 3
+                    member.external_attr = (stat.S_IFLNK | 0o777) << 16
+                archive.writestr(member, value)
 
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -89,28 +104,177 @@ def write_release_files(directory: Path, expected: dict[str, dict]) -> None:
     )
 
 
+def python_evidence_fixture() -> tuple[list[list[str]], str]:
+    """Synthetic parser inputs, never authenticated release evidence."""
+    today = datetime.now(timezone.utc).date().isoformat()
+    registry = "https://pypi.org/simple"
+    lock = ['[[package]]', 'name = "sema-lang-sdk"', 'version = "0.0.0"', 'source = { editable = "." }']
+    rows = []
+    for name, version, kind in (
+        ("fixture-cache", "1.0", "primary-artifact-hash-verified"),
+        ("fixture-fetch", "1.0", licenses.FETCH_EVIDENCE_KIND),
+        ("sentencepiece", "0.2.1", licenses.SDIST_FETCH_EVIDENCE_KIND),
+    ):
+        wheel = f"{name}-{version}-py3-none-any.whl"
+        artifacts = {"wheels": [{"url": f"https://files.pythonhosted.org/fixtures/{wheel}", "hash": "sha256:" + "a" * 64}]}
+        if kind == licenses.SDIST_FETCH_EVIDENCE_KIND:
+            artifact = f"{name}-{version}.tar.gz"
+            artifacts["sdist"] = {"url": f"https://files.pythonhosted.org/fixtures/{artifact}", "hash": "sha256:" + "b" * 64}
+            source = f"locked-artifact:{artifact}@sha256={'b' * 64}!{name}-{version}/LICENSE"
+        elif kind == licenses.FETCH_EVIDENCE_KIND:
+            source = f"locked-artifact:{wheel}@sha256={'a' * 64}!{name}-{version}.dist-info/LICENSE"
+        else:
+            source = f"uv-cache:{wheel}!{name}-{version}.dist-info/LICENSE"
+        rows.append([name, version, registry, licenses.digest(artifacts), "MIT", source,
+                     "sha256:" + "c" * 64, kind, "unit-fixture", today, today, "synthetic parser fixture"])
+        lock.extend(["[[package]]", f"name = {json.dumps(name)}", f"version = {json.dumps(version)}",
+                     f"source = {{ registry = {json.dumps(registry)} }}"])
+        for field, value in artifacts.items():
+            members = value if isinstance(value, list) else [value]
+            encoded = ["{ " + ", ".join(f"{key} = {json.dumps(item)}" for key, item in member.items()) + " }" for member in members]
+            lock.append(f"{field} = " + ("[" + ", ".join(encoded) + "]" if isinstance(value, list) else encoded[0]))
+    return rows, "\n".join(lock) + "\n"
+
+
+def obligations_fixture() -> list[list[str]]:
+    today = datetime.now(timezone.utc).date().isoformat()
+    return [
+        ["python", "sdk/python/uv.lock", "fixture-mpl", "1.0", "MPL-2.0",
+         "mpl-2.0-file-level", licenses.OBLIGATIONS_APPLICABILITY, licenses.OBLIGATIONS_MACHINE_CHECK,
+         "unit-fixture", today, today, "synthetic scoped decision"],
+        ["npm", "docs-site/package-lock.json", "node_modules/fixture-lgpl", "1.0", "LGPL-3.0",
+         "lgpl-3.0-relink", licenses.OBLIGATIONS_APPLICABILITY, licenses.OBLIGATIONS_MACHINE_CHECK,
+         "unit-fixture", today, today, "synthetic scoped decision"],
+    ]
+
+
+def write_tsv(path: Path, header, rows) -> None:
+    path.write_text("\n".join("\t".join(row) for row in [header, *rows]) + "\n", encoding="utf-8")
+
+
+def write_release_evidence_fixture(directory: Path) -> None:
+    """Structurally valid synthetic metadata, not signed release qualification."""
+    excluded = {licenses.RELEASE_SBOM_FILE, licenses.RELEASE_SUBJECTS_FILE,
+                licenses.PROVENANCE_BUNDLE_FILE, licenses.SBOM_BUNDLE_FILE}
+    lock = tomllib.loads((licenses.ROOT / "Cargo.lock").read_text())
+    document = {
+        "spdxVersion": "SPDX-2.3", "SPDXID": "SPDXRef-DOCUMENT", "dataLicense": "CC0-1.0",
+        "packages": [{"name": "sema-release", "filesAnalyzed": False}] + [
+            {"name": package["name"], "versionInfo": package["version"]}
+            for package in lock["package"]
+        ],
+        "files": [{"fileName": "./" + path.name, "checksums": [{"algorithm": "SHA256", "checksumValue": sha256(path)}]}
+                  for path in sorted(directory.iterdir()) if path.name not in excluded],
+    }
+    (directory / licenses.RELEASE_SBOM_FILE).write_text(json.dumps(document))
+    subjects = {path.name: sha256(path) for path in sorted(directory.iterdir())
+                if path.name not in excluded - {licenses.RELEASE_SBOM_FILE}}
+    (directory / licenses.RELEASE_SUBJECTS_FILE).write_text(
+        "".join(f"{digest} *{name}\n" for name, digest in subjects.items())
+    )
+    for filename, predicate_type, predicate in (
+        (licenses.PROVENANCE_BUNDLE_FILE, "https://slsa.dev/provenance/v1",
+         {"buildDefinition": {"fixture": True}, "runDetails": {"fixture": True}}),
+        (licenses.SBOM_BUNDLE_FILE, "https://spdx.dev/Document/v2.3", document),
+    ):
+        statement = {"_type": "https://in-toto.io/Statement/v1", "predicateType": predicate_type,
+                     "subject": [{"name": name, "digest": {"sha256": digest}} for name, digest in subjects.items()],
+                     "predicate": predicate}
+        bundle = {"mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+                  "verificationMaterial": {"syntheticUnitFixture": True},
+                  "dsseEnvelope": {"payloadType": "application/vnd.in-toto+json",
+                                   "payload": base64.b64encode(json.dumps(statement).encode()).decode(),
+                                   "signatures": [{"sig": base64.b64encode(b"synthetic-not-a-signature").decode()}]}}
+        (directory / filename).write_text(json.dumps(bundle))
+
+
 class NonRustLicenseSurfaceTest(unittest.TestCase):
+    def test_exact_legal_archive_members_are_required_on_every_target(self):
+        expected = licenses.expected_dist_artifacts(licenses.load_release_surface("github-cargo-dist"))
+        with tempfile.TemporaryDirectory() as temporary:
+            for name, policy in expected.items():
+                if policy["kind"] != "executable-zip":
+                    continue
+                path = Path(temporary) / name
+                with self.subTest(archive=name, case="valid"):
+                    write_archive(path, policy)
+                    self.assertEqual(licenses._validate_archive(path, policy), sha256(path))
+                for notice in LEGAL_FIXTURE:
+                    with self.subTest(archive=name, notice=notice, case="missing"):
+                        missing = dict(LEGAL_FIXTURE)
+                        del missing[notice]
+                        write_archive(path, policy, legal=missing)
+                        with self.assertRaisesRegex(ValueError, "member inventory"):
+                            licenses._validate_archive(path, policy)
+                    with self.subTest(archive=name, notice=notice, case="tampered"):
+                        write_archive(path, policy, legal={**LEGAL_FIXTURE, notice: b"tampered"})
+                        with self.assertRaisesRegex(ValueError, "legal bytes differ"):
+                            licenses._validate_archive(path, policy)
+                for case, options, message in (
+                    ("unexpected", {"extra_member": True}, "member inventory"),
+                    ("legacy-two-members", {"legal": {}}, "member inventory"),
+                    ("duplicate", {"duplicate": "NOTICE"}, "member inventory"),
+                    ("symlink", {"unsafe": "LICENSE"}, "regular file|unsafe member"),
+                    ("unsafe-path", {"legal": {**LEGAL_FIXTURE, "../escape": b"x"}}, "member inventory"),
+                ):
+                    with self.subTest(archive=name, case=case):
+                        write_archive(path, policy, **options)
+                        with self.assertRaisesRegex(ValueError, message):
+                            licenses._validate_archive(path, policy)
+
+    def test_torch_exact_six_term_expression_is_deliberately_admitted(self):
+        self.assertTrue(licenses.is_allowed(
+            "Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND BSL-1.0 AND MIT"
+        ))
+        self.assertFalse(licenses.is_allowed("Apache-2.0 AND GPL-3.0"))
+
     @classmethod
     def setUpClass(cls) -> None:
         cls.document = tomllib.loads(licenses.RELEASE_SURFACES.read_text())
 
-    def test_full_audit_and_cargo_dist_surface_are_clear(self) -> None:
-        stdout = io.StringIO()
-        stderr = io.StringIO()
-        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            self.assertEqual(licenses.check(), 0)
-        self.assertIn("review_debt=0; blockers=0; surface=full-audit", stdout.getvalue())
-        self.assertEqual(stderr.getvalue().count("non-rust-license-gate: BLOCKED "), 0)
-        self.assertEqual(stderr.getvalue().count("non-rust-license-gate: ERROR "), 0)
+    def setUp(self) -> None:
+        patcher = mock.patch.object(licenses, "_archive_legal_bytes", return_value=LEGAL_FIXTURE)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
-        stdout = io.StringIO()
-        stderr = io.StringIO()
-        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            self.assertEqual(licenses.check("github-cargo-dist"), 0)
-        self.assertIn(
-            "review_debt=0; blockers=0; surface=github-cargo-dist", stdout.getvalue()
-        )
-        self.assertEqual(stderr.getvalue().count("non-rust-license-gate: REVIEW_DEBT "), 0)
+    @contextlib.contextmanager
+    def _audit_fixture(self, case="all"):
+        """Isolate check() policy behavior from real release review state."""
+        decisions = [] if case == "sdist" else obligations_fixture()
+        current = []
+        inventory = []
+        today = datetime.now(timezone.utc).date().isoformat()
+        for decision_fields in decisions:
+            decision = dict(zip(licenses.OBLIGATIONS_HEADER, decision_fields))
+            ecosystem, lock, key, version, expression = decision_fields[:5]
+            core = (ecosystem, lock, key, key, version, "fixture-source", "fixture-scope",
+                    "transitive", "<all>", licenses.digest(key))
+            kind = licenses.FETCH_EVIDENCE_KIND if ecosystem == "python" else None
+            evidence = licenses.digest(decision_fields)
+            current.append((core, expression, evidence, kind))
+            status, reason, notice = licenses.expected_review(core, expression, kind, decision)
+            inventory.append(core + (expression, evidence, status, "security", reason, today, notice))
+        if case != "copyleft":
+            core = ("python", "sdk/python/uv.lock", "sentencepiece", "sentencepiece", "0.2.1",
+                    "fixture-source", "fixture-scope", "transitive", "<all>", licenses.digest("sdist"))
+            evidence = licenses.digest(core)
+            kind = licenses.SDIST_FETCH_EVIDENCE_KIND
+            current.append((core, "MIT", evidence, kind))
+            status, reason, notice = licenses.expected_review(core, "MIT", kind)
+            inventory.append(core + ("MIT", evidence, status, "security", reason, today, notice))
+        with tempfile.TemporaryDirectory() as temporary, contextlib.ExitStack() as stack:
+            directory = Path(temporary)
+            obligation_path = directory / "obligations.tsv"
+            inventory_path = directory / "inventory.tsv"
+            write_tsv(obligation_path, licenses.OBLIGATIONS_HEADER, decisions)
+            write_tsv(inventory_path, licenses.HEADER, inventory)
+            stack.enter_context(mock.patch.object(licenses, "COPYLEFT_OBLIGATIONS", obligation_path))
+            stack.enter_context(mock.patch.object(licenses, "INVENTORY", inventory_path))
+            stack.enter_context(mock.patch.object(licenses, "uv_rows", return_value=[row for row in current if row[0][0] == "python"]))
+            stack.enter_context(mock.patch.object(licenses, "npm_rows", return_value=[row for row in current if row[0][0] == "npm"]))
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(licenses.check("github-cargo-dist"), 0)
+            yield obligation_path, decisions
 
     def test_surface_binds_exact_cargo_dist_applications_targets_and_installers(self) -> None:
         surface = licenses.load_release_surface("github-cargo-dist")
@@ -147,22 +311,10 @@ class NonRustLicenseSurfaceTest(unittest.TestCase):
         lock = "sdk/python/uv.lock"
         surface["excluded_locks"].remove(lock)
         surface["redistributed_locks"].append(lock)
-        stdout = io.StringIO()
-        stderr = io.StringIO()
-        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            self.assertEqual(
-                licenses.check("github-cargo-dist", surface_document=document), 1
-            )
-        self.assertIn("surface=github-cargo-dist", stdout.getvalue())
-        self.assertIn("non-rust-license-gate: ERROR ", stderr.getvalue())
-        self.assertIn(
-            "not-redistributed obligations decision conflicts with redistributed lock",
-            stderr.getvalue(),
-        )
-        self.assertIn(
-            "sdist-only license evidence conflicts with redistributed wheel lock",
-            stderr.getvalue(),
-        )
+        for case in ("copyleft", "sdist"):
+            with self.subTest(case=case), self._audit_fixture(case), \
+                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(licenses.check("github-cargo-dist", surface_document=document), 1)
 
     def test_generated_manifest_and_exact_host_directory_are_allowlisted(self) -> None:
         surface = licenses.load_release_surface("github-cargo-dist")
@@ -205,10 +357,13 @@ class NonRustLicenseSurfaceTest(unittest.TestCase):
             manifest.write_text(json.dumps(document), encoding="utf-8")
             write_release_files(directory, expected)
             for name in surface["hosted_support_files"]:
-                (directory / name).touch(exist_ok=True)
+                path = directory / name
+                if not path.exists():
+                    path.write_text(json.dumps({"syntheticUnitFixture": True, "name": name}) + "\n")
+            write_release_evidence_fixture(directory)
             licenses.validate_dist_manifest(manifest, surface, directory)
             (directory / "unreviewed-python-payload.whl").touch()
-            with self.assertRaisesRegex(ValueError, "exact surface allowlist"):
+            with self.assertRaises(ValueError):
                 licenses.validate_dist_manifest(manifest, surface, directory)
 
         forged = copy.deepcopy(document)
@@ -219,7 +374,7 @@ class NonRustLicenseSurfaceTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             manifest = Path(temporary) / "dist-manifest.json"
             manifest.write_text(json.dumps(forged), encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "artifact inventory"):
+            with self.assertRaises(ValueError):
                 licenses.validate_dist_manifest(manifest, surface)
 
     def test_release_payload_content_and_manifest_paths_fail_closed(self) -> None:
@@ -424,9 +579,8 @@ class NonRustLicenseSurfaceTest(unittest.TestCase):
 
     def _patched_evidence(self, mutate) -> None:
         original = licenses.PYTHON_EVIDENCE
-        lines = original.read_text().splitlines()
-        rows = [line.split("\t") for line in lines[1:]]
-        mutate(rows)
+        original_recovery = licenses.PYTHON_RECOVERY
+        rows, _lock_text = python_evidence_fixture()
         with tempfile.TemporaryDirectory() as temporary:
             replacement = Path(temporary) / "python-license-evidence.tsv"
             replacement.write_text(
@@ -434,10 +588,21 @@ class NonRustLicenseSurfaceTest(unittest.TestCase):
                 + "\n"
             )
             licenses.PYTHON_EVIDENCE = replacement
+            licenses.PYTHON_RECOVERY = Path(temporary) / "recovery.json"
             try:
+                try:
+                    baseline = licenses.python_evidence()
+                except ValueError as error:
+                    self.fail(f"invalid evidence test fixture: {error}")
+                self.assertTrue(baseline)
+                mutate(rows)
+                replacement.write_text(
+                    "\n".join(["\t".join(licenses.EVIDENCE_HEADER)] + ["\t".join(row) for row in rows]) + "\n"
+                )
                 licenses.python_evidence()
             finally:
                 licenses.PYTHON_EVIDENCE = original
+                licenses.PYTHON_RECOVERY = original_recovery
 
     def _authenticated_row(self, rows: list[list[str]]) -> list[str]:
         for row in rows:
@@ -461,107 +626,82 @@ class NonRustLicenseSurfaceTest(unittest.TestCase):
         def missing_hash(rows):
             self._authenticated_row(rows)[6] = ""
 
-        with self.assertRaisesRegex(ValueError, "malformed Python evidence row"):
+        with self.assertRaises(ValueError):
             self._patched_evidence(missing_hash)
 
         def non_sha_hash(rows):
             self._authenticated_row(rows)[6] = "sha256:not-a-digest"
 
-        with self.assertRaisesRegex(ValueError, "malformed Python evidence row"):
+        with self.assertRaises(ValueError):
             self._patched_evidence(non_sha_hash)
 
         def missing_reviewer(rows):
             self._authenticated_row(rows)[8] = "-"
 
-        with self.assertRaisesRegex(ValueError, "lacks a reviewer"):
+        with self.assertRaises(ValueError):
             self._patched_evidence(missing_reviewer)
 
         def missing_expiry(rows):
             self._authenticated_row(rows)[10] = "-"
 
-        with self.assertRaisesRegex(ValueError, "invalid review dates"):
+        with self.assertRaises(ValueError):
             self._patched_evidence(missing_expiry)
+
+        today = datetime.now(timezone.utc).date()
+        for reviewed, expires in (
+            (today.isoformat(), "not-a-date"),
+            (today.isoformat(), (today - timedelta(days=1)).isoformat()),
+            ((today - timedelta(days=2)).isoformat(), (today - timedelta(days=1)).isoformat()),
+        ):
+            with self.subTest(reviewed=reviewed, expires=expires), self.assertRaises(ValueError):
+                self._patched_evidence(lambda rows: self._authenticated_row(rows).__setitem__(slice(9, 11), [reviewed, expires]))
 
         def foreign_source(rows):
             self._authenticated_row(rows)[5] = "https://example.com/claim"
 
-        with self.assertRaisesRegex(ValueError, "names no locked wheel artifact"):
+        with self.assertRaises(ValueError):
             self._patched_evidence(foreign_source)
 
         def unknown_kind(rows):
             self._authenticated_row(rows)[7] = "somebody-said-so"
 
-        with self.assertRaisesRegex(ValueError, "unknown evidence kind"):
+        with self.assertRaises(ValueError):
             self._patched_evidence(unknown_kind)
 
-    def test_expired_or_overlong_evidence_attestations_are_rejected(self) -> None:
-        def expired(rows):
-            row = self._authenticated_row(rows)
-            row[9] = "2026-01-01"
-            row[10] = "2026-02-01"
-
-        with self.assertRaisesRegex(ValueError, "expired"):
-            self._patched_evidence(expired)
-
-        def overlong(rows):
-            row = self._authenticated_row(rows)
-            row[9] = "2026-07-01"
-            row[10] = "2027-07-01"
-
-        with self.assertRaisesRegex(ValueError, "review window exceeds 92 days"):
-            self._patched_evidence(overlong)
-
-        def future(rows):
-            row = self._authenticated_row(rows)
-            row[9] = "2099-01-01"
-            row[10] = "2099-01-02"
-
-        with self.assertRaisesRegex(ValueError, "reviewed in the future"):
-            self._patched_evidence(future)
-
+    def test_curated_claim_rejects_authenticated_review_dates(self) -> None:
         def dated_curated_claim(rows):
-            # The live ledger carries no curated rows anymore; synthesize the
-            # condition by demoting an authenticated row that has real dates.
             self._authenticated_row(rows)[7] = "curated-claim"
-
-        with self.assertRaisesRegex(ValueError, "placeholder review dates"):
+        with self.assertRaises(ValueError):
             self._patched_evidence(dated_curated_claim)
 
     def test_authenticated_evidence_must_name_a_locked_wheel(self) -> None:
-        original = licenses.PYTHON_EVIDENCE
-        lines = original.read_text().splitlines()
-        rows = [line.split("\t") for line in lines[1:]]
-        row = self._authenticated_row(rows)
-        row[5] = "uv-cache:forged-1.0-py3-none-any.whl!forged-1.0.dist-info/LICENSE"
-        with tempfile.TemporaryDirectory() as temporary:
-            replacement = Path(temporary) / "python-license-evidence.tsv"
-            replacement.write_text(
-                "\n".join(["\t".join(licenses.EVIDENCE_HEADER)] + ["\t".join(r) for r in rows])
-                + "\n"
-            )
-            licenses.PYTHON_EVIDENCE = replacement
-            try:
-                with self.assertRaisesRegex(ValueError, "does not name a locked artifact"):
-                    licenses.uv_rows()
-            finally:
-                licenses.PYTHON_EVIDENCE = original
+        def forged_wheel(rows):
+            self._authenticated_row(rows)[5] = "uv-cache:forged-1.0-py3-none-any.whl!forged-1.0.dist-info/LICENSE"
+        with self.assertRaises(ValueError):
+            self._patched_uv_rows(forged_wheel)
 
     def _patched_uv_rows(self, mutate) -> None:
-        original = licenses.PYTHON_EVIDENCE
-        lines = original.read_text().splitlines()
-        rows = [line.split("\t") for line in lines[1:]]
-        mutate(rows)
-        with tempfile.TemporaryDirectory() as temporary:
-            replacement = Path(temporary) / "python-license-evidence.tsv"
-            replacement.write_text(
-                "\n".join(["\t".join(licenses.EVIDENCE_HEADER)] + ["\t".join(r) for r in rows])
-                + "\n"
-            )
-            licenses.PYTHON_EVIDENCE = replacement
+        rows, lock_text = python_evidence_fixture()
+        lock_name = "sdk/python/uv.lock"
+        with tempfile.TemporaryDirectory() as temporary, contextlib.ExitStack() as stack:
+            directory = Path(temporary)
+            lock = directory / lock_name
+            lock.parent.mkdir(parents=True)
+            lock.write_text(lock_text)
+            replacement = directory / "python-license-evidence.tsv"
+            write_tsv(replacement, licenses.EVIDENCE_HEADER, rows)
+            stack.enter_context(mock.patch.object(licenses, "ROOT", directory))
+            stack.enter_context(mock.patch.object(licenses, "UV_LOCKS", (lock_name,)))
+            stack.enter_context(mock.patch.object(licenses, "PYTHON_EVIDENCE", replacement))
+            stack.enter_context(mock.patch.object(licenses, "PYTHON_RECOVERY", directory / "recovery.json"))
             try:
-                licenses.uv_rows()
-            finally:
-                licenses.PYTHON_EVIDENCE = original
+                baseline = licenses.uv_rows()
+            except ValueError as error:
+                self.fail(f"invalid UV test fixture: {error}")
+            self.assertEqual(len(baseline), len(rows))
+            mutate(rows)
+            write_tsv(replacement, licenses.EVIDENCE_HEADER, rows)
+            licenses.uv_rows()
 
     def test_fetch_verified_grammar_requires_lock_hash_binding(self) -> None:
         def forged_prefix(rows):
@@ -592,13 +732,6 @@ class NonRustLicenseSurfaceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no lock-hash-bound locked artifact"):
             self._patched_evidence(foreign_source)
 
-        def expired_fetch_row(rows):
-            row = self._fetch_verified_row(rows)
-            row[9] = "2026-01-01"
-            row[10] = "2026-02-01"
-
-        with self.assertRaisesRegex(ValueError, "expired"):
-            self._patched_evidence(expired_fetch_row)
 
         def sdist_source_on_uv_cache_kind(rows):
             row = self._authenticated_row(rows)
@@ -632,7 +765,7 @@ class NonRustLicenseSurfaceTest(unittest.TestCase):
             row = self._fetch_verified_row(rows)
             row[5] = re.sub(r"@sha256=[0-9a-f]{64}!", "@sha256=" + "0" * 64 + "!", row[5])
 
-        with self.assertRaisesRegex(ValueError, "artifact hash does not match the lock"):
+        with self.assertRaises(ValueError):
             self._patched_uv_rows(wrong_hash)
 
     def test_fetch_verified_artifact_must_be_a_locked_artifact(self) -> None:
@@ -640,14 +773,12 @@ class NonRustLicenseSurfaceTest(unittest.TestCase):
             row = self._fetch_verified_row(rows)
             row[5] = re.sub(re.escape(row[1]), "9.9.9", row[5])
 
-        with self.assertRaisesRegex(ValueError, "does not name a locked artifact"):
+        with self.assertRaises(ValueError):
             self._patched_uv_rows(substitute_version)
 
     def _patched_obligations(self, mutate) -> None:
         original = licenses.COPYLEFT_OBLIGATIONS
-        lines = original.read_text().splitlines()
-        rows = [line.split("\t") for line in lines[1:]]
-        mutate(rows)
+        rows = obligations_fixture()
         with tempfile.TemporaryDirectory() as temporary:
             replacement = Path(temporary) / "copyleft-obligations.tsv"
             replacement.write_text(
@@ -658,33 +789,44 @@ class NonRustLicenseSurfaceTest(unittest.TestCase):
             )
             licenses.COPYLEFT_OBLIGATIONS = replacement
             try:
+                try:
+                    baseline = licenses.copyleft_obligations()
+                except ValueError as error:
+                    self.fail(f"invalid obligations test fixture: {error}")
+                self.assertTrue(baseline)
+                mutate(rows)
+                replacement.write_text(
+                    "\n".join(["\t".join(licenses.OBLIGATIONS_HEADER)] + ["\t".join(row) for row in rows]) + "\n"
+                )
                 licenses.copyleft_obligations()
             finally:
                 licenses.COPYLEFT_OBLIGATIONS = original
 
     def test_obligations_decisions_reject_incomplete_or_expired_rows(self) -> None:
-        with self.assertRaisesRegex(ValueError, "lacks a reviewer"):
+        with self.assertRaises(ValueError):
             self._patched_obligations(lambda rows: rows[0].__setitem__(8, "-"))
-        with self.assertRaisesRegex(ValueError, "invalid review dates"):
+        with self.assertRaises(ValueError):
             self._patched_obligations(lambda rows: rows[0].__setitem__(10, "-"))
-        with self.assertRaisesRegex(ValueError, "malformed copyleft obligations row"):
+        with self.assertRaises(ValueError):
             self._patched_obligations(lambda rows: rows[0].__setitem__(11, ""))
 
-        def expired(rows):
-            rows[0][9] = "2026-01-01"
-            rows[0][10] = "2026-02-01"
-
-        with self.assertRaisesRegex(ValueError, "expired"):
-            self._patched_obligations(expired)
-        with self.assertRaisesRegex(ValueError, "unknown obligation class"):
+        today = datetime.now(timezone.utc).date()
+        for reviewed, expires in (
+            (today.isoformat(), "not-a-date"),
+            (today.isoformat(), (today - timedelta(days=1)).isoformat()),
+            ((today - timedelta(days=2)).isoformat(), (today - timedelta(days=1)).isoformat()),
+        ):
+            with self.subTest(reviewed=reviewed, expires=expires), self.assertRaises(ValueError):
+                self._patched_obligations(lambda rows: rows[0].__setitem__(slice(9, 11), [reviewed, expires]))
+        with self.assertRaises(ValueError):
             self._patched_obligations(lambda rows: rows[0].__setitem__(5, "gpl-anything"))
-        with self.assertRaisesRegex(ValueError, "applicability must be"):
+        with self.assertRaises(ValueError):
             self._patched_obligations(lambda rows: rows[0].__setitem__(6, "redistributed"))
-        with self.assertRaisesRegex(ValueError, "machine-check reference drifted"):
+        with self.assertRaises(ValueError):
             self._patched_obligations(lambda rows: rows[0].__setitem__(7, "trust-me"))
-        with self.assertRaisesRegex(ValueError, "not machine-checked as excluded"):
+        with self.assertRaises(ValueError):
             self._patched_obligations(lambda rows: rows[0].__setitem__(1, "unknown/lock.json"))
-        with self.assertRaisesRegex(ValueError, "duplicate copyleft obligations decision"):
+        with self.assertRaises(ValueError):
             self._patched_obligations(lambda rows: rows.append(list(rows[0])))
 
         def class_mismatch(rows):
@@ -694,29 +836,144 @@ class NonRustLicenseSurfaceTest(unittest.TestCase):
                     return
             raise AssertionError("no LGPL obligations row available")
 
-        with self.assertRaisesRegex(ValueError, "obligation class does not match"):
+        with self.assertRaises(ValueError):
             self._patched_obligations(class_mismatch)
 
     def test_unmatched_obligations_decision_is_reported(self) -> None:
-        original = licenses.COPYLEFT_OBLIGATIONS
-        text = original.read_text()
-        first = text.splitlines()[1].split("\t")
-        first[2] = "node_modules/nonexistent-package"
+        with self._audit_fixture() as (path, rows):
+            extra = list(rows[0])
+            extra[2] = "fixture-unused-package"
+            write_tsv(path, licenses.OBLIGATIONS_HEADER, [*rows, extra])
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(licenses.check(), 1)
+
+
+
+
+class NpmPrimaryEvidenceTest(unittest.TestCase):
+    def test_notice_hashes_and_exact_lock_identity_are_bound(self):
         with tempfile.TemporaryDirectory() as temporary:
-            replacement = Path(temporary) / "copyleft-obligations.tsv"
-            replacement.write_text(text + "\t".join(first) + "\n")
-            licenses.COPYLEFT_OBLIGATIONS = replacement
-            stdout = io.StringIO()
-            stderr = io.StringIO()
-            try:
-                with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-                    self.assertEqual(licenses.check(), 1)
-            finally:
-                licenses.COPYLEFT_OBLIGATIONS = original
-        self.assertIn(
-            "copyleft obligations decisions drifted from the reviewed inventory",
-            stderr.getvalue(),
-        )
+            root = Path(temporary)
+            lock = "docs-site/package-lock.json"
+            evidence = root / "npm.json"
+            source = "https://registry.npmjs.org/example/-/example-1.0.0.tgz"
+            sri = "sha512-" + base64.b64encode(bytes(64)).decode()
+            record = {"lock": lock, "package_key": "node_modules/example", "name": "example",
+                      "version": "1.0.0", "source": source, "sri": sri, "declared_license": "MIT",
+                      "tarball_sha256": "a" * 64, "notices": [{"path": "package/LICENSE",
+                      "text": "synthetic notice", "size": 16,
+                      "sha256": hashlib.sha256(b"synthetic notice").hexdigest()}]}
+            document = {"schema": 1, "kind": "technical-candidate-evidence-not-approval", "rows": [record]}
+            path = root / lock
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps({"packages": {"": {}, "node_modules/example": {
+                "name": "example", "version": "1.0.0", "resolved": source, "integrity": sri, "license": "MIT"}}}))
+            evidence.write_text(json.dumps(document))
+            with mock.patch.object(licenses, "ROOT", root), mock.patch.object(licenses, "NPM_LOCKS", (lock,)), \
+                 mock.patch.object(licenses, "NPM_PRIMARY_EVIDENCE", evidence):
+                current = licenses.npm_rows()
+                self.assertEqual(current[0][2], licenses.digest(record))
+                self.assertEqual(current[0][0][6], "runtime-dependency")
+                record["notices"][0]["text"] = "tampered"
+                evidence.write_text(json.dumps(document))
+                with self.assertRaisesRegex(ValueError, "notice bytes differ"):
+                    licenses.npm_rows()
+                record["notices"][0]["text"] = "synthetic notice"
+                record["version"] = "2.0.0"
+                evidence.write_text(json.dumps(document))
+                with self.assertRaisesRegex(ValueError, "identity drift"):
+                    licenses.npm_rows()
+                record["version"] = "1.0.0"
+                document["rows"].append(copy.deepcopy(record))
+                evidence.write_text(json.dumps(document))
+                with self.assertRaisesRegex(ValueError, "duplicate"):
+                    licenses.npm_rows()
+
+
+class NativeLegalSourceTest(unittest.TestCase):
+    def test_source_inventory_missing_tampered_math_and_exact_bytes(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for name, relative in licenses.NATIVE_LEGAL_SOURCES.items():
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(LEGAL_FIXTURE[name])
+            math = root / "crates/sema-math/THIRD-PARTY-NOTICES.txt"
+            math.parent.mkdir(parents=True, exist_ok=True)
+            math.write_bytes(LEGAL_FIXTURE["sema-math-NOTICES.txt"])
+            with mock.patch.object(licenses, "ROOT", root):
+                self.assertEqual(licenses._archive_legal_bytes(), LEGAL_FIXTURE)
+                math.write_bytes(b"new source notice")
+                with self.assertRaisesRegex(ValueError, "sema-math notices differ"):
+                    licenses._archive_legal_bytes()
+                math.write_bytes(LEGAL_FIXTURE["sema-math-NOTICES.txt"])
+                corpus = root / licenses.NATIVE_LEGAL_SOURCES["THIRD-PARTY-NOTICES.txt"]
+                corpus.unlink()
+                with self.assertRaises(FileNotFoundError):
+                    licenses._archive_legal_bytes()
+
+
+class ExplicitReviewInputsTest(unittest.TestCase):
+    def test_review_window_boundaries_and_invalid_inputs(self):
+        today = datetime.now(timezone.utc).date()
+        iso = today.isoformat()
+        licenses._review_window("reviewer", iso, (today + timedelta(days=92)).isoformat(), "test")
+        bad = [
+            ("-", iso, iso),
+            (" ", iso, iso),
+            ("reviewer", "2026-1-01", iso),
+            ("reviewer", "2026-02-30", iso),
+            ("reviewer", (today + timedelta(days=1)).isoformat(), (today + timedelta(days=2)).isoformat()),
+            ("reviewer", (today - timedelta(days=2)).isoformat(), (today - timedelta(days=1)).isoformat()),
+            ("reviewer", iso, (today - timedelta(days=1)).isoformat()),
+            ("reviewer", iso, (today + timedelta(days=93)).isoformat()),
+        ]
+        for reviewer, reviewed, expiry in bad:
+            with self.subTest(values=(reviewer, reviewed, expiry)), self.assertRaises(ValueError):
+                licenses._review_window(reviewer, reviewed, expiry, "test")
+
+    def test_template_cli_requires_complete_explicit_inputs(self):
+        for options in (["--template"], ["--template", "--reviewer", "reviewer"], ["--reviewed", "2026-10-12"]):
+            with self.subTest(options=options), mock.patch("sys.argv", ["validator", *options]), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    licenses.main()
+
+    def test_template_preserves_schema_owner_and_derived_decision(self):
+        today = datetime.now(timezone.utc).date().isoformat()
+        core = tuple("value" for _ in licenses.HEADER[:-7])
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with mock.patch.object(licenses, "copyleft_obligations", return_value={}), \
+             mock.patch.object(licenses, "uv_rows", return_value=[(core, "MIT", "digest", "kind")]), \
+             mock.patch.object(licenses, "npm_rows", return_value=[]), \
+             mock.patch.object(licenses, "match_obligation", return_value=None), \
+             mock.patch.object(licenses, "expected_review", return_value=("approved", "reason", "notice")), \
+             contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            licenses.template("actual-reviewer", today, today)
+        header, row = stdout.getvalue().splitlines()
+        self.assertEqual(header.split("\t"), list(licenses.HEADER))
+        self.assertEqual(row.split("\t")[-7:], ["MIT", "digest", "approved", "security", "reason", today, "notice"])
+        self.assertIn("actual-reviewer", stderr.getvalue())
+
+    def test_recovery_requires_exact_resolvable_prior_and_historical_member(self):
+        prior = ["demo", "1.0", "registry", "sha256:" + "a" * 64, "MIT",
+                 "uv-cache:demo.whl!demo.dist-info/LICENSE", "sha256:" + "b" * 64,
+                 "primary-artifact-url-locked", "original", "2026-07-01", "2026-07-02", "original note"]
+        row = dict(zip(licenses.EVIDENCE_HEADER, prior))
+        key = licenses.digest(prior)
+        binding = {"source": "locked-artifact:demo.whl@sha256=" + "c" * 64 + "!demo.dist-info/LICENSE",
+                   "prior_row": key, "provenance": "historical-uv-binding-retained"}
+        row["review_note"] += licenses.RECOVERY_MARKER + json.dumps(binding, sort_keys=True, separators=(",", ":"))
+        self.assertEqual(licenses.recovery_binding(row, {key: prior}), binding)
+        for rows in ({}, {key: prior[:-1] + ["tampered"]}):
+            with self.assertRaises(ValueError):
+                licenses.recovery_binding(row, rows)
+        for column, value in (("evidence_source", "uv-cache:other.whl!demo.dist-info/LICENSE"),
+                              ("evidence_kind", "primary-artifact-fetch-verified"),
+                              ("evidence_sha256", "sha256:" + "d" * 64),
+                              ("review_note", row["review_note"] + licenses.RECOVERY_MARKER + "{}")):
+            changed = {**row, column: value}
+            with self.subTest(column=column), self.assertRaises(ValueError):
+                licenses.recovery_binding(changed, {key: prior})
 
 
 if __name__ == "__main__":

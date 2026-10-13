@@ -19,7 +19,7 @@ pub fn run_repl(root: Option<&Path>) -> Result<(), String> {
     let root_buf = match root {
         Some(r) if r.join("src").is_dir() => r.to_path_buf(),
         _ => {
-            let tmp = std::env::temp_dir().join("sema-repl");
+            let tmp = std::env::temp_dir().join(format!("sema-repl-{}", std::process::id()));
             std::fs::create_dir_all(tmp.join("src")).map_err(|e| e.to_string())?;
             std::fs::write(
                 tmp.join("src/main.sema"),
@@ -115,6 +115,12 @@ fn eval_line(interp: &mut Interp, ctx: &Ctx, base: &crate::env::Env, src: &str) 
             return;
         }
     };
+    // The same budget and clause passes as `sema check` and the loader
+    // (D152): a snippet clause that nothing would read is rejected, not run.
+    if let Err(error) = crate::clauses::validate_fragment(&module, src) {
+        eprintln!("{error}");
+        return;
+    }
     for decl in &module.decls {
         match &decl.kind {
             // A bare expression prints its value.
@@ -138,6 +144,7 @@ fn eval_line(interp: &mut Interp, ctx: &Ctx, base: &crate::env::Env, src: &str) 
                     def: Rc::new((**f).clone()),
                     module: ctx.module.clone(),
                     captured: None,
+                    policies: Vec::new(),
                 }));
                 base.declare(&f.name, fv);
                 println!("defined {}", f.name);

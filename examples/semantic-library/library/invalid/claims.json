@@ -1,0 +1,7 @@
+{
+  "title": "New Scheduler Design",
+  "abstract": "Synthetic consumer fixture about bounded scheduling.",
+  "body": "Round-robin dispatch gives each ready worker one turn per cycle. A failed job is retried at most three times.",
+  "claims": {},
+  "audience": "technical"
+}

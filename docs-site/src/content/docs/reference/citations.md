@@ -4,16 +4,16 @@ description: "Where every Sema construct comes from: the originating publication
 sidebar:
   order: 45
 ---
-The specification cites two kinds of source, and this page resolves both.
+This index covers Markdown publication links in docs/LANGUAGE.md, not every URL embedded in source code. Producer source ledgers remain separate scientific evidence.
 
 **External publications.** The originating work for a pattern Sema makes native, plus the
 empirical studies behind individual design decisions. Each is linked inline in the spec and
 listed again here, by DOI or publisher/preprint page.
 
 **Design digest keys.** Citations shaped like `05 §4.4` or `12 §2.3` point at the research
-digests written during the design phase. Those digests are repo-only working documents and
-are not published, so the spec links them here instead of at a dead path; the section below
-says what each digest covers.
+digests written during the design phase. Exact source links retain their document and
+section anchors in the repository; the digest summaries below provide orientation,
+not substitute evidence.
 
 ## Origins of the patterns
 
@@ -164,12 +164,16 @@ Surface Syntax, Developer Experience & Toolchain Evidence — repo-internal (`do
 ## Design documents
 
 The spec also cross-references its sibling design documents. Like the digests, these live in the
-repository beside the spec and are **not published**; the site pages below are the closest
-published reading for each.
+repository beside the spec. Exact source links preserve the intended document and anchor;
+related reading is not a substitute for a release matrix or producer evidence ledger.
 
 | Repo document (not published) | Related site reading |
 |---|---|
 | `BRIEF.md` — the requirements the spec implements | the normative rules throughout the [Language Spec](/reference/language-spec/01-design-principles/) |
 | `ROADMAP.md` — phase gates and sequencing | [Decision Log](/reference/decision-log/) |
-| `SCIENTIFIC-COMPUTING.md` — the release-blocking matrix for number domains, solvers, and formal adapters | [Equations & Math](/language/equations/) |
+| [SCIENTIFIC-COMPUTING.md](https://github.com/Xpitfire/sema/blob/main/docs/SCIENTIFIC-COMPUTING.md) — release matrix | [Equations & Math](/language/equations/) |
+| [PHYSICS.md](https://github.com/Xpitfire/sema/blob/main/docs/PHYSICS.md) — physical engines and limitations | [Physics Engines](/guides/physics/) |
+| [RUNTIME.md](https://github.com/Xpitfire/sema/blob/main/docs/RUNTIME.md) — execution boundaries | [Toolchain](/start/toolchain/) |
+| [DEBUGGING.md](https://github.com/Xpitfire/sema/blob/main/docs/DEBUGGING.md) — journal and debugging contract | [CLI debugging](/reference/cli/#sema-debug) |
+| [INTEROP.md](https://github.com/Xpitfire/sema/blob/main/docs/INTEROP.md) — bridge/foreign authority | [Python Interop](/guides/python-interop/) |
 | `FUNDAMENTAL_MATHEMATICAL_OPERATORS.md` — the operator inventory behind `equation` | [Native API: math](/reference/native-api/native-math/) |

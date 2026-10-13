@@ -16,3 +16,7 @@ napi-derive = "2"
 
 [build-dependencies]
 napi-build = "2"
+
+# This standalone graph does not inherit the workspace's source patches.
+[patch.crates-io]
+metal = { path = "../../vendor/metal-0.29.0" }

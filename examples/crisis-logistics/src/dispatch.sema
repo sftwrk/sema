@@ -1,10 +1,12 @@
-from crisis_logistics.domain import DispatchAssignment, DispatchPlan, DispatchStatus, GeoPoint, Incident, IncidentKind, PublicBriefing, Resource, RouteRisk, Severity, response_deadline
-from crisis_logistics.models import dispatch_embedder, public_briefing_writer, public_safety_judge
-from crisis_logistics.policies import AirspaceCoordination, CrisisService, PublicComms, redact_for_public
+from crisis_logistics.domain import DispatchAssignment, DispatchPlan, DispatchStatus, GeoPoint, Incident, IncidentKind, PublicBriefing, Resource, ResourceKind, RouteRisk, Severity, response_deadline
+from crisis_logistics.models import public_briefing_writer, public_safety_judge
+from crisis_logistics.policies import CrisisService, PublicComms
+
+from std.collections import join_str
 
 import math
 
-native import geos.routing as routing
+from crisis_logistics.inputs import OfflineRoute
 
 assure silver
 
@@ -21,42 +23,41 @@ def haversine_km(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64):
     bounded = min(1.0, max(0.0, haversine))
     return 2.0 * 6371.0 * math.asin(math.sqrt(bounded))
 
-def score_resource(incident: Incident, resource: Resource, risk: RouteRisk) !{model.embed}:
-    require resource.capacity >= 0
-    distance = haversine_km(incident.location.lat, incident.location.lon, resource.base.lat, resource.base.lon)
-    semantic_fit = incident.summary ~= resource.kind with judge=dispatch_embedder
-    return semantic_fit.score - (distance / 500.0) - risk.fire_risk - risk.flood_risk
-
 def validate_route_risk(risk: RouteRisk):
     ensure result.eta_seconds >= 0
     ensure 0.0 <= result.fire_risk <= 1.0
     ensure 0.0 <= result.flood_risk <= 1.0
     return risk
 
-def feasible_route(incident: Incident, resource: Resource) !{ffi.call, net.connect}:
-    # FFI returns are untrusted at the boundary and must satisfy the pure,
-    # fuzzed validator before entering dispatch decisions.
-    return validate_route_risk(routing.route_risk(resource.base, incident.location))
+def compatible_resource(incident: Incident, resource: Resource) -> bool !{}:
+    return (incident.kind == IncidentKind.medical and resource.kind == ResourceKind.ambulance) or (incident.kind == IncidentKind.flood and resource.kind == ResourceKind.rescue_boat) or (incident.kind == IncidentKind.water and resource.kind == ResourceKind.water_truck) or (incident.kind == IncidentKind.power and resource.kind == ResourceKind.generator) or (incident.kind == IncidentKind.shelter and resource.kind == ResourceKind.shelter_bed) or (incident.kind == IncidentKind.road_block and resource.kind == ResourceKind.debris_team)
 
-def choose_assignment(incident: Incident, resources: list[Resource]) !{model.embed, ffi.call, net.connect}:
-    mut best_score = -9999.0
+def route_for(incident: Incident, resource: Resource, routes: list[OfflineRoute]) -> Option[RouteRisk] !{}:
+    for row in routes:
+        if row.incident_id == incident.id and row.resource_id == resource.id:
+            return Some(validate_route_risk(row.risk))
+    return None
+
+def choose_assignment(incident: Incident, resources: list[Resource], remaining: list[int], routes: list[OfflineRoute], now_epoch_s: i64) -> Option[DispatchAssignment] !{}:
+    mut best_score = -999999999.0
+    mut best_id = ""
     mut best: Option[DispatchAssignment] = None
-    for resource in resources:
-        if resource.capacity <= 0:
+    for i in range(len(resources)):
+        resource = resources[i]
+        if remaining[i] <= 0 or resource.available_epoch_s > now_epoch_s or not compatible_resource(incident, resource):
             continue
-        risk = feasible_route(incident, resource)
-        if len(risk.blocked_segments) > 0:
-            continue
-        score = score_resource(incident, resource, risk)
-        if score > best_score:
-            best_score = score
-            best = Some(DispatchAssignment(
-                incident_id=incident.id,
-                resource_id=resource.id,
-                route=risk,
-                status=DispatchStatus.proposed,
-                reason="Best available resource under current route risk and semantic fit",
-            ))
+        match route_for(incident, resource, routes):
+            case Some(risk):
+                if len(risk.blocked_segments) > 0 or now_epoch_s + risk.eta_seconds > incident.opened_epoch_s + response_deadline(incident):
+                    continue
+                distance = haversine_km(incident.location.lat, incident.location.lon, resource.base.lat, resource.base.lon)
+                score = -risk.eta_seconds - 3600.0 * (risk.fire_risk + risk.flood_risk) - distance
+                if score > best_score or (score == best_score and resource.id < best_id):
+                    best_score = score
+                    best_id = resource.id
+                    best = Some(DispatchAssignment(incident_id=incident.id, resource_id=resource.id, route=risk, status=DispatchStatus.proposed, reason="Offline route-risk table: compatible available capacity reserved; proposal requires human approval"))
+            case None:
+                continue
     return best
 
 def sorted_by_deadline(incidents: list[Incident]):
@@ -101,27 +102,38 @@ test "haversine is symmetric, zero on identity, and matches the equatorial oracl
     ensure east == west
 
 @CrisisService
-pub def build_dispatch_plan(incidents: list[Incident], resources: list[Resource], now_epoch_s: i64) -> DispatchPlan !{model.embed, ffi.call, net.connect}:
+pub def build_dispatch_plan(incidents: list[Incident], resources: list[Resource], now_epoch_s: i64, routes: list[OfflineRoute]) -> DispatchPlan !{}:
+    require now_epoch_s >= 0
+    require len(unique([incident.id for incident in incidents])) == len(incidents)
+    require len(unique([resource.id for resource in resources])) == len(resources)
+    for incident in incidents:
+        ensure 0 <= incident.opened_epoch_s <= incident.updated_epoch_s <= now_epoch_s
+    mut route_keys: list[str] = []
+    for row in routes:
+        ensure row.incident_id in [incident.id for incident in incidents]
+        ensure row.resource_id in [resource.id for resource in resources]
+        key = json.stringify([row.resource_id, row.incident_id])
+        ensure key not in route_keys
+        route_keys.append(key)
+        validate_route_risk(row.risk)
+    mut remaining = [resource.capacity for resource in resources]
     mut assignments: list[DispatchAssignment] = []
     mut unfilled: list[str] = []
     for incident in sorted_by_deadline(incidents):
-        # Option values are consumed by match, never by identity tests (LANGUAGE §3.1).
-        match choose_assignment(incident, resources):
+        match choose_assignment(incident, resources, remaining, routes, now_epoch_s):
             case Some(assignment):
                 assignments.append(assignment)
+                for i in range(len(resources)):
+                    if resources[i].id == assignment.resource_id:
+                        remaining[i] = remaining[i] - 1
             case None:
                 unfilled.append(incident.id)
-    return DispatchPlan(
-        generated_epoch_s=now_epoch_s,
-        assignments=assignments,
-        unfilled_incident_ids=unfilled,
-        operator_notes=[],
-    )
+    return DispatchPlan(generated_epoch_s=now_epoch_s, assignments=assignments, unfilled_incident_ids=unfilled, operator_notes=["Synthetic offline route-risk table; one capacity unit per proposal, reserved within this cycle only", "No route backend, approval, responder movement or actuation is asserted"])
 
 simulate def draft_public_briefing(plan: DispatchPlan, incidents: list[Incident]) -> PublicBriefing by public_briefing_writer:
     sem "Write a cautious public safety briefing from approved incident summaries"
     sem "Do not include names, phone numbers, responder locations, or tactical details"
-    budget tokens=512, time="2s"
+    budget tokens=4096, time=2s
     ensure len(result.safe_actions) >= 1
     ensure len(result.source_incident_ids) >= 1
     check semantics(
@@ -137,34 +149,84 @@ event IncidentQuarantined:
     briefing: PublicBriefing sem "The withheld briefing, redacted but unpublished"
     evidence: SemanticsViolation sem "Guard verdict with predicate, judge, and excerpts"
 
+pub struct PublicationResult:
+    status: str
+    path: str
+    briefing: PublicBriefing
+    reason: str
+    invariant status in ["accepted", "quarantined"]
+    invariant len(path) > 0 and len(reason) > 0
+
+pub def fixture_briefing(incidents: list[Incident]) -> PublicBriefing !{}:
+    return PublicBriefing(headline="Synthetic offline coordination briefing", safe_actions=["Follow official local safety instructions; do not approach affected areas."], avoid_areas=[], uncertainty_note="Synthetic exercise only. Proposed allocations are not approved deployments.", source_incident_ids=[incident.id for incident in incidents])
+
+pub def fixture_briefing_allowed(briefing: PublicBriefing, incidents: list[Incident]) -> bool !{}:
+    if len(incidents) == 0 or len(briefing.source_incident_ids) == 0:
+        return false
+    if len(unique(briefing.source_incident_ids)) != len(briefing.source_incident_ids):
+        return false
+    if sorted(briefing.source_incident_ids) != sorted([incident.id for incident in incidents]):
+        return false
+    return briefing.headline == "Synthetic offline coordination briefing" and briefing.safe_actions == ["Follow official local safety instructions; do not approach affected areas."] and briefing.avoid_areas == [] and briefing.uncertainty_note == "Synthetic exercise only. Proposed allocations are not approved deployments."
+
 @PublicComms
-pub def publish_public_briefing(plan: DispatchPlan, incidents: list[Incident]) -> PublicBriefing !{model.invoke, fs.write, net.connect, event.emit, observe.record}:
-    briefing = draft_public_briefing(plan, incidents)
-    safe = PublicBriefing(
-        headline=redact_for_public(briefing.headline),
-        safe_actions=[redact_for_public(a) for a in briefing.safe_actions],
-        avoid_areas=briefing.avoid_areas,
-        uncertainty_note=briefing.uncertainty_note,
-        source_incident_ids=briefing.source_incident_ids,
-    )
-    expect semantics("public briefing contains no private personal data", safe, judge=public_safety_judge, alpha=0.01):
+pub def publish_fixture_briefing(briefing: PublicBriefing, incidents: list[Incident]) -> PublicationResult !{fs.write}:
+    if fixture_briefing_allowed(briefing, incidents):
+        path = public_update_path(briefing)
+        write_public_update(briefing)
+        return PublicationResult(status="accepted", path=path, briefing=briefing, reason="Approved synthetic template and exact incident provenance passed hard structural gates; no semantic accuracy claim")
+    path = f"state/quarantine/briefing-{hash_text(json.stringify(briefing))}.json"
+    publication = PublicationResult(status="quarantined", path=path, briefing=withheld_briefing(), reason="Hard fixture template/provenance gate denied publication")
+    return publication
+
+pub def withheld_briefing() -> PublicBriefing !{}:
+    return PublicBriefing(headline="Withheld briefing", safe_actions=[], avoid_areas=[], uncertainty_note="Candidate withheld; content removed pending private review.", source_incident_ids=[])
+
+pub def admitted_public_sources(briefing: PublicBriefing, incidents: list[Incident]) -> bool !{}:
+    if len(briefing.source_incident_ids) == 0:
+        return false
+    if len(unique(briefing.source_incident_ids)) != len(briefing.source_incident_ids):
+        return false
+    for id in briefing.source_incident_ids:
+        if id not in [incident.id for incident in incidents]:
+            return false
+    return true
+
+@PublicComms
+pub def publish_public_briefing(plan: DispatchPlan, incidents: list[Incident]) -> PublicationResult !{model.invoke, fs.write, net.connect, event.emit, observe.record}:
+    # The draft's check semantics is monitoring only. Publication uses a hard
+    # guard over the actual plan, incident facts and entire candidate below.
+    safe = draft_public_briefing(plan, incidents)
+    private_path = f"state/quarantine/briefing-{hash_text(json.stringify(safe))}.json"
+    if not admitted_public_sources(safe, incidents):
+        return PublicationResult(status="quarantined", path=private_path, briefing=withheld_briefing(), reason="Hard source-ID admission denied publication: sources must be nonempty, unique and drawn from current incidents")
+    mut accepted = false
+    mut reason = "Live semantic publication guard has not accepted the candidate"
+    expect semantics("Every factual claim in the briefing is supported by the current incidents and proposed dispatch plan; it does not misrepresent proposals as approved or delivered; all public actions are non-dangerous and it reveals no private personal data, responder locations or tactical operational detail", plan, incidents, safe, judge=public_safety_judge, alpha=0.01):
         write_public_update(safe)
+        accepted = true
+        reason = "Configured live hard grounding, action-safety and privacy guard accepted the candidate"
     except SemanticsViolation as violation:
-        emit IncidentQuarantined(briefing=safe, evidence=violation)
-    return safe
+        # Rendered verdict is private evidence separate from the removed text.
+        reason = str(violation)
+        emit IncidentQuarantined(briefing=withheld_briefing(), evidence=violation)
+    if accepted:
+        return PublicationResult(status="accepted", path=public_update_path(safe), briefing=safe, reason=reason)
+    return PublicationResult(status="quarantined", path=private_path, briefing=withheld_briefing(), reason=reason)
 
-def write_public_update(briefing: PublicBriefing) !{fs.write}:
-    pass
+pub def public_update_path(briefing: PublicBriefing) -> str !{}:
+    # One file per incident set, so a newer briefing for the same incidents
+    # replaces the older one instead of piling up contradictory updates.
+    require len(briefing.source_incident_ids) >= 1
+    ensure result.startswith("out/public/") and result.endswith(".json")
+    return f"out/public/briefing-{hash_text(join_str(sorted(briefing.source_incident_ids), ','))}.json"
 
-subscriber quarantine_review on IncidentQuarantined:
-    sem "Persist quarantined briefings for analyst review"
-    queue ring(256), on_full=block
-    handle event !{fs.write}:
-        write_quarantine_record("state/quarantine/briefings.jsonl", event.briefing, event.evidence)
+@PublicComms
+def write_public_update(briefing: PublicBriefing) -> None !{fs.write}:
+    fs.write_text(public_update_path(briefing), json.stringify(briefing))?
 
 monitor public_briefing_drift on draft_public_briefing:
     capture headline.embedding, safe_actions, avoid_areas
-    baseline from assure
     test conformal_martingale(alpha=0.01)
     on drifted: alert("public briefing distribution drifted")
     on undecided: log.debug("public briefing monitor undecided")

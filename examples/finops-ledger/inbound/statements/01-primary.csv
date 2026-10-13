@@ -1,0 +1,3 @@
+id,account_id,currency,minor_units,posted_epoch_s,raw
+bank-primary,acct-primary,USD,125000,1700000000,ACH CREDIT ALPHA REF A1
+bank-fee,acct-primary,USD,-300,1700000001,FEE 300 USD REF F1

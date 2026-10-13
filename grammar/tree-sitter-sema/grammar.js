@@ -42,7 +42,7 @@ const SOFT_KEYWORD_TARGETS = [
   'component', 'config', 'container', 'context', 'equation', 'event', 'law',
   'model', 'monitor', 'native', 'operator', 'policy', 'ported', 'protocol',
   'provide', 'scope', 'service', 'simulate', 'solve', 'stream', 'subscriber',
-  'supervise', 'template', 'test', 'theorem', 'validate', 'worker',
+  'supervise', 'symbol', 'template', 'test', 'theorem', 'validate',
 ];
 
 module.exports = grammar({
@@ -79,6 +79,7 @@ module.exports = grammar({
     // head for exactly the heads that can be followed by `:` with no name.
     [$._target, $.equation_definition],
     [$._target, $.scope_statement],
+    [$._target, $.supervise_statement],
     [$._target, $.solve_statement],
   ],
 
@@ -119,10 +120,8 @@ module.exports = grammar({
       $.invariant_clause,
       $.check_clause,
       $.budget_clause,
-      $.repair_clause,
       $.use_clause,
       $.symbol_clause,
-      $.differential_clause,
       $.policy_attach,
       $.emit_statement,
       $.return_statement,
@@ -132,6 +131,7 @@ module.exports = grammar({
       $.break_statement,
       $.continue_statement,
       $.mut_statement,
+      $.pub_binding,
       $.expression_statement,
     ),
 
@@ -164,7 +164,6 @@ module.exports = grammar({
       $.monitor_definition,
       $.protocol_definition,
       $.collector_definition,
-      $.worker_definition,
       $.args_definition,
       $.config_definition,
       $.component_definition,
@@ -247,20 +246,21 @@ module.exports = grammar({
     ensure_clause: $ => seq('ensure', $.expression, $._newline),
     invariant_clause: $ => seq('invariant', $.expression, $._newline),
     check_clause: $ => seq('check', $.expression, $._newline),
-    budget_clause: $ => seq('budget', commaSep1($.keyword_argument), $._newline),
-    repair_clause: $ => seq('repair', commaSep1($.keyword_argument), $._newline),
+    // The one budget vocabulary (LANGUAGE §5.54 Budgets): agent / circuit /
+    // simulate def clauses take exactly these five keys.
+    budget_clause: $ => seq('budget', commaSep1($.budget_argument), $._newline),
+    budget_argument: $ => seq(field('key', $.budget_key), '=', field('value', $.expression)),
+    budget_key: _ => choice('model_calls', 'tokens', 'agent_calls', 'spawn_depth', 'time'),
+    // Services carry per-request limits under the same word
+    // (`budget time=250ms, retries=2`) with their own keys.
+    resource_budget_clause: $ => seq('budget', commaSep1($.keyword_argument), $._newline),
     symbol_clause: $ => seq('symbol', $.string, $._newline),
-
-    differential_clause: $ => seq(
-      'differential', 'against', $.identifier, $._newline,
-    ),
 
     use_clause: $ => seq(
       'use',
       choice(
         seq('template', $.expression),
         seq('context', $.expression),
-        seq('protocol', $.dotted_name),
         seq('tools', $.list),
       ),
       $._newline,
@@ -295,6 +295,15 @@ module.exports = grammar({
     expression_statement: $ => choice(
       seq($.expression, $._newline),
       seq($.assignment, $._newline),
+      seq($.augmented_assignment, $._newline),
+    ),
+
+    // `target op= e` (LANGUAGE §3.8): desugared by the reference parser to
+    // `target = target op e`; only plain targets, never patterns or `mut`.
+    augmented_assignment: $ => seq(
+      field('left', $._target),
+      field('operator', choice('+=', '-=', '*=', '/=', '//=', '%=')),
+      field('right', $.expression),
     ),
 
     assignment: $ => seq(
@@ -303,6 +312,16 @@ module.exports = grammar({
         seq('=', field('right', $.expression)),
         seq(':', field('type', $.type), '=', field('right', $.expression)),
       ),
+    ),
+
+    // `pub NAME [: T] = expr` (LANGUAGE §5.18, D158): an exported module-level
+    // binding; the reference parser accepts it at top level only.
+    pub_binding: $ => seq(
+      alias('pub', $.modifier),
+      field('name', $.identifier),
+      optional(seq(':', field('type', $.type))),
+      '=',
+      field('value', $.expression),
     ),
 
     _left_hand_side: $ => choice(
@@ -479,14 +498,11 @@ module.exports = grammar({
     scope_statement: $ => seq('scope', ':', field('body', $.block)),
 
     // Clauses mirror the runtime (calls.rs exec_supervise) and LANGUAGE §6:
-    // restart/fallback/heal only. `lane` belongs to worker profiles and
-    // `enter` is defined nowhere — both were removed from this rule (D128);
-    // inside a supervise body they parse as generic (inert) directives that
-    // `sema check` now flags.
+    // restart/fallback/heal as direct lines, plus ordinary statements. The
+    // name is optional; a top-level suite is rejected by `sema check`.
     supervise_statement: $ => seq(
-      optional('pub'),
       'supervise',
-      field('name', $.identifier),
+      optional(field('name', $.identifier)),
       ':',
       $._newline,
       $._indent,
@@ -499,18 +515,23 @@ module.exports = grammar({
       $._dedent,
     ),
 
-    restart_clause: $ => seq('restart', commaSep1($.keyword_argument), $._newline),
+    restart_clause: $ => seq('restart', commaSep1($.restart_argument), $._newline),
+    restart_argument: $ => seq(field('key', $.restart_key), '=', field('value', $.expression)),
+    restart_key: _ => choice('limit', 'window'),
     fallback_clause: $ => seq('fallback', $.expression, $._newline),
 
+    // A heal block holds `require <gate>` lines and one `rollout a -> b`.
     heal_clause: $ => seq(
       'heal',
-      commaSep1($.keyword_argument),
+      optional(commaSep1($.heal_argument)),
       ':',
       $._newline,
       $._indent,
-      repeat1(choice($.rollout_clause, $._statement)),
+      repeat1(choice($.require_clause, $.rollout_clause)),
       $._dedent,
     ),
+    heal_argument: $ => seq(field('key', $.heal_key), '=', field('value', $.expression)),
+    heal_key: _ => choice('attempts', 'window'),
 
     rollout_clause: $ => seq(
       'rollout',
@@ -530,7 +551,6 @@ module.exports = grammar({
       repeat1(choice(
         $.var_clause,
         $.constraint_clause,
-        $._statement,
       )),
       $._dedent,
     ),
@@ -581,8 +601,7 @@ module.exports = grammar({
       optional(field('type_parameters', $.type_parameters)),
       field('parameters', $.parameters),
       optional(seq('->', field('return_type', $.type))),
-      optional(field('effects', $.effect_row)),
-      optional($.by_clause),
+      optional($._effects_and_by),
       ':',
       field('body', $.block),
     ),
@@ -594,8 +613,7 @@ module.exports = grammar({
       optional(field('type_parameters', $.type_parameters)),
       field('parameters', $.parameters),
       optional(seq('->', field('return_type', $.type))),
-      optional(field('effects', $.effect_row)),
-      optional($.by_clause),
+      optional($._effects_and_by),
       ':',
       field('body', $.block),
     ),
@@ -620,29 +638,30 @@ module.exports = grammar({
       optional(seq(':', field('bound', $.identifier), repeat(seq('+', field('bound', $.identifier))))),
     ),
 
+    // The effect row and the `by <model>` binding, in either order, each at
+    // most once. Circuits take no `by` (a parse error in the reference).
+    _effects_and_by: $ => choice(
+      seq(field('effects', $.effect_row), optional($.by_clause)),
+      seq($.by_clause, optional(field('effects', $.effect_row))),
+    ),
+
     by_clause: $ => seq('by', $.expression),
 
     operator_definition: $ => seq(
       optional(alias('simulate', $.modifier)),
       'operator',
-      field('name', choice($.operator_token, $.infix_head)),
+      field('name', $.operator_token),
       field('parameters', $.parameters),
       optional(seq('->', field('return_type', $.type))),
-      optional(field('effects', $.effect_row)),
-      optional($.by_clause),
+      optional($._effects_and_by),
       ':',
       field('body', $.block),
     ),
 
+    // Built-in tokens only: custom `operator infix "…" precedence …` is a
+    // parse error in the reference (no expression form can invoke one).
     operator_token: _ => choice(
       '+', '-', '*', '/', '%', '&', '|', '^', '<<', '>>', '==', '~=',
-    ),
-
-    infix_head: $ => seq(
-      'infix',
-      $.string,
-      'precedence',
-      choice('additive', 'multiplicative', 'comparison', 'logical'),
     ),
 
     ported_function: $ => seq(
@@ -707,9 +726,11 @@ module.exports = grammar({
     docstring: $ => seq($.string, $._newline),
 
     field_definition: $ => seq(
-      field('name', $.identifier),
+      // `sem` is a soft keyword: `sem: str` is an ordinary field (stdlib AgentSpec).
+      field('name', choice($.identifier, alias('sem', $.identifier))),
       ':',
       field('type', $.type),
+      optional(seq('=', field('default', $.expression))),
       optional(seq('sem', field('sem', $.string))),
       optional(seq('where', field('where', $.expression))),
       optional(seq('coerce', 'by', field('coerce', $.dotted_name))),
@@ -723,10 +744,16 @@ module.exports = grammar({
       optional(field('type_parameters', $.type_parameters)),
       optional(seq('(', commaSep1($.identifier), ')')),
       ':',
-      $._newline,
-      $._indent,
-      repeat1(choice($.docstring, $.variant_line, $.sem_clause, $.function_definition)),
-      $._dedent,
+      choice(
+        seq(
+          $._newline,
+          $._indent,
+          repeat1(choice($.docstring, $.variant_line, $.sem_clause, $.function_definition)),
+          $._dedent,
+        ),
+        // Inline sugar `enum E: A | B | C` (EBNF `enum_decl`).
+        $.variant_line,
+      ),
     ),
 
     variant_line: $ => seq(
@@ -806,12 +833,12 @@ module.exports = grammar({
       $._dedent,
     ),
 
+    // `deny` rules, `where` predicates and `budget` rules are rejected by the
+    // reference; `deny:` is only the denied-example group in `examples:`.
     _policy_item: $ => choice(
       $.allow_rule,
       $.forbid_rule,
       $.examples_block,
-      $.example_rule,
-      $.policy_budget,
       $.justification_clause,
     ),
 
@@ -838,7 +865,6 @@ module.exports = grammar({
       field('name', $.dotted_name),
       optional($.argument_list),
       optional($.except_effects),
-      optional(seq('where', $.expression)),
     ),
 
     except_effects: $ => seq(
@@ -865,22 +891,6 @@ module.exports = grammar({
       $._indent,
       repeat1(seq($.expression, $._newline)),
       $._dedent,
-    ),
-
-    example_rule: $ => seq(
-      'example',
-      field('verdict', choice('allow', 'deny')),
-      ':',
-      $.expression,
-      $._newline,
-    ),
-
-    policy_budget: $ => seq(
-      'budget',
-      $.identifier,
-      choice('<=', '<', '=='),
-      $.expression,
-      $._newline,
     ),
 
     justification_clause: $ => seq('justification', $.string, $._newline),
@@ -972,14 +982,11 @@ module.exports = grammar({
     ),
 
     _context_item: $ => choice(
-      $.context_model,
       $.context_state,
       $.context_slot,
       $.context_transition,
       $.sem_clause,
     ),
-
-    context_model: $ => seq('model', $.expression, $._newline),
 
     context_state: $ => seq(
       'state',
@@ -991,10 +998,6 @@ module.exports = grammar({
     context_slot: $ => seq(
       'slot',
       field('name', $.identifier),
-      'role',
-      field('role', $.identifier),
-      optional(seq('retention', $.expression)),
-      optional(seq('budget', commaSep1($.keyword_argument))),
       '=',
       field('value', $.expression),
       $._newline,
@@ -1011,16 +1014,16 @@ module.exports = grammar({
       ':',
       $._newline,
       $._indent,
-      repeat1(choice($.context_action, $._statement)),
+      repeat1(choice($.context_action, $.ensure_clause, $.check_clause, $.sem_clause)),
       $._dedent,
     ),
 
     context_action: $ => seq(
-      choice('replace', 'append', 'drop'),
+      'replace',
       'slot',
       field('name', $.identifier),
-      optional(seq('role', field('role', $.identifier))),
-      optional(seq('=', field('value', $.expression))),
+      '=',
+      field('value', $.expression),
       $._newline,
     ),
 
@@ -1036,14 +1039,9 @@ module.exports = grammar({
       repeat1(choice(
         $.field_definition,
         $.sem_clause,
-        $.invariant_clause,
-        $.check_clause,
-        $.key_clause,
       )),
       $._dedent,
     ),
-
-    key_clause: $ => seq('key', $.dotted_name, $._newline),
 
     subscriber_definition: $ => seq(
       optional('pub'),
@@ -1054,27 +1052,14 @@ module.exports = grammar({
       ':',
       $._newline,
       $._indent,
-      repeat1(choice(
-        $.sem_clause,
-        $.where_clause,
-        $.queue_clause,
-        $.handle_clause,
-      )),
+      repeat($.sem_clause),
+      $.handle_clause,
       $._dedent,
-    ),
-
-    where_clause: $ => seq('where', $.expression, $._newline),
-
-    queue_clause: $ => seq(
-      'queue',
-      $.expression,
-      optional(seq(',', commaSep1($.keyword_argument))),
-      $._newline,
     ),
 
     handle_clause: $ => seq(
       'handle',
-      field('name', $.identifier),
+      optional(field('name', $.identifier)),
       optional(field('effects', $.effect_row)),
       ':',
       field('body', $.block),
@@ -1091,7 +1076,6 @@ module.exports = grammar({
       $._indent,
       repeat1(choice(
         $.capture_clause,
-        $.baseline_clause,
         $.monitor_test_clause,
         $.on_handler,
       )),
@@ -1100,17 +1084,18 @@ module.exports = grammar({
 
     capture_clause: $ => seq('capture', commaSep1($.expression), $._newline),
 
-    baseline_clause: $ => seq(
-      'baseline',
-      choice(seq('from', $.identifier), $.string),
+    monitor_test_clause: $ => seq(
+      'test',
+      'conformal_martingale',
+      '(',
+      optional(seq('alpha', '=', field('alpha', $.number))),
+      ')',
       $._newline,
     ),
 
-    monitor_test_clause: $ => seq('test', $.expression, $._newline),
-
     on_handler: $ => seq(
       'on',
-      field('outcome', $.identifier),
+      field('outcome', choice('drifted', 'undecided')),
       ':',
       field('body', $.block),
     ),
@@ -1138,7 +1123,7 @@ module.exports = grammar({
       $._newline,
     ),
 
-    // --- collector / worker ---
+    // --- collector ---
 
     collector_definition: $ => seq(
       optional('pub'),
@@ -1150,55 +1135,29 @@ module.exports = grammar({
       repeat1(choice(
         $.collector_field,
         $.export_clause,
-        $.strict_clause,
       )),
       $._dedent,
     ),
 
+    // `mode` and `retention` each at most once, in either order (§5.16).
     collector_field: $ => seq(
       field('name', $.identifier),
       ':',
       field('type', $.type),
-      optional(seq('mode', field('mode', choice(
-        'series', 'histogram', 'stack', 'set', 'counts', 'bag', 'last',
-      )))),
-      optional(seq('retention', field('retention', $.expression))),
-      $._newline,
-    ),
-
-    export_clause: $ => seq(
-      'export',
-      $.dotted_name,
-      optional(commaSep1($.keyword_argument)),
-      $._newline,
-    ),
-
-    strict_clause: $ => seq('strict', $._newline),
-
-    worker_definition: $ => seq(
-      optional('pub'),
-      'worker',
-      field('name', $.identifier),
-      ':',
-      $._newline,
-      $._indent,
-      repeat1(choice(
-        $.lane_clause,
-        $.workers_clause,
-        $.batch_clause,
-        $.merge_clause,
-        $.on_error_clause,
-        $.budget_clause,
-        $.queue_clause,
+      optional(seq('=', field('default', $.expression))),
+      repeat(choice(
+        seq('mode', field('mode', $.collector_mode)),
+        seq('retention', field('retention', $.retention)),
       )),
-      $._dedent,
+      $._newline,
     ),
 
-    lane_clause: $ => seq('lane', $.identifier, $._newline),
-    workers_clause: $ => seq('workers', choice('auto', $.expression), $._newline),
-    batch_clause: $ => seq('batch', commaSep1($.keyword_argument), $._newline),
-    merge_clause: $ => seq('merge', choice('ordered', 'unordered', 'stable'), $._newline),
-    on_error_clause: $ => seq('on_error', choice('fail_fast', 'collect', 'skip'), $._newline),
+    collector_mode: _ => choice('series', 'set', 'bag', 'last'),
+
+    retention: $ => seq(field('kind', choice('ring', 'limit')), '(', field('bound', $.number), ')'),
+
+    // `export local` is the one implemented sink.
+    export_clause: $ => seq('export', 'local', $._newline),
 
     // --- args / config / DI ---
 
@@ -1286,11 +1245,8 @@ module.exports = grammar({
 
     lifetime_clause: $ => seq('lifetime', $.lifetime, $._newline),
 
-    lifetime: $ => choice(
-      'transient',
-      'singleton',
-      seq('scoped', '(', $.identifier, ')'),
-    ),
+    // `singleton` is the one implemented lifetime.
+    lifetime: _ => 'singleton',
 
     inject_block: $ => seq(
       'inject',
@@ -1306,7 +1262,6 @@ module.exports = grammar({
       ':',
       field('type', $.type),
       optional(seq('named', $.string)),
-      optional(seq('=', $.expression)),
       $._newline,
     ),
 
@@ -1333,7 +1288,6 @@ module.exports = grammar({
         $.args_ref,
         $.config_ref,
         $.bind_clause,
-        $.expose_clause,
         $.sem_clause,
       )),
       $._dedent,
@@ -1350,8 +1304,6 @@ module.exports = grammar({
       optional(seq('lifetime', $.lifetime)),
       $._newline,
     ),
-
-    expose_clause: $ => seq('expose', $.identifier, $._newline),
 
     // --- bridge ---
 
@@ -1372,7 +1324,7 @@ module.exports = grammar({
       $.deps_clause,
       $.link_clause,
       $.checksum_clause,
-      $.timeout_ms_clause,
+      $.timeout_clause,
       $.expose_block,
       $.foreign_block,
     ),
@@ -1381,9 +1333,9 @@ module.exports = grammar({
     // them as loose directive units, so the separating commas are optional.
     deps_clause: $ => seq('deps', $.string, repeat(seq(optional(','), $.string)), $._newline),
 
-    // The per-request ceiling: exactly one positional base-10 integer, or a
-    // quoted string holding one (sema-runtime `interop::bridge_request_timeout`).
-    timeout_ms_clause: $ => seq('timeout_ms', choice($.string, $.number), $._newline),
+    // The per-request ceiling: exactly one duration literal (`timeout 5s`,
+    // sema-runtime `interop::bridge_request_timeout`).
+    timeout_clause: $ => seq('timeout', $.quantity, $._newline),
 
     link_clause: $ => seq(
       'link',
@@ -1422,8 +1374,7 @@ module.exports = grammar({
       repeat1(choice(
         $.def_signature,
         $.sem_clause,
-        $.budget_clause,
-        $.use_clause,
+        $.resource_budget_clause,
       )),
       $._dedent,
     ),
@@ -1672,19 +1623,19 @@ module.exports = grammar({
     )),
 
     _parallel_option: $ => choice(
-      seq('by', $.expression),
       'ordered',
       'unordered',
       'stable',
       seq('limit', $.expression),
       seq('chunk', $.expression),
-      seq('on_error', $.identifier),
+      seq('on_error', choice('fail_fast', 'collect', 'skip')),
       seq('with', $.expression),
     ),
 
     primary_expression: $ => choice(
       $.identifier,
       $.number,
+      $.quantity,
       $.string,
       $.true,
       $.false,
@@ -1874,17 +1825,70 @@ module.exports = grammar({
     // ------------------------------------------------------------------
 
     type: $ => choice(
+      $.union_type,
+      $._primary_type,
+    ),
+
+    // `int | None` (EBNF `union_type`).
+    union_type: $ => prec.left(seq(
+      $._primary_type,
+      repeat1(seq('|', $._primary_type)),
+    )),
+
+    _primary_type: $ => choice(
       $.generic_type,
       $.dotted_name,
     ),
 
+    // `Quantity[m^2/s]` (§5.55): a type argument may be a unit expression.
+    // A bare unit symbol (`Quantity[m]`) parses as an ordinary type argument;
+    // anything with an operator, power, integer or parentheses is a
+    // `unit_expression`. The real parser validates the unit.
     generic_type: $ => seq(
       field('name', $.dotted_name),
       '[',
-      commaSep1($.type),
+      commaSep1(choice($.type, $.unit_expression)),
       optional(','),
       ']',
     ),
+
+    unit_expression: $ => choice(
+      $.number,
+      $.unit_power,
+      $.unit_product,
+      $.unit_quotient,
+      $.unit_group,
+    ),
+
+    _unit_operand: $ => choice(
+      alias($.identifier, $.unit_symbol),
+      $.number,
+      $.unit_power,
+      $.unit_product,
+      $.unit_quotient,
+      $.unit_group,
+    ),
+
+    unit_power: $ => prec.right(3, seq(
+      field('base', choice(alias($.identifier, $.unit_symbol), $.number, $.unit_group)),
+      '^',
+      field('exponent', seq(optional(choice('-', '+')), $.number)),
+    )),
+
+    // `kg*m`, and juxtaposition `kg m^2`.
+    unit_product: $ => prec.left(2, seq(
+      field('left', $._unit_operand),
+      optional('*'),
+      field('right', $._unit_operand),
+    )),
+
+    unit_quotient: $ => prec.left(2, seq(
+      field('left', $._unit_operand),
+      '/',
+      field('right', $._unit_operand),
+    )),
+
+    unit_group: $ => seq('(', $._unit_operand, ')'),
 
     dotted_name: $ => sep1($.identifier, '.'),
 
@@ -1898,6 +1902,18 @@ module.exports = grammar({
       /[0-9][0-9_]*/,
       optional(seq('.', /[0-9][0-9_]*/)),
       optional(seq(/[eE]/, optional(/[+-]/), /[0-9]+/)),
+    )),
+
+    // Quantity literal (LANGUAGE §5.55): a numeric literal immediately
+    // followed by a unit symbol is ONE token — `250ms`, `2.5nm`, `310K`,
+    // `5mM`, `3µM`, `1.5Å`, `10kΩ`, with an optional glued integer power
+    // (`2m^2`, `1s^-1`). Over-approximates: the real lexer validates the unit.
+    quantity: _ => token(seq(
+      /[0-9][0-9_]*/,
+      optional(seq('.', /[0-9][0-9_]*/)),
+      optional(seq(/[eE]/, optional(/[+-]/), /[0-9]+/)),
+      /[A-Za-zµμÅΩ°℃℉]+/,
+      optional(seq('^', optional(/[+-]/), /[0-9]+/)),
     )),
 
     comment: _ => token(seq('#', /.*/)),

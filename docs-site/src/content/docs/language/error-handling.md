@@ -38,7 +38,9 @@ function** — which must declare a compatible failure type. Propagation is **bl
 and trust-preserving**: a forwarded error keeps its original blame party and the
 carried value's trust labels, so escalation cannot launder either.
 
-```sema
+**Non-runnable sketch.** Propagation signature sketch: Statement parsing and IngestError are application-defined, not supplied by this page.
+
+```text
 def import_statement(path: Path) -> Result[Statement, IngestError] !{fs.read}:
     raw  = fs.read_text(path)?          # ? propagates the typed failure upward
     stmt = parse_statement(raw)?
@@ -51,7 +53,9 @@ def import_statement(path: Path) -> Result[Statement, IngestError] !{fs.read}:
 each typed failure. The arms are **siblings, ordered, and exhaustiveness-checkable**
 — there is no nesting and no unwinding:
 
-```sema
+**Non-runnable sketch.** Application recovery shape only: loading, quarantine and escalation require real application adapters. For executable typed recovery see the parsed function in Declarations.
+
+```text
 expect rows = load_rows(path):
     reconcile(rows)
 except ContractViolation as v:
@@ -75,6 +79,8 @@ replayable `UnwrapFailed` fault. It is for cases you have already proven cannot
 fail, or for scripts. `@assure(gold)` functions **reject reachable `unwrap`** the
 way release builds reject a reachable `todo`:
 
+**Named real-context fragment — `language-error-handling-3`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 value = maybe_value.unwrap()        # aborts with blame if it's None/Err
 ```
@@ -85,15 +91,34 @@ Contract clauses raise typed `ContractViolation` values on failure — and cruci
 the raw result **cannot flow onward** (this is the core Sema principle: a value that
 fails its contract is *typed as failed*):
 
+**Complete executable program — `language-error-handling-4`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
-def normalize(scores: list[f32]) -> list[f32]:
-    require len(scores) > 0
-    ensure  all(0.0 <= s <= 1.0 for s in result)     # a sound, fatal check
-    ...
+struct Money:
+    minor_units: int
 
 struct Account:
     balance: Money sem "Current settled account balance"
     invariant balance.minor_units >= 0
+
+def normalize(scores: list[f64]) -> list[f64] !{}:
+    require len(scores) > 0
+    require all(s >= 0.0 for s in scores)
+    require sum(scores) > 0.0
+    ensure all(0.0 <= s <= 1.0 for s in result)
+    return [s / sum(scores) for s in scores]
+
+def main() -> None !{}:
+    ensure normalize([1.0, 3.0]) == [0.25, 0.75]
+    account = Account(balance=Money(minor_units=100))
+    ensure account.balance.minor_units == 100
+    mut rejected = false
+    mut accepted = false
+    expect normalize([]):
+        accepted = true
+    except ContractViolation as error:
+        rejected = true
+    ensure rejected and not accepted
 ```
 
 - `require` is a **boundary precondition**.
@@ -109,10 +134,18 @@ evidence. The **soft** form, statement-position `check semantics(...)`, never bl
 [/neurosymbolic/contracts/](/neurosymbolic/contracts/).
 
 :::caution[`assert` is rejected]
-The Python spelling `assert` is a **reserved, rejected token** with a
-machine-applicable fix-it to `ensure`/`check`. Python's `assert` strips under
-optimization and unwinds — semantics Sema will not let you accidentally rely on.
+The Python spelling `assert` is a **reserved, rejected token**: a parse error
+(in `sema check` and `sema run` alike) whose fix-it names `ensure`/`check`.
+Python's `assert` strips under optimization and unwinds — semantics Sema will not
+let you accidentally rely on.
 :::
+
+**Exact rejection — `language-error-handling-assert-rejected`.** Non-runnable negative fixture: `sema check` must fail with the parser diagnostic naming `ensure`/`check`. [Fixture source](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
+```sema
+def main() -> None !{}:
+    assert 1 == 1
+```
 
 ## Combinators — fallbacks without new syntax
 
@@ -125,7 +158,9 @@ Expression-level recovery uses prelude methods on `Result`/`Option`:
 | `.map_err(f)` | convert error types at a membrane so `?` can propagate through a differently-typed caller |
 | `.context("...")` | append a human-meaningful frame to the propagation trace before `?` |
 
-```sema
+**Non-runnable sketch.** Application combinator sketch only; Report, Ledger, rates, decoding and rendering require a real ledger integration.
+
+```text
 def snapshot(path: Path) -> Result[Report, ReportError] !{fs.read, model.embed}:
     raw    = fs.read_text(path).context("loading ledger snapshot")?
     ledger = parse[Ledger](raw).map_err(ReportError.malformed)?

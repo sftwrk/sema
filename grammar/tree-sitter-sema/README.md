@@ -20,9 +20,11 @@ npx tree-sitter parse ../../examples/crisis-logistics/src/main.sema
 
 ## Tests
 
-`npm test` regenerates the parser and parses every example file, printing a
-per-file OK/FAIL table; it fails if any file yields ERROR or MISSING nodes:
+`npm test` regenerates the parser, runs the tree-sitter corpus tests in
+`test/corpus/*.txt` (expected trees, including `:error` cases for retired
+spellings), then parses every example file, printing a per-file OK/FAIL table;
+it fails if any file yields ERROR or MISSING nodes:
 
 ```sh
-npx tree-sitter generate && node scripts/parse-examples.js
+npx tree-sitter generate && npx tree-sitter test && node scripts/parse-examples.js
 ```

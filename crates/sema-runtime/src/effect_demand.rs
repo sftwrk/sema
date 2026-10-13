@@ -33,7 +33,7 @@
 
 use std::collections::BTreeSet;
 
-use sema_core::ast::{Effect, EffectRow, ExprKind, FnDef, Lit};
+use sema_core::ast::{Effect, EffectRow, Expr, ExprKind, FnDef, Lit};
 
 /// One required effect: the canonical path plus any endpoint scopes the row
 /// pins it to.
@@ -128,6 +128,40 @@ impl EffectInstance {
     pub(crate) fn scopes(&self) -> &[String] {
         &self.scopes
     }
+}
+
+/// The demand of a directive's inline row (`handle event !{fs.write("out/**")}:`),
+/// which the parser carries whole as the `!` kwarg — a list of `path` /
+/// `path(args)` items, `[*]` for the wildcard. `None` when no row is written;
+/// `Some(vec![])` is `!{}`, a positive claim of purity.
+pub(crate) fn directive_row(kwargs: &[(String, Expr)]) -> Option<Vec<EffectInstance>> {
+    let (_, row) = kwargs.iter().find(|(key, _)| key == "!")?;
+    let ExprKind::List(items) = &row.kind else {
+        return Some(Vec::new());
+    };
+    let entry = |path: &str, args: Vec<Expr>, item: &Expr| {
+        if path == "*" {
+            return EffectInstance::wildcard();
+        }
+        EffectInstance::from_ast(&Effect {
+            span: item.span,
+            path: path.split('.').map(str::to_string).collect(),
+            args,
+        })
+    };
+    Some(
+        items
+            .iter()
+            .filter_map(|item| match &item.kind {
+                ExprKind::Name(path) => Some(entry(path, Vec::new(), item)),
+                ExprKind::Call { func, args } => match &func.kind {
+                    ExprKind::Name(path) => Some(entry(path, args.args.clone(), item)),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect(),
+    )
 }
 
 /// Why a call's effect demand could not be determined. Never treat any of these
@@ -347,14 +381,17 @@ pub(crate) fn single_effect_scope(effect: &str) -> Option<(&str, &str)> {
     Some((path, scope))
 }
 
-/// The bare-builtin (namespace-free) effect table. Only the model-invoking
-/// builtins demand anything; everything else the prelude exposes at top level
-/// is pure value work.
+/// The bare-builtin (namespace-free) effect table. The model-invoking builtins
+/// demand their model effect, and `print` — a console-routed log record
+/// (§5.27) — demands `observe.record`, exactly like `log.*`, so a `!{}` body
+/// cannot print. Everything else the prelude exposes at top level is pure
+/// value work.
 fn builtin_effect(name: &str) -> Option<&'static str> {
     match name {
         "embed" => Some("model.embed"),
         "generate" | "generate_batch" | "generate_stream" | "caption" | "ocr" | "vqa"
         | "transcribe" | "transcribe_stream" => Some("model.invoke"),
+        "print" => Some("observe.record"),
         _ => None,
     }
 }
@@ -454,8 +491,10 @@ fn namespaced_effect(ns: &str, op: &str) -> Option<&'static str> {
             "parse" | "read" => Some("fs.read"),
             _ => None,
         },
+        "math" if op == "kernel_batch_f32" => Some("clock.read"),
         "clock" => match op {
             "wall_s" | "wall_now" | "wall_ms" | "mono_ms" => Some("clock.read"),
+            "sleep" => Some("clock.sleep"),
             _ => None,
         },
         "semantic" => match op {

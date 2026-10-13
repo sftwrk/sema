@@ -1,0 +1,16 @@
+[
+  {
+    "id": "order-near",
+    "source_bin": "A1",
+    "target_bin": "A2",
+    "sku": "synthetic-near",
+    "max_latency_ms": 500
+  },
+  {
+    "id": "order-far",
+    "source_bin": "A1",
+    "target_bin": "D6",
+    "sku": "synthetic-far",
+    "max_latency_ms": 5000
+  }
+]

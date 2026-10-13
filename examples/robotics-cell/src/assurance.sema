@@ -1,0 +1,212 @@
+from robotics_cell.main import analyze_discovered, analyze_files, analyze_inputs, discover_input_files, main, read_observations, read_work_orders, require_telemetry_scalar
+from robotics_cell.domain import FaultKind
+import math
+
+assure gold
+
+test "offline inputs produce distinct plans and exact stored fault evidence":
+    analysis = analyze_inputs("config/orders.json", "config/telemetry.json")
+    ensure analysis.profile == "offline-planning-telemetry"
+    ensure len(analysis.analyses) == 2
+    near = analysis.analyses[0]
+    far = analysis.analyses[1]
+    ensure near.plan.segments != far.plan.segments
+    ensure near.plan.expected_duration_ms != far.plan.expected_duration_ms
+    ensure near.observed_idle and not near.timed_out
+    ensure len(near.faults) == 0
+    ensure not far.observed_idle and not far.timed_out
+    ensure [fault.kind for fault in far.faults] == [FaultKind.slip, FaultKind.collision_risk, FaultKind.vision_drift]
+    ensure all(not analysis.hardware_executed for analysis in analysis.analyses)
+
+
+test "changing order file changes actual plans":
+    original = analyze_inputs("config/orders.json", "config/telemetry.json")
+    changed = analyze_inputs("config/orders-changed.json", "config/telemetry.json")
+    ensure original.orders_sources[0].sha256 != changed.orders_sources[0].sha256
+    ensure original.analyses[0].plan.segments != changed.analyses[0].plan.segments
+
+
+test "moving terminal telemetry cannot claim settled completion":
+    analysis = analyze_inputs("config/orders.json", "config/telemetry-timeout.json")
+    ensure analysis.analyses[0].timed_out
+    ensure not analysis.analyses[0].observed_idle
+    ensure not analysis.analyses[0].hardware_executed
+
+
+test "missing malformed and invalid order inputs reject":
+    for input_path in ["config/missing-orders.json", "config/orders-malformed.json", "config/orders-bad-bin.json"]:
+        mut rejected = false
+        expect admitted_value = read_work_orders(input_path):
+            pass
+        except Error:
+            rejected = true
+        ensure rejected
+
+
+test "malformed and unknown-order telemetry rejects before evidence publication":
+    for input_path in ["config/telemetry-malformed.json", "config/telemetry-unknown-order.json", "config/telemetry-reversed.json"]:
+        mut rejected = false
+        expect admitted_value = analyze_inputs("config/orders.json", input_path):
+            pass
+        except Error:
+            rejected = true
+        ensure rejected
+
+test "missing SKU and missing telemetry axis never default into accepted data":
+    mut missing_sku_rejected = false
+    expect admitted_value = read_work_orders("config/orders-missing-sku.json"):
+        pass
+    except Error:
+        missing_sku_rejected = true
+    ensure missing_sku_rejected
+    mut missing_axis_rejected = false
+    expect admitted_value = read_observations("config/telemetry-missing-axis.json"):
+        pass
+    except Error:
+        missing_axis_rejected = true
+    ensure missing_axis_rejected
+
+
+test "offline evidence reports physical nominal duration and explicit budget infeasibility":
+    analysis = analyze_inputs("config/orders.json", "config/telemetry.json")
+    ensure analysis.analyses[0].nominal_profile == [0.0, 0.5, 1.0]
+    ensure analysis.analyses[0].nominal_duration_ms == 1000
+    ensure analysis.analyses[0].latency_budget_ms == 500
+    ensure not analysis.analyses[0].budget_feasible
+    ensure analysis.analyses[0].plan.expected_duration_ms == 1000
+    ensure analysis.analyses[1].budget_feasible
+    ensure all(analysis.nominal_duration_ms == analysis.plan.expected_duration_ms for analysis in analysis.analyses)
+
+
+test "fractional work order deadline rejects before integer coercion":
+    mut rejected = false
+    expect admitted_value = read_work_orders("config/orders-fractional-latency.json"):
+        pass
+    except Error:
+        rejected = true
+    ensure rejected
+
+
+test "negative fractional telemetry epoch cannot truncate into zero":
+    mut rejected = false
+    expect admitted_value = read_observations("config/telemetry-fractional-epoch.json"):
+        pass
+    except Error:
+        rejected = true
+    ensure rejected
+
+
+test "recorded idle exactly at deadline is not a timeout":
+    analysis = analyze_inputs("config/orders.json", "config/telemetry-deadline-boundary.json")
+    near = analysis.analyses[0]
+    ensure near.elapsed_us == 500000
+    ensure near.latency_budget_us == 500000
+    ensure near.latency_budget_ms == 500
+    ensure near.observed_idle
+    ensure not near.timed_out
+    ensure not near.hardware_executed
+
+
+test "recorded idle after deadline remains observed idle but is timed out":
+    analysis = analyze_inputs("config/orders.json", "config/telemetry-late-idle.json")
+    near = analysis.analyses[0]
+    ensure near.elapsed_us == 500001
+    ensure near.latency_budget_us == 500000
+    ensure near.observed_idle
+    ensure near.timed_out
+    ensure not near.hardware_executed
+
+
+test "wrong base telemetry axis and six textual joints reject before parsing":
+    for input_path in ["config/telemetry-textual-yaw.json", "config/telemetry-textual-joints.json"]:
+        mut rejected = false
+        expect admitted_value = read_observations(input_path):
+            pass
+        except Error:
+            rejected = true
+        ensure rejected
+
+
+test "telemetry scalar boundary rejects nonfinite and nonnumeric values":
+    for invalid in [math.nan, math.inf, "not-a-number", true]:
+        mut rejected = false
+        expect admitted_value = require_telemetry_scalar(invalid):
+            pass
+        except Error:
+            rejected = true
+        ensure rejected
+    require_telemetry_scalar(0)
+    require_telemetry_scalar(0.0)
+
+
+test "sorted work-order and telemetry discovery consumes every actual file":
+    ensure discover_input_files("config/orders") == ["config/orders/01-near.json", "config/orders/02-far.json"]
+    ensure discover_input_files("config/telemetry") == ["config/telemetry/01-near.json", "config/telemetry/02-far.json"]
+    analysis = analyze_discovered("config/orders", "config/telemetry")
+    ensure [item.order.id for item in analysis.analyses] == ["order-near", "order-far"]
+    ensure [item.frames for item in analysis.analyses] == [3, 5]
+    ensure len(analysis.orders_sources) == 2 and len(analysis.telemetry_sources) == 2
+    for source in analysis.orders_sources + analysis.telemetry_sources:
+        ensure source.sha256 == file_sha256(source.path)
+    reordered = analyze_files(["config/orders/02-far.json", "config/orders/01-near.json"], ["config/telemetry/02-far.json", "config/telemetry/01-near.json"])
+    ensure reordered == analysis
+
+test "changed discovered order geometry changes analysis without clipping duration":
+    original = analyze_discovered("config/orders", "config/telemetry")
+    changed = analyze_discovered("config/changed-orders", "config/telemetry")
+    ensure original.orders_sources != changed.orders_sources
+    ensure changed.analyses[0].plan.segments != original.analyses[0].plan.segments
+    ensure changed.analyses[0].nominal_duration_ms == 1500
+    ensure changed.analyses[0].latency_budget_ms == 700
+    ensure not changed.analyses[0].budget_feasible
+
+test "missing empty escaped and non-file discovery rejects":
+    for input_dir in ["config/missing", "config/empty-inputs", "state", "config/../state", "config/not-file-inputs"]:
+        mut rejected = false
+        expect admitted_files = discover_input_files(input_dir):
+            pass
+        except Error:
+            rejected = true
+        ensure rejected
+
+test "cross-file duplicate work orders reject before publication":
+    mut rejected = false
+    expect analysis = analyze_discovered("config/duplicate-orders", "config/telemetry"):
+        pass
+    except Error:
+        rejected = true
+    ensure rejected
+
+test "wrong-base integer and text order evidence rejects":
+    for input_path in ["config/orders-boolean-latency.json", "config/orders-float-latency.json", "config/orders-overflow-latency.json", "config/orders-numeric-sku.json", "config/orders-not-list.json"]:
+        mut rejected = false
+        expect admitted_orders = read_work_orders(input_path):
+            pass
+        except Error:
+            rejected = true
+        ensure rejected
+
+test "actual nonfinite boolean and wrong-base telemetry files reject":
+    for input_path in ["config/telemetry-nonfinite.json", "config/telemetry-boolean-axis.json", "config/telemetry-overflow-epoch.json", "config/telemetry-float-epoch.json", "config/telemetry-not-list.json"]:
+        mut rejected = false
+        expect admitted_frames = read_observations(input_path):
+            pass
+        except Error:
+            rejected = true
+        ensure rejected
+
+# CellRuntime grants only config reads, so the program cannot read its own
+# published state; the release harness compares that artifact with main()'s
+# result. In-program, main()'s result must equal an independent discovery.
+test "entrypoint publishes the complete discovered analysis":
+    analysis = main()
+    discovered = analyze_discovered("config/orders", "config/telemetry")
+    ensure analysis.profile == "offline-planning-telemetry"
+    ensure len(analysis.analyses) == 2
+    ensure [source.path for source in analysis.orders_sources] == ["config/orders/01-near.json", "config/orders/02-far.json"]
+    ensure [source.path for source in analysis.telemetry_sources] == ["config/telemetry/01-near.json", "config/telemetry/02-far.json"]
+    ensure [source.sha256 for source in analysis.orders_sources] == [source.sha256 for source in discovered.orders_sources]
+    ensure [source.sha256 for source in analysis.telemetry_sources] == [source.sha256 for source in discovered.telemetry_sources]
+    ensure [order_analysis.plan.segments for order_analysis in analysis.analyses] == [order_analysis.plan.segments for order_analysis in discovered.analyses]
+    ensure analysis.analyses[0].nominal_duration_ms == 1000
+    ensure all(not order_analysis.hardware_executed for order_analysis in analysis.analyses)

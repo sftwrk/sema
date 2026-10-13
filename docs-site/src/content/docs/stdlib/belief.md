@@ -1,94 +1,73 @@
 ---
 title: std.belief
-description: Beta-Bernoulli calibrated-confidence tracking — soft Bernoulli updates over a parametrizable prior, as a first-class Sema type.
+description: Beta-Bernoulli evidence accumulation with explicit priors and honest calibration limits.
 sidebar:
   order: 2
 ---
 
-`std.belief` gives you a first-class **calibrated-confidence type**. Instead of
-juggling a running average and a count, you hold a `Belief` — a Beta distribution
-over the probability that some hypothesis is true — and feed it observations. Each
-observation is a *soft* Bernoulli update: `alpha += conf`, `beta += 1 - conf`,
-where `conf` is a confidence in `[0, 1]`. The posterior mean is your calibrated
-confidence.
+`std.belief` represents a Beta distribution over a Bernoulli probability. A soft
+observation `conf` updates `alpha += conf` and `beta += 1 - conf`. The mean is
+`alpha / (alpha + beta)`. This mathematical posterior is **not empirical
+calibration evidence** for a model or for arbitrarily supplied scores.
+
+## A complete bounded example
+
+Complete executable project: save the source as `src/main.sema` in a normal Sema
+project. It uses no model, network, or external data. The observation values below
+are explicit synthetic evidence used to demonstrate arithmetic, not measured
+classifier performance.
+
+Complete executable program — `belief-posterior`; [source and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
-from std.belief import Belief, prior, prior_with
-```
-
-## Why it exists
-
-AI pipelines constantly need to answer "how sure are we, given the evidence so
-far?" — and typically grow a hand-rolled Beta-Bernoulli confidence tracker.
-`std.belief` replaces that with a small, verified type. Crucially
-**nothing about the distribution is hardcoded in the runtime**: the prior is a
-parameter you choose, and the update rule is plain Sema you can read.
-
-## Constructing a belief
-
-Start from a prior. `prior()` is the uniform Beta(1, 1) — maximally uncommitted.
-`prior_with(alpha, beta)` sets any prior via pseudo-counts, letting you encode a
-head start (e.g. a skeptical `prior_with(1.0, 4.0)`):
-
-```sema
-b = prior()                 # uniform Beta(1, 1); confidence() == 0.5
-skeptical = prior_with(1.0, 4.0)   # starts around 0.2
-```
-
-## Updating with evidence
-
-`update(conf)` mutates the belief in place and records the new confidence in its
-`history`. Confidence values are soft — `1.0` is a fully-confident positive
-observation, `0.5` is uninformative, `0.0` a fully-confident negative:
-
-```sema
-b = prior()
-b.update(0.9)     # strong positive evidence
-b.update(0.8)
-b.update(0.3)     # some negative evidence
-print(b.confidence())   # posterior mean E[theta] = alpha / (alpha + beta)
-```
-
-For immutable state threading — for example inside an `agent_loop.loop_until`
-step, where a lambda may not mutate captured state — use `bumped(conf)`, which
-returns a **new** belief instead of mutating:
-
-```sema
+from std.belief import Belief, prior
 from std.agent_loop import loop_until
-from std.belief import prior
 
-final = loop_until(
-    prior(),
-    max_iters=10,
-    step=(s => s.bumped(observe_confidence())),
-    done=(s => s.confidence() > 0.95),
-)
+def main() -> None !{observe.record}:
+    uniform = prior()
+    skeptical = Belief(alpha=1.0, beta=4.0, history=[0.2])
+    ensure uniform.confidence() == 0.5
+    ensure skeptical.confidence() == 0.2
+    uniform.update(0.9)
+    uniform.update(0.8)
+    uniform.update(0.3)
+    ensure abs(uniform.confidence() - 0.6) < 1e-12
+    ensure len(uniform.history) == 4
+    updated = loop_until(prior(), 3, state => state.bumped(1.0), state => state.confidence() >= 0.8)
+    ensure updated.confidence() == 0.8
+    ensure prior().confidence() == 0.5
+    informative = Belief(alpha=8.0, beta=2.0, history=[0.8])
+    ensure informative.confidence() == 0.8
+    ensure informative.mode() == 0.875
+    ensure abs(informative.variance() - 16.0 / 1100.0) < 1e-12
+    print("posterior=0.6 bounded-loop=0.8 mode=0.875")
 ```
 
-## Reading the belief
+Run `sema check .` and `SEMA_STRICT=1 sema run .`. The exact output is
+`posterior=0.6 bounded-loop=0.8 mode=0.875`. The executable requirements verify the
+posterior, bounded functional loop, unchanged fresh prior and analytic variance.
+
+## Constructing and updating
+
+`prior()` is the public uniform Beta(1, 1) constructor. For a chosen prior, use the
+public `Belief(alpha=..., beta=..., history=...)` constructor with positive shape
+parameters and an initial mean in `history`. `prior_with` is an internal helper,
+not an importable public API. No documentation-only export is implied.
+
+`update(conf)` mutates the receiver and appends the updated confidence to history.
+`bumped(conf)` returns a new belief for immutable state threading; it does not
+append a history sample. Admit confidence observations in `[0, 1]` at your input
+boundary. Do not interpret a score of `0.5` as no observation: it adds equal
+pseudo-counts, changing uncertainty even when the mean remains the same.
+
+## Reading the distribution
 
 | Method | Meaning |
 |---|---|
-| `confidence()` | Posterior mean `alpha / (alpha + beta)` — your calibrated confidence |
-| `mode()` | Posterior mode (defined only when `alpha > 1` and `beta > 1`) |
-| `variance()` | Posterior variance — how tightly the belief is concentrated |
+| `confidence()` | Posterior mean `alpha / (alpha + beta)` |
+| `mode()` | Interior mode `(alpha - 1)/(alpha + beta - 2)` when both shapes exceed 1; the current implementation returns `0.0` otherwise |
+| `variance()` | `alpha * beta / ((alpha + beta)^2 * (alpha + beta + 1))` |
 
-```sema
-b = prior_with(8.0, 2.0)
-print(b.confidence())   # 0.8   — the point estimate
-print(b.mode())         # ~0.875 — the most likely theta
-print(b.variance())     # shrinks as evidence accumulates
-```
-
-Use `variance()` (or the width it implies) to decide *when you have seen enough
-evidence to stop* — a natural termination signal for agentic search.
-
-:::tip[Confidence is a calibrated quantity]
-Because a `Belief` is a real posterior, `variance()` gives you honest
-uncertainty, not just a point estimate. Pair it with the calibrated
-[`~=` similarity operator](/neurosymbolic/similarity/) to turn fuzzy matches
-into evidence you can accumulate.
-:::
-
-See the full signature list — all fields and effect rows — in the generated
-[std.belief API reference](/reference/stdlib-api/belief/).
+A stopping threshold is an application choice, not a scientific guarantee. Keep
+its validation separate from the correctness of these update equations. See the
+[generated API](/reference/stdlib-api/belief/) for public declarations and effects.

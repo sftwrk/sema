@@ -1,4 +1,4 @@
-//! Deterministic forward-AD differential gate against pinned PyTorch 2.12.1.
+//! Deterministic forward-AD differential gate against pinned PyTorch 2.14.1.
 //! A fixed 900-candidate depth-3 corpus is rendered independently as equation
 //! source, a `Sym` tree, and PyTorch source. PyTorch classifies every candidate
 //! first; Sema must then match every acceptance/error class and provide at
@@ -19,7 +19,7 @@ use sema_math::{EvalCtx, MathError, MathValue, Sym};
 
 mod common;
 
-const PINNED_TORCH: &str = "2.12.1";
+const PINNED_TORCH: &str = "2.14.1";
 const SEED: u64 = 0x5345_4D41_4144_3530;
 const CANDIDATES: usize = 900;
 const SMOOTH_SECOND_CASES: usize = 120;
@@ -35,8 +35,8 @@ try:
     import torch
 except Exception as error:
     raise SystemExit(f"PyTorch import failed: {error}")
-if torch.__version__.split("+", 1)[0] != "2.12.1":
-    raise SystemExit(f"expected PyTorch 2.12.1, got {torch.__version__}")
+if torch.__version__.split("+", 1)[0] != "2.14.1":
+    raise SystemExit(f"expected PyTorch 2.14.1, got {torch.__version__}")
 class DomainFailure(Exception): pass
 def checked(value):
     if not torch.isfinite(value).all().item():

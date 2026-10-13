@@ -1,0 +1,23 @@
+[
+  {
+    "order_id": "order-near",
+    "epoch_us": -0.5,
+    "x_mm": -750.0,
+    "y_mm": -600.0,
+    "z_mm": 350.0,
+    "roll_rad": 0.0,
+    "pitch_rad": 0.0,
+    "yaw_rad": 0.0,
+    "values_rad": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "gripper_force_n": 8.0,
+    "vibration_rms": 0.1,
+    "state": "idle"
+  }
+]

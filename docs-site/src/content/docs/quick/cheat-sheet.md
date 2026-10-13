@@ -3,7 +3,9 @@ title: Cheat Sheet
 description: The one-page Sema reference — program anatomy, toolchain commands, types, strings, effect rows, contracts, and the neurosymbolic one-liners.
 ---
 
-Everything on this page is runnable as written. For the full declaration
+Each Sema program below is complete; the model example also needs the explicitly
+stated backend configuration. Expected results are acceptance criteria, not a
+claim of a fresh verification run. For the full declaration
 inventory see [Declarations](/quick/declarations/); for how a project hangs
 together see [Architecture](/quick/architecture/); for the idea behind the
 language see the [Mental Model](/start/mental-model/).
@@ -12,6 +14,8 @@ language see the [Mental Model](/start/mental-model/).
 
 One program, every core move — record types with intent, pure functions with
 contracts, structural matching with typed regex groups, f-strings:
+
+**Complete executable program — `quick-cheat-sheet-1`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 struct Invoice:                                     # nominal record type
@@ -31,7 +35,7 @@ def parse(line: str) -> Invoice !{}:
         case _:
             return Invoice(vendor="unknown", cents=0)
 
-def main() -> str !{}:
+def main() -> str !{observe.record}:               # print is an observable effect
     invoices = [parse(l) for l in ["ACME 1200", "GLOBEX 800"]]
     report = f"total = {total(invoices)} cents"     # f-string interpolation
     print(report)                                   # prints: total = 2000 cents
@@ -69,16 +73,24 @@ Environment switches (all fail-closed on bad values):
 | Collections | `list[T]` `dict[K, V]` `tuple` `set` | Python-shaped literals: `[1, 2]`, `{"k": v}`, `(a, b)`. |
 | No null | `Option[T]` = `Some(x)` / `None` | Consume with `match`, combinators, or `?` — never an identity test. |
 | Fallibility | `Result[T, E]` = `Ok(x)` / `Err(e)` | `expr?` propagates the typed failure upward. |
+| Quantities | `2.5nm` `310K` `5mM` `-70mV` `2m^2`, `Quantity(2.16e-10, "m^2/s")`, `Quantity[m/s]` | SI units with prefixes (`m` metre, `M` molar, `mM`, `ms`); `+ - <` need one dimension, `* /` combine, dimensionless → `float`; `q.to("um")`, `q.value_in("um")`; constants `from std.units import k_B`; equations take `x.value_in(u)`. [Quantities & Units](/language/quantities/) |
 | Nominal | `struct` / `enum` / `trait` + `impl` | Structs carry `sem` intent and `invariant` clauses; enums have payload variants; traits have laws and `impl Trait for Type`. |
+
+**Complete executable program — `quick-cheat-sheet-2`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 def head(xs: list[int]) -> Option[int] !{}:
     return Some(xs[0]) if len(xs) > 0 else None
 
 def main() -> int !{}:
+    ensure head([]) == None
     match head([3, 1, 4]):                 # consume by matching -- exhaustive
-        case Some(x): return x             # -> 3
-        case None:    return -1
+        case Some(x):
+            ensure x == 3
+            return x             # -> 3
+        case None:
+            ensure false
+            return -1
 ```
 
 ## Strings
@@ -94,8 +106,10 @@ def main() -> int !{}:
 | `sql"…"` | Tagged SQL literal. |
 | Escapes | `\n \t \r \\ \" \' \0 \xHH \uXXXX \UXXXXXXXX`, `\<newline>` continuation. An **unknown escape is a loud error**, never passed through. |
 
+**Complete executable program — `quick-cheat-sheet-3`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
-def main() -> str !{}:
+def main() -> str !{observe.record}:
     raw  = r"C:\data\raw"                  # raw: backslashes kept
     pat  = re"^[0-9]+$"                    # compiled regex literal
     q    = sql"select * from t where id = ?"   # tagged SQL literal
@@ -133,13 +147,15 @@ Plus one interpreted, never evaluated — `ensure total`: a **verified**
 totality claim on the exact-arithmetic fragment, fail-closed at `sema check`
 and load (§3.6, D129).
 
+**Complete executable program — `quick-cheat-sheet-4`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 def clamp(x: int, lo: int, hi: int) -> int !{}:
     require lo <= hi                        # precondition: caller's fault
     ensure lo <= result and result <= hi    # postcondition: body's fault
     return min(max(x, lo), hi)
 
-def main() -> int !{}:
+def main() -> int !{observe.record}:
     print(clamp(99, 0, 10))                 # prints: 10
     return clamp(99, 0, 10)
 ```
@@ -153,33 +169,44 @@ def main() -> int !{}:
 | `semantics("claim", x, alpha=0.05)` | A natural-language predicate as a typed guard, with a stated error budget. |
 | `simulate def f(x) -> T by m:` | The model writes the body; `sem` steers it, `budget` caps it, `ensure` gates the output deterministically. |
 | `loop until <cond> max_iters N:` | Convergence loop with a mandatory bound. |
-| `with meter as u:` / `with budget(calls=…, tokens=…) as b:` | Ambient usage accounting; `budget` is the hard cap that raises instead of overspending. |
+| `with meter as u:` / `with budget(model_calls=…, tokens=…) as b:` | Ambient usage accounting; `budget` is the hard cap that raises instead of overspending. |
+
+**Complete executable program — `quick-cheat-sheet-5`.** Explicit deterministic test engine in the fixture manifest; not evidence of model quality. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 model writer = model("qwen3-8b-instruct")
 
 simulate def slogan(product: str) -> str by writer:   # body is generated,
     sem "A short, upbeat slogan for the product."     # steered by intent,
-    budget tokens=64, time="2s"                       # capped per call,
+    budget tokens=64, time=2s                         # capped per call,
     ensure len(result) > 0                            # gated deterministically
 
-def main() -> str !{model.invoke, model.embed}:
+def main() -> str !{model.invoke, model.embed, observe.record}:
     s = "the cat sat" ~= "a cat was sitting"          # Sim (graded), never bool
     notes = ["refund issued", "cat photos", "invoice overdue"]
     money = semantic.filter(notes, "notes about money")
     if semantics("the notes concern finance", money, alpha=0.05):
         print(f"sim={s.score:.2f} money={money}")
-    return slogan("solar kettle")
+    ensure 0.0 <= s.score and s.score <= 1.0
+    ensure all(note in notes for note in money)
+    answer = slogan("solar kettle")
+    ensure len(answer) > 0
+    print("model example complete")
+    return answer
 ```
 
+**Complete executable program — `quick-cheat-sheet-6`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
-def main() -> int !{model.embed}:
+def main() -> int !{model.embed, observe.record}:
     mut tries = 0
     loop until tries >= 3 max_iters 10:               # bounded convergence loop
         tries = tries + 1
-    with budget(calls=10, tokens=10_000) as b:        # hard cap: raises, never overspends
+    with budget(model_calls=10, tokens=10_000) as b:  # hard cap: raises, never overspends
         kept = semantic.dedup(["cat", "cat", "dog"], 0.99)
+        ensure kept == ["cat", "dog"]
         print(f"tries={tries} kept={kept}")           # prints: tries=3 kept=["cat", "dog"]
+    ensure tries == 3
     return tries
 ```
 
@@ -193,7 +220,7 @@ they fail loud with a typed error — never a silent mock.
 |---|---|
 | `sema.toml` | The manifest (optional): `[package] name`/`edition`, `[engine] deterministic`, `[assurance] default`. |
 | `src/*.sema` | One module per file; `src/main.sema` defines `main()`. `pub` marks the public surface — everything else is module-private. |
-| `tests/` | Nothing special — Sema has no separate test tree. Tests are inline `test "…":` blocks next to the code they defend in `src/*.sema`, executed by `sema assure`. |
+| `tests/` | Discovered by `check` and `assure`, not `run`. Inline `test "…":` blocks may also live next to the code they defend in `src/*.sema`. |
 | `docs/api/` | Default output of `sema doc` — Markdown per module, HTML with `--html`. |
 | `.sema/` | Runtime state: recorded runs and journals under `.sema/runs/`, installed native packages under `.sema/packages/`. |
 | `from std.x import …` | The stdlib: `agent_loop` `agents` `belief` `cache` `circuits` `collections` `completion` `document` `provenance` `usage` `web`. Library modules need an import; effect capabilities (`fs`, `net`, …) stay ambient because the effect row already declares them. |

@@ -8,7 +8,956 @@ sidebar:
 
 # native builtins
 
-Ambient constructors and tensor/embedding builtins — no import required.
+Ambient native constructors, collections, casts, tensors and provider calls — no import required.
+
+# native
+
+## `len(value) -> int`
+
+Length of a supported sequence, dictionary, set, or embedding.
+
+- domain: Length of a supported sequence, dictionary, set, or embedding.
+- shape: scalar
+- returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `len([1, 2])`
+
+## `abs(value) -> float | Tensor`
+
+Absolute value of a numeric scalar or tensor.
+
+- domain: Absolute value of a numeric scalar or tensor.
+- shape: scalar
+- returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `abs(-2)`
+
+## `max_abs(value...) -> any`
+
+Largest absolute magnitude over one or more numeric scalars or tensors.
+
+- domain: Largest absolute magnitude over one or more numeric scalars or tensors.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `max_abs(1, -3)`
+
+## `clamp(value, lower, upper) -> float | Tensor`
+
+Clamp a value between compatible lower and upper bounds.
+
+- domain: Clamp a value between compatible lower and upper bounds.
+- shape: scalar
+- returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `clamp(3, 0, 2)`
+
+## `range(start_or_stop, stop?) -> list[int]`
+
+Materialized unit-step integer range; one stop or two start/stop bounds.
+
+- domain: Materialized unit-step integer range; one stop or two start/stop bounds.
+- shape: scalar
+- returns: `list[int]`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `range(1, 4)`
+
+## `round(value) -> int`
+
+Nearest integer, ties to even.
+
+- domain: Nearest integer, ties to even.
+- shape: scalar
+- returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `round(2.5)`
+
+## `floor(value) -> int`
+
+Floor a numeric scalar.
+
+- domain: Floor a numeric scalar.
+- shape: scalar
+- returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `floor(2.5)`
+
+## `ceil(value) -> int`
+
+Ceiling of a numeric scalar.
+
+- domain: Ceiling of a numeric scalar.
+- shape: scalar
+- returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `ceil(2.5)`
+
+## `hash(value) -> int`
+
+Stable nonnegative hash under dictionary-key identity.
+
+- domain: Stable nonnegative hash under dictionary-key identity.
+- shape: scalar
+- returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `hash("sema")`
+
+## `sorted(values) -> any`
+
+Stable sorted copy with an optional callback key and boolean reverse.
+
+- domain: Stable sorted copy with an optional callback key and boolean reverse.
+- shape: scalar
+- returns: `any`
+- keywords: `key`, `reverse`
+- duplicate keywords and positional/keyword rebinding: rejected
+- executed callback: keyword `key`; its effects are required in addition to the native effects; absent or `None` executes no callback
+- example: `sorted([3, 1, 2], reverse=true)`
+
+## `sort_by_score_desc(value) -> any`
+
+Stable descending score order, with ascending id tie breaking.
+
+- domain: Stable descending score order, with ascending id tie breaking.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `sort_by_score_desc([])`
+
+## `unique(value) -> any`
+
+Keep first occurrences by value equality.
+
+- domain: Keep first occurrences by value equality.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `unique([1, 1, 2])`
+
+## `tokens(value) -> int`
+
+Count tokens with the configured tokenizer or the documented byte estimator.
+
+- domain: Count tokens with the configured tokenizer or the documented byte estimator.
+- shape: scalar
+- returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `tokens("hello")`
+
+## `words(value) -> any`
+
+Lowercased maximal word runs.
+
+- domain: Lowercased maximal word runs.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `words("Hello world")`
+
+## `int(value?) -> int`
+
+Convert a scalar to an exact integer; no input gives zero.
+
+- domain: Convert a scalar to an exact integer; no input gives zero.
+- shape: scalar
+- returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `int("12")`
+
+## `Int(value?) -> int`
+
+Convert a scalar to an exact integer; no input gives zero.
+
+- domain: Convert a scalar to an exact integer; no input gives zero.
+- shape: scalar
+- returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `Int(12.5)`
+
+## `i64(value?) -> int`
+
+Two's-complement signed 64-bit narrowing.
+
+- domain: Two's-complement signed 64-bit narrowing.
+- shape: scalar
+- returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `i64(12)`
+
+## `i32(value?) -> int`
+
+Two's-complement signed 32-bit narrowing.
+
+- domain: Two's-complement signed 32-bit narrowing.
+- shape: scalar
+- returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `i32(12)`
+
+## `i16(value?) -> int`
+
+Two's-complement signed 16-bit narrowing.
+
+- domain: Two's-complement signed 16-bit narrowing.
+- shape: scalar
+- returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `i16(12)`
+
+## `i8(value?) -> int`
+
+Two's-complement signed 8-bit narrowing.
+
+- domain: Two's-complement signed 8-bit narrowing.
+- shape: scalar
+- returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `i8(200)`
+
+## `u64(value?) -> int`
+
+Unsigned 64-bit narrowing.
+
+- domain: Unsigned 64-bit narrowing.
+- shape: scalar
+- returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `u64(12)`
+
+## `u32(value?) -> int`
+
+Unsigned 32-bit narrowing.
+
+- domain: Unsigned 32-bit narrowing.
+- shape: scalar
+- returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `u32(12)`
+
+## `u16(value?) -> int`
+
+Unsigned 16-bit narrowing.
+
+- domain: Unsigned 16-bit narrowing.
+- shape: scalar
+- returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `u16(12)`
+
+## `u8(value?) -> int`
+
+Unsigned 8-bit narrowing.
+
+- domain: Unsigned 8-bit narrowing.
+- shape: scalar
+- returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `u8(300)`
+
+## `float(value?) -> float`
+
+Convert to f64; no input gives zero.
+
+- domain: Convert to f64; no input gives zero.
+- shape: scalar
+- returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `float(2)`
+
+## `f64(value?) -> float`
+
+Convert to f64; no input gives zero.
+
+- domain: Convert to f64; no input gives zero.
+- shape: scalar
+- returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `f64(2)`
+
+## `f32(value?) -> float`
+
+Round through the f32 format.
+
+- domain: Round through the f32 format.
+- shape: scalar
+- returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `f32(0.1)`
+
+## `f16(value?) -> float`
+
+Round through the f16 format.
+
+- domain: Round through the f16 format.
+- shape: scalar
+- returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `f16(0.1)`
+
+## `bf16(value?) -> float`
+
+Round through the bf16 format.
+
+- domain: Round through the bf16 format.
+- shape: scalar
+- returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `bf16(0.1)`
+
+## `f8(value?) -> float`
+
+Round through the bounded f8 format.
+
+- domain: Round through the bounded f8 format.
+- shape: scalar
+- returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `f8(0.1)`
+
+## `str(value?) -> str`
+
+Display-coerce one value; no input gives empty text.
+
+- domain: Display-coerce one value; no input gives empty text.
+- shape: scalar
+- returns: `str`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `str(12)`
+
+## `bool(value?) -> bool`
+
+Checked truth conversion; no input gives false.
+
+- domain: Checked truth conversion; no input gives false.
+- shape: scalar
+- returns: `bool`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `bool(1)`
+
+## `enumerate(value) -> any`
+
+Pair sequence values with zero-based indices.
+
+- domain: Pair sequence values with zero-based indices.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `enumerate([4, 5])`
+
+## `zip(sequences...) -> any`
+
+Zip positional sequences through the shortest length.
+
+- domain: Zip positional sequences through the shortest length.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `zip([1, 2], [3])`
+
+## `reversed(value) -> any`
+
+Return a reversed sequence copy.
+
+- domain: Return a reversed sequence copy.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `reversed([1, 2])`
+
+## `map(callback, values) -> any`
+
+Apply a callback to every sequence element, preserving tensor shape.
+
+- domain: Apply a callback to every sequence element, preserving tensor shape.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- executed callback: `callback` (positional index 0, zero-based); its effects are required in addition to the native effects
+- example: `map(lambda x: x + 1, [1, 2])`
+
+## `filter(callback, values) -> any`
+
+Keep elements passing a checked callback predicate.
+
+- domain: Keep elements passing a checked callback predicate.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- executed callback: `callback` (positional index 0, zero-based); its effects are required in addition to the native effects
+- example: `filter(lambda x: x > 0, [-1, 2])`
+
+## `print(values...) -> any`
+
+Print space-separated values followed by a newline; sep/end options are not supported.
+
+- domain: Print space-separated values followed by a newline; sep/end options are not supported.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- effects: `observe.record`
+- example: `print("hello")`
+
+## `list(value?) -> any`
+
+Materialize one sequence, or construct an empty list.
+
+- domain: Materialize one sequence, or construct an empty list.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `list((1, 2))`
+
+## `dict(value?) -> any`
+
+Construct a dictionary from key/value pairs, or an empty dictionary.
+
+- domain: Construct a dictionary from key/value pairs, or an empty dictionary.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `dict([("x", 1)])`
+
+## `bytes(value?) -> any`
+
+Construct immutable bytes from bytes or exact byte integers.
+
+- domain: Construct immutable bytes from bytes or exact byte integers.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `bytes([65, 66])`
+
+## `Some(value) -> any`
+
+Construct a present Option value.
+
+- domain: Construct a present Option value.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `Some(1)`
+
+## `Ok(value) -> any`
+
+Construct a successful Result.
+
+- domain: Construct a successful Result.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `Ok(1)`
+
+## `Err(value) -> any`
+
+Construct a failed Result.
+
+- domain: Construct a failed Result.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `Err("failure")`
+
+## `call(callable, arguments?) -> any`
+
+Invoke a callable with an optional positional argument list.
+
+- domain: Invoke a callable with an optional positional argument list.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- executed callback: `callable` (positional index 0, zero-based); its effects are required in addition to the native effects
+- example: `call(lambda: 1)`
+
+## `trace(error?) -> any`
+
+Capture the most recent error, optionally replacing it with an explicit error.
+
+- domain: Capture the most recent error, optionally replacing it with an explicit error.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `trace()`
+
+## `option(name) -> any`
+
+Read a typed program argument with an optional default.
+
+- domain: Read a typed program argument with an optional default.
+- shape: scalar
+- returns: `any`
+- keywords: `default`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `option("--count", default=2)`
+
+## `flag(name) -> bool`
+
+Read a boolean program flag.
+
+- domain: Read a boolean program flag.
+- shape: scalar
+- returns: `bool`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `flag("--verbose")`
+
+## `generate(prompt, max_tokens?) -> str`
+
+Generate text with an optional positional output-token cap.
+
+- domain: Generate text with an optional positional output-token cap.
+- shape: scalar
+- returns: `str`
+- duplicate keywords and positional/keyword rebinding: rejected
+- effects: `model.invoke`
+- example: `generate("hello", 8)`
+
+## `generate_stream(prompt, max_tokens?) -> any`
+
+Stream generation chunks with a positional output-token cap.
+
+- domain: Stream generation chunks with a positional output-token cap.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- effects: `model.invoke`
+- example: `generate_stream("hello", 8)`
+
+## `generate_batch(prompts, max_tokens?) -> any`
+
+Generate an ordered batch with a positional output-token cap.
+
+- domain: Generate an ordered batch with a positional output-token cap.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- effects: `model.invoke`
+- example: `generate_batch(["hello"], 8)`
+
+## `transcribe(value) -> str`
+
+Transcribe an audio input through the configured provider.
+
+- domain: Transcribe an audio input through the configured provider.
+- shape: scalar
+- returns: `str`
+- duplicate keywords and positional/keyword rebinding: rejected
+- effects: `model.invoke`
+- example: `transcribe("audio.wav")`
+
+## `transcribe_stream(value) -> any`
+
+Stream audio transcript segments.
+
+- domain: Stream audio transcript segments.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- effects: `model.invoke`
+- example: `transcribe_stream("audio.wav")`
+
+## `caption(value) -> str`
+
+Caption one image through the configured provider.
+
+- domain: Caption one image through the configured provider.
+- shape: scalar
+- returns: `str`
+- duplicate keywords and positional/keyword rebinding: rejected
+- effects: `model.invoke`
+- example: `caption("image.png")`
+
+## `ocr(value) -> str`
+
+Recognize text in one image.
+
+- domain: Recognize text in one image.
+- shape: scalar
+- returns: `str`
+- duplicate keywords and positional/keyword rebinding: rejected
+- effects: `model.invoke`
+- example: `ocr("image.png")`
+
+## `vqa(image, question) -> str`
+
+Answer one question about an image.
+
+- domain: Answer one question about an image.
+- shape: scalar
+- returns: `str`
+- duplicate keywords and positional/keyword rebinding: rejected
+- effects: `model.invoke`
+- example: `vqa("image.png", "What is shown?")`
+
+## `image(value) -> any`
+
+Construct an image content part.
+
+- domain: Construct an image content part.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `image("image.png")`
+
+## `audio(value) -> any`
+
+Construct an audio content part.
+
+- domain: Construct an audio content part.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `audio("audio.wav")`
+
+## `attachment(value) -> any`
+
+Construct a file content part.
+
+- domain: Construct a file content part.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `attachment("file.txt")`
+
+## `attach(value) -> any`
+
+Construct a file content part.
+
+- domain: Construct a file content part.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `attach("file.txt")`
+
+## `content_text(value) -> any`
+
+Construct a text content part.
+
+- domain: Construct a text content part.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `content_text("hello")`
+
+## `message(role, parts) -> any`
+
+Construct a role-tagged message with content parts.
+
+- domain: Construct a role-tagged message with content parts.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `message("user", ["hello"])`
+
+## `compose(value) -> any`
+
+Compose messages, resolving modalities only after argument validation.
+
+- domain: Compose messages, resolving modalities only after argument validation.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `compose([message("user", ["hello"])])`
+
+## `compile(source, under?) -> any`
+
+Admit staged source with sandbox and agent-envelope options.
+
+- domain: Admit staged source with sandbox and agent-envelope options.
+- shape: scalar
+- returns: `any`
+- keywords: `sandbox`, `under`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `compile("def f() -> int !{}:\n    return 1\n")`
+
+## `signal(value) -> any`
+
+Signal construction requires an explicit payload type.
+
+- domain: Signal construction requires an explicit payload type.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `signal[int]("approval")`
+
+## `file_sha256(value) -> str`
+
+SHA-256 of a confined project file.
+
+- domain: SHA-256 of a confined project file.
+- shape: scalar
+- returns: `str`
+- duplicate keywords and positional/keyword rebinding: rejected
+- effects: `fs.read`
+- example: `file_sha256("sema.toml")`
+
+## `json_read(value) -> any`
+
+Read and decode a confined JSON file.
+
+- domain: Read and decode a confined JSON file.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- effects: `fs.read`
+- example: `json_read("data.json")`
+
+## `json_decode(value) -> any`
+
+Decode a JSON string.
+
+- domain: Decode a JSON string.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `json_decode("{}")`
+
+## `json_encode(value) -> str`
+
+Encode a value as JSON.
+
+- domain: Encode a value as JSON.
+- shape: scalar
+- returns: `str`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `json_encode([1])`
+
+## `toml_read(value) -> any`
+
+Read and decode a confined TOML file.
+
+- domain: Read and decode a confined TOML file.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- effects: `fs.read`
+- example: `toml_read("sema.toml")`
+
+## `toml_decode(value) -> any`
+
+Decode a TOML string.
+
+- domain: Decode a TOML string.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `toml_decode("x = 1")`
+
+## `sha256_value(value) -> str`
+
+Hash text or bytes.
+
+- domain: Hash text or bytes.
+- shape: scalar
+- returns: `str`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `sha256_value("hello")`
+
+## `sha256_json_value(value) -> str`
+
+Hash a JSON encoding.
+
+- domain: Hash a JSON encoding.
+- shape: scalar
+- returns: `str`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `sha256_json_value([1])`
+
+## `sha256_file(value) -> str`
+
+Hash a confined project file.
+
+- domain: Hash a confined project file.
+- shape: scalar
+- returns: `str`
+- duplicate keywords and positional/keyword rebinding: rejected
+- effects: `fs.read`
+- example: `sha256_file("sema.toml")`
+
+## `base64_decode_bytes(payload, expected_sha256, max_items) -> any`
+
+Decode bounded base64 byte integers with a checked digest.
+
+- domain: Decode bounded base64 byte integers with a checked digest.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `base64_decode_bytes("", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", 0)`
+
+## `base64_decode_u16_le(payload, expected_sha256, max_items) -> any`
+
+Decode bounded little-endian u16 values with a checked digest.
+
+- domain: Decode bounded little-endian u16 values with a checked digest.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `base64_decode_u16_le("", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", 0)`
+
+## `base64_decode_f32_le(payload, expected_sha256, max_items) -> any`
+
+Decode bounded finite little-endian f32 values with a checked digest.
+
+- domain: Decode bounded finite little-endian f32 values with a checked digest.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `base64_decode_f32_le("", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", 0)`
+
+## `hash_text(value) -> str`
+
+Short deterministic text digest.
+
+- domain: Short deterministic text digest.
+- shape: scalar
+- returns: `str`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `hash_text("hello")`
+
+## `hash_int(value) -> int`
+
+Nonnegative FNV-1a text hash.
+
+- domain: Nonnegative FNV-1a text hash.
+- shape: scalar
+- returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `hash_int("hello")`
+
+## `slug(value) -> str`
+
+Hyphen-joined lowercase word runs.
+
+- domain: Hyphen-joined lowercase word runs.
+- shape: scalar
+- returns: `str`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `slug("Hello world")`
+
+## `statistical() -> str`
+
+Verification marker; takes no call arguments.
+
+- domain: Verification marker; takes no call arguments.
+- shape: scalar
+- returns: `str`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `statistical()`
+
+## `best_effort() -> str`
+
+Verification marker; takes no call arguments.
+
+- domain: Verification marker; takes no call arguments.
+- shape: scalar
+- returns: `str`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `best_effort()`
+
+## `proved() -> str`
+
+Verification marker; takes no call arguments.
+
+- domain: Verification marker; takes no call arguments.
+- shape: scalar
+- returns: `str`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `proved()`
+
+## `checked() -> str`
+
+Verification marker; takes no call arguments.
+
+- domain: Verification marker; takes no call arguments.
+- shape: scalar
+- returns: `str`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `checked()`
+
+## `conformal_martingale() -> str`
+
+Monitor marker; takes no call arguments.
+
+- domain: Monitor marker; takes no call arguments.
+- shape: scalar
+- returns: `str`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `conformal_martingale()`
+
+## `alert(value?) -> any`
+
+Journal an optional detail value.
+
+- domain: Journal an optional detail value.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- effects: `observe.record`
+- example: `alert("notice")`
+
+## `quarantine(value?) -> any`
+
+Journal an optional detail value.
+
+- domain: Journal an optional detail value.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- effects: `observe.record`
+- example: `quarantine("notice")`
+
+## `publish(value?) -> any`
+
+Journal an optional detail value.
+
+- domain: Journal an optional detail value.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- effects: `observe.record`
+- example: `publish("notice")`
+
+## `replay(value?) -> any`
+
+Journal an optional detail value.
+
+- domain: Journal an optional detail value.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- effects: `observe.record`
+- example: `replay("notice")`
+
+## `degrade(value?) -> any`
+
+Journal an optional detail value.
+
+- domain: Journal an optional detail value.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- effects: `observe.record`
+- example: `degrade("notice")`
+
+## `sample(value?) -> any`
+
+Journal an optional detail value.
+
+- domain: Journal an optional detail value.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- effects: `observe.record`
+- example: `sample("notice")`
+
+## `ring(value?) -> any`
+
+Journal an optional detail value.
+
+- domain: Journal an optional detail value.
+- shape: scalar
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- effects: `observe.record`
+- example: `ring("notice")`
 
 # rational
 
@@ -19,6 +968,7 @@ Exact rational constructor: canonical coprime form, positive denominator.
 - domain: one finite number (exact binary-rational conversion for floats), or int numerator and nonzero int denominator
 - shape: constructor
 - returns: `rational`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `QQ(1, 3)`
 
 ## `Rational(value, denominator?) -> rational`
@@ -28,6 +978,7 @@ Exact rational constructor: canonical coprime form, positive denominator.
 - domain: one finite number (exact binary-rational conversion for floats), or int numerator and nonzero int denominator
 - shape: constructor
 - returns: `rational`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `Rational(2, 4)`
 
 ## `rational(value, denominator?) -> rational`
@@ -37,6 +988,7 @@ Exact rational constructor: canonical coprime form, positive denominator.
 - domain: one finite number (exact binary-rational conversion for floats), or int numerator and nonzero int denominator
 - shape: constructor
 - returns: `rational`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `rational(0.5)`
 
 ## `to_QQ(value, denominator?) -> rational`
@@ -46,6 +998,7 @@ Exact rational constructor: canonical coprime form, positive denominator.
 - domain: one finite number (exact binary-rational conversion for floats), or int numerator and nonzero int denominator
 - shape: constructor
 - returns: `rational`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `to_QQ(0.5)`
 
 # sets_logic
@@ -57,6 +1010,7 @@ Construct a canonical finite set from explicit elements.
 - domain: explicit immutable finite sets, at most 4096 output elements; no tensor coercion
 - shape: finite set / three-valued logic
 - returns: `FiniteSet`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `FiniteSet(1, 2, 2)`
 
 ## `set(iterable?) -> FiniteSet`
@@ -66,6 +1020,7 @@ Explicitly convert a list, tuple, or FiniteSet to FiniteSet.
 - domain: explicit immutable finite sets, at most 4096 output elements; no tensor coercion
 - shape: finite set / three-valued logic
 - returns: `FiniteSet`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `set([1, 2, 2])`
 
 ## `subset(left, right) -> bool`
@@ -75,6 +1030,7 @@ Test extensional subset.
 - domain: explicit immutable finite sets, at most 4096 output elements; no tensor coercion
 - shape: finite set / three-valued logic
 - returns: `bool`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `subset({1}, {1, 2})`
 
 ## `proper_subset(left, right) -> bool`
@@ -84,6 +1040,7 @@ Test strict extensional subset.
 - domain: explicit immutable finite sets, at most 4096 output elements; no tensor coercion
 - shape: finite set / three-valued logic
 - returns: `bool`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `proper_subset({1}, {1, 2})`
 
 ## `superset(left, right) -> bool`
@@ -93,6 +1050,7 @@ Test extensional superset.
 - domain: explicit immutable finite sets, at most 4096 output elements; no tensor coercion
 - shape: finite set / three-valued logic
 - returns: `bool`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `superset({1, 2}, {1})`
 
 ## `union(left, right) -> FiniteSet`
@@ -102,6 +1060,7 @@ Bounded finite-set union.
 - domain: explicit immutable finite sets, at most 4096 output elements; no tensor coercion
 - shape: finite set / three-valued logic
 - returns: `FiniteSet`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `union({1}, {2})`
 
 ## `intersection(left, right) -> FiniteSet`
@@ -111,6 +1070,7 @@ Bounded finite-set intersection.
 - domain: explicit immutable finite sets, at most 4096 output elements; no tensor coercion
 - shape: finite set / three-valued logic
 - returns: `FiniteSet`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `intersection({1, 2}, {2, 3})`
 
 ## `set_difference(left, right) -> FiniteSet`
@@ -120,6 +1080,7 @@ Bounded finite-set difference.
 - domain: explicit immutable finite sets, at most 4096 output elements; no tensor coercion
 - shape: finite set / three-valued logic
 - returns: `FiniteSet`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `set_difference({1, 2}, {2})`
 
 ## `symmetric_difference(left, right) -> FiniteSet`
@@ -129,6 +1090,7 @@ Bounded symmetric difference.
 - domain: explicit immutable finite sets, at most 4096 output elements; no tensor coercion
 - shape: finite set / three-valued logic
 - returns: `FiniteSet`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `symmetric_difference({1, 2}, {2, 3})`
 
 ## `cartesian_product(left, right) -> FiniteSet`
@@ -138,6 +1100,7 @@ Bounded Cartesian product as a set of tuples.
 - domain: explicit immutable finite sets, at most 4096 output elements; no tensor coercion
 - shape: finite set / three-valued logic
 - returns: `FiniteSet`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `cartesian_product({1}, {2})`
 
 ## `power_set(set) -> FiniteSet`
@@ -147,6 +1110,7 @@ Power set for at most twelve input elements.
 - domain: explicit immutable finite sets, at most 4096 output elements; no tensor coercion
 - shape: finite set / three-valued logic
 - returns: `FiniteSet`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `power_set({1, 2})`
 
 ## `indexed_union(family) -> FiniteSet`
@@ -156,6 +1120,7 @@ Union a bounded family of explicit finite sets.
 - domain: explicit immutable finite sets, at most 4096 output elements; no tensor coercion
 - shape: finite set / three-valued logic
 - returns: `FiniteSet`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `indexed_union([{1}, {2}])`
 
 ## `indexed_intersection(family) -> FiniteSet`
@@ -165,6 +1130,7 @@ Intersect a nonempty bounded family of explicit finite sets.
 - domain: explicit immutable finite sets, at most 4096 output elements; no tensor coercion
 - shape: finite set / three-valued logic
 - returns: `FiniteSet`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `indexed_intersection([{1, 2}, {2}])`
 
 ## `indicator(set, value) -> int`
@@ -174,6 +1140,7 @@ Exact 0/1 finite-set indicator.
 - domain: explicit immutable finite sets, at most 4096 output elements; no tensor coercion
 - shape: finite set / three-valued logic
 - returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `indicator({1, 2}, 2)`
 
 ## `logical_not(value) -> Truth`
@@ -183,6 +1150,7 @@ Strong-Kleene negation.
 - domain: bool or explicit Truth; Unknown retains its reason and has no implicit bool conversion
 - shape: finite set / three-valued logic
 - returns: `Truth`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `logical_not(Truth.unknown)`
 
 ## `logical_and(left, right) -> Truth`
@@ -192,6 +1160,7 @@ Strong-Kleene conjunction.
 - domain: bool or explicit Truth; Unknown retains its reason and has no implicit bool conversion
 - shape: finite set / three-valued logic
 - returns: `Truth`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `logical_and(Truth.unknown, false)`
 
 ## `logical_or(left, right) -> Truth`
@@ -201,6 +1170,7 @@ Strong-Kleene disjunction.
 - domain: bool or explicit Truth; Unknown retains its reason and has no implicit bool conversion
 - shape: finite set / three-valued logic
 - returns: `Truth`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `logical_or(Truth.unknown, true)`
 
 ## `logical_xor(left, right) -> Truth`
@@ -210,6 +1180,7 @@ Three-valued exclusive-or.
 - domain: bool or explicit Truth; Unknown retains its reason and has no implicit bool conversion
 - shape: finite set / three-valued logic
 - returns: `Truth`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `logical_xor(true, false)`
 
 ## `implies(left, right) -> Truth`
@@ -219,6 +1190,7 @@ Strong-Kleene implication.
 - domain: bool or explicit Truth; Unknown retains its reason and has no implicit bool conversion
 - shape: finite set / three-valued logic
 - returns: `Truth`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `implies(Truth.unknown, false)`
 
 ## `iff(left, right) -> Truth`
@@ -228,6 +1200,7 @@ Strong-Kleene biconditional.
 - domain: bool or explicit Truth; Unknown retains its reason and has no implicit bool conversion
 - shape: finite set / three-valued logic
 - returns: `Truth`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `iff(true, true)`
 
 ## `forall(domain, predicate) -> Truth`
@@ -237,6 +1210,8 @@ Universal quantification over an explicit FiniteSet.
 - domain: explicit immutable finite sets, at most 4096 output elements; no tensor coercion
 - shape: finite set / three-valued logic
 - returns: `Truth`
+- duplicate keywords and positional/keyword rebinding: rejected
+- executed callback: `predicate` (positional index 1, zero-based); its effects are required in addition to the native effects
 - example: `forall({1, 2}, lambda x: x > 0)`
 
 ## `exists(domain, predicate) -> Truth`
@@ -246,6 +1221,8 @@ Existential quantification over an explicit FiniteSet.
 - domain: explicit immutable finite sets, at most 4096 output elements; no tensor coercion
 - shape: finite set / three-valued logic
 - returns: `Truth`
+- duplicate keywords and positional/keyword rebinding: rejected
+- executed callback: `predicate` (positional index 1, zero-based); its effects are required in addition to the native effects
 - example: `exists({1, 2}, lambda x: x == 2)`
 
 ## `exists_unique(domain, predicate) -> Truth`
@@ -255,6 +1232,8 @@ Unique-existence quantification over an explicit FiniteSet.
 - domain: explicit immutable finite sets, at most 4096 output elements; no tensor coercion
 - shape: finite set / three-valued logic
 - returns: `Truth`
+- duplicate keywords and positional/keyword rebinding: rejected
+- executed callback: `predicate` (positional index 1, zero-based); its effects are required in addition to the native effects
 - example: `exists_unique({1, 2}, lambda x: x == 2)`
 
 # domain
@@ -266,6 +1245,7 @@ Finite approximate complex scalar with checked arithmetic and C99 branch convent
 - domain: zero to two finite f64-representable real components, or one complex value
 - shape: constructor
 - returns: `complex`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `complex(1.5, -2.0)`
 
 ## `Algebraic(coefficients, lower, upper) -> algebraic`
@@ -275,6 +1255,7 @@ Certified exact real algebraic number represented by a square-free polynomial an
 - domain: primitive bounded integer polynomial and exact rational isolating interval containing exactly one real root
 - shape: constructor
 - returns: `algebraic`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `Algebraic([-2, 0, 1], 1, 2)`
 
 ## `algebraic(coefficients, lower, upper) -> algebraic`
@@ -284,6 +1265,7 @@ Lowercase exact algebraic-real constructor.
 - domain: primitive bounded integer polynomial and exact rational isolating interval containing exactly one real root
 - shape: constructor
 - returns: `algebraic`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `algebraic([-2, 0, 1], 1, 2)`
 
 ## `interval(lower, upper?) -> interval`
@@ -293,6 +1275,7 @@ Certified closed f64 interval with outward-rounded arithmetic and transcendental
 - domain: one finite real point or two ordered finite f64-representable endpoints
 - shape: constructor
 - returns: `interval`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `interval(-0.1, 0.1)`
 
 ## `real_ball(midpoint, radius?) -> real_ball`
@@ -302,6 +1285,7 @@ Certified outward-rounded real ball for validated approximate computation.
 - domain: finite f64 midpoint and optional nonnegative finite radius
 - shape: constructor
 - returns: `real_ball`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `real_ball(1.0, 0.01)`
 
 ## `Quantity(value, unit) -> quantity`
@@ -311,43 +1295,8 @@ Physical quantity stored in SI base dimensions.
 - domain: finite f64 value and a supported SI-derived unit expression
 - shape: constructor
 - returns: `quantity`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `Quantity(1.0, "km")`
-
-## `quantity(value, unit) -> quantity`
-
-Lowercase physical-quantity constructor.
-
-- domain: finite f64 value and a supported SI-derived unit expression
-- shape: constructor
-- returns: `quantity`
-- example: `quantity(1.0, "km")`
-
-## `to_quantity(value, unit) -> quantity`
-
-Construct a physical quantity in a named unit.
-
-- domain: finite f64 value and a supported SI-derived unit expression
-- shape: constructor
-- returns: `quantity`
-- example: `to_quantity(1.0, "km")`
-
-## `convert_unit(quantity, unit) -> float`
-
-Return the quantity's numeric value expressed in the target unit.
-
-- domain: physical quantity and a dimension-compatible supported unit expression
-- shape: scalar
-- returns: `float`
-- example: `convert_unit(quantity(1.0, "km"), "m")`
-
-## `to_unit(quantity, unit) -> float`
-
-Alias for convert_unit.
-
-- domain: physical quantity and a dimension-compatible supported unit expression
-- shape: scalar
-- returns: `float`
-- example: `to_unit(quantity(1.0, "km"), "m")`
 
 ## `dimension(value) -> list[int]`
 
@@ -356,7 +1305,8 @@ Return SI exponents in length, mass, time, current, temperature, amount, luminou
 - domain: physical quantity or supported SI unit spelling
 - shape: bounded discrete / graph
 - returns: `list[int]`
-- example: `dimension(quantity(2.0, "N"))`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `dimension(Quantity(2.0, "N"))`
 
 ## `dimension_check(left, right) -> bool`
 
@@ -365,7 +1315,8 @@ Decide exact equality of two seven-axis SI dimension vectors.
 - domain: two physical quantities or supported SI unit spellings
 - shape: bounded discrete / graph
 - returns: `bool`
-- example: `dimension_check("J", quantity(1.0, "N") * quantity(1.0, "m"))`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `dimension_check("J", Quantity(1.0, "N") * Quantity(1.0, "m"))`
 
 ## `simplify_unit(value) -> str`
 
@@ -374,16 +1325,8 @@ Return a deterministic coherent SI spelling accepted by the quantity constructor
 - domain: physical quantity or supported SI unit spelling
 - shape: bounded discrete / graph
 - returns: `str`
-- example: `simplify_unit(quantity(1.0, "N") * quantity(1.0, "m"))`
-
-## `equivalent_unit(left, right) -> bool`
-
-Alias for exact SI dimension equality; scale and magnitude do not affect equivalence.
-
-- domain: two physical quantities or supported SI unit spellings
-- shape: bounded discrete / graph
-- returns: `bool`
-- example: `equivalent_unit("J", "N*m")`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `simplify_unit(Quantity(1.0, "N") * Quantity(1.0, "m"))`
 
 ## `base_units() -> any`
 
@@ -392,6 +1335,7 @@ Return the seven supported SI base-unit dimension vectors.
 - domain: no arguments
 - shape: bounded discrete / graph
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `base_units()`
 
 ## `derived_units() -> any`
@@ -401,6 +1345,7 @@ Return the curated coherent SI derived-unit dimension vectors.
 - domain: no arguments
 - shape: bounded discrete / graph
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `derived_units()`
 
 ## `unit_prefix(prefix) -> float`
@@ -410,25 +1355,28 @@ Return the finite f64 decimal scale for an SI prefix.
 - domain: one explicit SI decimal prefix from quecto through quetta
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `unit_prefix("k")`
 
-## `quantity_uncertainty(center, uncertainty) -> any`
+## `quantity_uncertainty(center, uncertainty) -> tuple[quantity, quantity]`
 
 Return closed lower and upper quantity bounds without inventing a distribution.
 
 - domain: two dimension-compatible finite quantities; uncertainty magnitude is interpreted as absolute
 - shape: bounded discrete / graph
-- returns: `any`
-- example: `quantity_uncertainty(quantity(10.0, "m"), quantity(0.1, "m"))`
+- returns: `tuple[quantity, quantity]`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `quantity_uncertainty(Quantity(10.0, "m"), Quantity(0.1, "m"))`
 
 ## `physical_constant(name) -> quantity`
 
-Return a pinned finite-f64 SI nominal value and dimensions; this is not exact, proved, or uncertainty-bearing evidence.
+Return the CODATA 2018 finite-f64 SI value and dimensions (printing in the constant's unit); this is not uncertainty-bearing evidence.
 
-- domain: one curated SI constant name: c, h, G, e, k_B, or N_A (or its descriptive alias)
+- domain: one CODATA 2018 constant name from `std.units`: c_light, h_planck, hbar, e_charge, k_B, N_A, R, F_faraday, epsilon_0, mu_0, G_newton, m_e, m_p, m_u, g_n
 - shape: constructor
 - returns: `quantity`
-- example: `physical_constant("speed_of_light")`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `physical_constant("c_light")`
 
 ## `quaternion(w?, x?, y?, z?) -> quaternion`
 
@@ -437,6 +1385,7 @@ Finite approximate Hamilton quaternion with checked algebra and rotation operati
 - domain: zero to four finite f64-representable Hamilton components, or one quaternion
 - shape: constructor
 - returns: `quaternion`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `quaternion(1.0, 0.0, 0.0, 0.0)`
 
 ## `modint(value, modulus) -> modint`
@@ -446,6 +1395,7 @@ Canonical exact residue class with checked same-modulus arithmetic, inverses, an
 - domain: exact integer value and modulus in 2..=2^63
 - shape: constructor
 - returns: `modint`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `modint(10, 7)`
 
 ## `Modular(value, modulus) -> modint`
@@ -455,6 +1405,7 @@ Canonical exact residue class with checked same-modulus arithmetic, inverses, an
 - domain: exact integer value and modulus in 2..=2^63
 - shape: constructor
 - returns: `modint`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `Modular(10, 7)`
 
 ## `decimal(value) -> decimal`
@@ -465,6 +1416,7 @@ Exact decimal input with an explicit bounded significant-digit arithmetic contex
 - shape: constructor
 - returns: `decimal`
 - keywords: `precision`, `rounding`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `decimal("1.25", precision=28, rounding="half_even")`
 
 ## `machine_int(value) -> int`
@@ -474,6 +1426,7 @@ Explicit checked conversion to the bounded machine-integer lane.
 - domain: exact integral value representable by signed i64; fractional and out-of-range inputs fail typed
 - shape: constructor
 - returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `machine_int(42)`
 
 ## `to_machine_int(value) -> int`
@@ -483,6 +1436,7 @@ Explicit checked conversion to the bounded machine-integer lane.
 - domain: exact integral value representable by signed i64; fractional and out-of-range inputs fail typed
 - shape: constructor
 - returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `to_machine_int(QQ(42, 1))`
 
 ## `ZZ(value) -> int`
@@ -492,6 +1446,7 @@ Construct Sema's canonical arbitrary-precision integer lane.
 - domain: exact integral number or integer text under the 16,384-bit value ceiling; no truncation
 - shape: constructor
 - returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `ZZ("12345678901234567890")`
 
 ## `BigInt(value) -> int`
@@ -501,6 +1456,7 @@ Alias for the checked ZZ constructor.
 - domain: exact integral number or integer text under the 16,384-bit value ceiling; no truncation
 - shape: constructor
 - returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `BigInt("12345678901234567890")`
 
 ## `to_ZZ(value) -> int`
@@ -510,6 +1466,7 @@ Explicit lossless conversion to the canonical exact-integer lane.
 - domain: exact integral number or integer text under the 16,384-bit value ceiling; no truncation
 - shape: constructor
 - returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `to_ZZ(QQ(9, 1))`
 
 ## `Real(value) -> float`
@@ -519,6 +1476,7 @@ Explicit finite-f64 real constructor.
 - domain: value explicitly convertible to a finite IEEE-754 f64
 - shape: constructor
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `Real(QQ(1, 2))`
 
 ## `to_real(value) -> float`
@@ -528,6 +1486,7 @@ Explicit finite-f64 conversion; overflow and non-finite results fail typed.
 - domain: value explicitly convertible to a finite IEEE-754 f64
 - shape: constructor
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `to_real(QQ(1, 2))`
 
 ## `Complex(real?, imag?) -> complex`
@@ -537,6 +1496,7 @@ Uppercase alias for the checked complex constructor.
 - domain: zero to two finite f64-representable real components, or one complex value
 - shape: constructor
 - returns: `complex`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `Complex(1.0, -2.0)`
 
 ## `to_complex(real, imag?) -> complex`
@@ -546,6 +1506,7 @@ Explicit conversion to the checked complex domain.
 - domain: one finite numeric/complex value or two finite f64-representable components
 - shape: constructor
 - returns: `complex`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `to_complex(1.0, -2.0)`
 
 ## `Interval(lower, upper?) -> interval`
@@ -555,6 +1516,7 @@ Uppercase alias for the outward-rounded interval constructor.
 - domain: one finite real point or two ordered finite f64-representable endpoints
 - shape: constructor
 - returns: `interval`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `Interval(-0.1, 0.1)`
 
 ## `to_interval(lower, upper?) -> interval`
@@ -564,6 +1526,7 @@ Explicit conversion to a checked closed interval.
 - domain: one finite real point or two ordered finite f64-representable endpoints
 - shape: constructor
 - returns: `interval`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `to_interval(1.0)`
 
 ## `Quaternion(w?, x?, y?, z?) -> quaternion`
@@ -573,6 +1536,7 @@ Uppercase alias for the checked Hamilton quaternion constructor.
 - domain: zero to four finite f64-representable Hamilton components, or one quaternion
 - shape: constructor
 - returns: `quaternion`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `Quaternion(1.0, 0.0, 0.0, 0.0)`
 
 ## `to_quaternion(w, x?, y?, z?) -> quaternion`
@@ -582,6 +1546,7 @@ Explicit conversion to the checked quaternion domain.
 - domain: one quaternion or one to four finite f64-representable Hamilton components
 - shape: constructor
 - returns: `quaternion`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `to_quaternion(1.0)`
 
 ## `to_modular(value, modulus) -> modint`
@@ -591,6 +1556,7 @@ Explicit conversion to the canonical modular-integer domain.
 - domain: exact integer value and modulus in 2..=2^63
 - shape: constructor
 - returns: `modint`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `to_modular(10, 7)`
 
 ## `Decimal(value) -> decimal`
@@ -601,6 +1567,7 @@ Uppercase alias for the exact decimal constructor.
 - shape: constructor
 - returns: `decimal`
 - keywords: `precision`, `rounding`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `Decimal("1.25", precision=28)`
 
 ## `to_decimal(value) -> decimal`
@@ -611,6 +1578,7 @@ Explicit conversion to the bounded exact-decimal domain.
 - shape: constructor
 - returns: `decimal`
 - keywords: `precision`, `rounding`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `to_decimal("1.25", precision=28)`
 
 ## `DenseTensor(data) -> Tensor`
@@ -621,6 +1589,7 @@ Explicit dense-tensor constructor.
 - shape: constructor
 - returns: `Tensor`
 - keywords: `dtype`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `DenseTensor([[1.0, 2.0]])`
 
 ## `to_dense_tensor(data) -> Tensor`
@@ -631,6 +1600,7 @@ Explicit checked conversion to a dense Tensor.
 - shape: constructor
 - returns: `Tensor`
 - keywords: `dtype`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `to_dense_tensor([1.0, 2.0])`
 
 ## `SparseTensor(value_or_rows, cols?, row_indices?, col_indices?, values?) -> SparseMatrix`
@@ -640,6 +1610,7 @@ Explicit sparse-tensor constructor retaining canonical CSR storage.
 - domain: one existing SparseMatrix, or five validated finite COO constructor arguments
 - shape: constructor
 - returns: `SparseMatrix`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `SparseTensor(2, 2, [0, 1], [0, 1], [1.0, 2.0])`
 
 ## `to_sparse_tensor(value_or_rows, cols?, row_indices?, col_indices?, values?) -> SparseMatrix`
@@ -649,6 +1620,7 @@ Explicit sparse conversion; no implicit dense-to-sparse threshold is guessed.
 - domain: one existing SparseMatrix, or five validated finite COO constructor arguments
 - shape: constructor
 - returns: `SparseMatrix`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `to_sparse_tensor(sparse(1, 1, [0], [0], [1.0]))`
 
 ## `domain_of(value) -> str`
@@ -658,6 +1630,7 @@ Return the canonical observable scientific domain name.
 - domain: one runtime value
 - shape: scalar
 - returns: `str`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `domain_of(QQ(1, 3))`
 
 ## `is_integer(value) -> bool`
@@ -667,6 +1640,7 @@ Decide exact mathematical integrality without truncation.
 - domain: one runtime value; values outside the predicate's scientific domain return false
 - shape: scalar
 - returns: `bool`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `is_integer(QQ(4, 2))`
 
 ## `is_rational(value) -> bool`
@@ -676,6 +1650,7 @@ Decide whether a bounded scalar has an exact rational value.
 - domain: one runtime value; values outside the predicate's scientific domain return false
 - shape: scalar
 - returns: `bool`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `is_rational(0.5)`
 
 ## `is_decimal(value) -> bool`
@@ -685,6 +1660,7 @@ Test membership in the exact-decimal runtime domain.
 - domain: one runtime value; values outside the predicate's scientific domain return false
 - shape: scalar
 - returns: `bool`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `is_decimal(decimal("1.25"))`
 
 ## `is_algebraic(value) -> bool`
@@ -694,6 +1670,7 @@ Test membership in the certified algebraic-real runtime domain.
 - domain: one runtime value; values outside the predicate's scientific domain return false
 - shape: scalar
 - returns: `bool`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `is_algebraic(Algebraic([-2, 0, 1], 1, 2))`
 
 ## `is_real(value) -> bool`
@@ -703,6 +1680,7 @@ Decide whether a scalar value lies on the real axis.
 - domain: one runtime value; values outside the predicate's scientific domain return false
 - shape: scalar
 - returns: `bool`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `is_real(complex(1.0, 0.0))`
 
 ## `is_complex(value) -> bool`
@@ -712,6 +1690,7 @@ Test membership in the explicit complex runtime domain.
 - domain: one runtime value; values outside the predicate's scientific domain return false
 - shape: scalar
 - returns: `bool`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `is_complex(complex(1.0, 2.0))`
 
 ## `is_finite(value) -> bool`
@@ -721,6 +1700,7 @@ Decide whether every represented numeric component is finite.
 - domain: one runtime value; values outside the predicate's scientific domain return false
 - shape: scalar
 - returns: `bool`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `is_finite(tensor([1.0, 2.0]))`
 
 ## `is_nan(value) -> bool`
@@ -730,6 +1710,7 @@ Detect NaN in a scalar or dense/sparse tensor payload.
 - domain: one runtime value; values outside the predicate's scientific domain return false
 - shape: scalar
 - returns: `bool`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `is_nan(math.nan)`
 
 ## `is_infinite(value) -> bool`
@@ -739,6 +1720,7 @@ Detect infinity in a scalar or dense/sparse tensor payload.
 - domain: one runtime value; values outside the predicate's scientific domain return false
 - shape: scalar
 - returns: `bool`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `is_infinite(math.inf)`
 
 ## `is_exact(value) -> bool`
@@ -748,6 +1730,7 @@ Test membership in an exact or explicit enclosure domain.
 - domain: one runtime value; values outside the predicate's scientific domain return false
 - shape: scalar
 - returns: `bool`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `is_exact(QQ(1, 3))`
 
 ## `is_symbolic(value) -> bool`
@@ -757,6 +1740,7 @@ Test whether a runtime value is a symbolic equation object.
 - domain: one runtime value; values outside the predicate's scientific domain return false
 - shape: scalar
 - returns: `bool`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `is_symbolic(None)`
 
 ## `is_tensor(value) -> bool`
@@ -766,6 +1750,7 @@ Test dense or sparse tensor membership.
 - domain: one runtime value; values outside the predicate's scientific domain return false
 - shape: scalar
 - returns: `bool`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `is_tensor(tensor([1.0]))`
 
 ## `is_quantity(value) -> bool`
@@ -775,7 +1760,8 @@ Test physical-quantity domain membership.
 - domain: one runtime value; values outside the predicate's scientific domain return false
 - shape: scalar
 - returns: `bool`
-- example: `is_quantity(quantity(1.0, "m"))`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `is_quantity(Quantity(1.0, "m"))`
 
 ## `rotate(rotation, vector) -> list[float]`
 
@@ -784,6 +1770,7 @@ Rotate a three-vector by the orientation represented by a nonzero quaternion.
 - domain: nonzero quaternion and a finite length-3 real vector
 - shape: constructor
 - returns: `list[float]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `rotate(quaternion(1.0), [1.0, 2.0, 3.0])`
 
 ## `slerp(start, end, t) -> quaternion`
@@ -793,6 +1780,7 @@ Shortest-path normalized spherical interpolation between orientations.
 - domain: two nonzero quaternions and finite t in [0, 1]
 - shape: constructor
 - returns: `quaternion`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `slerp(quaternion(1.0), quaternion(0.0, 0.0, 0.0, 1.0), 0.5)`
 
 # tensor
@@ -805,6 +1793,7 @@ Build a typed Tensor from rectangular nested data.
 - shape: constructor
 - returns: `Tensor`
 - keywords: `dtype`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `tensor([true, false], dtype="bool")`
 
 ## `matmul(a, b) -> Tensor`
@@ -814,6 +1803,7 @@ Matrix product (or matrix·vector), shape-checked.
 - domain: 2-D shapes (m,k)·(k,n), or matrix·vector; typed ShapeError otherwise
 - shape: contraction
 - returns: `Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `matmul(eye(2), ones([2, 2]))`
 
 ## `dot(a, b) -> float`
@@ -823,6 +1813,7 @@ Dot product of two vectors.
 - domain: two equal-length 1-D vectors (bounded reduction work)
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `dot(tensor([1.0, 2.0]), tensor([3.0, 4.0]))`
 
 ## `zeros(shape) -> Tensor`
@@ -832,6 +1823,7 @@ Tensor of zeros with the given shape.
 - domain: nonnegative exact int or list/tuple of them (bounded elements)
 - shape: constructor
 - returns: `Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `zeros([2, 3])`
 
 ## `ones(shape) -> Tensor`
@@ -841,6 +1833,7 @@ Tensor of ones with the given shape.
 - domain: nonnegative exact int or list/tuple of them (bounded elements)
 - shape: constructor
 - returns: `Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `ones(3)`
 
 ## `eye(n) -> Tensor`
@@ -850,6 +1843,7 @@ n×n identity matrix.
 - domain: one nonnegative exact int dimension (bounded elements)
 - shape: constructor
 - returns: `Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `eye(2)`
 
 ## `arange(stop) -> Tensor`
@@ -859,6 +1853,7 @@ n×n identity matrix.
 - domain: exact integer stop (negative yields an empty tensor; bounded elements)
 - shape: constructor
 - returns: `Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `arange(4)`
 
 ## `full(shape, value) -> Tensor`
@@ -868,6 +1863,7 @@ Build a typed dense tensor filled with one value.
 - domain: bounded shape and finite numeric, bool, or complex fill value
 - shape: constructor
 - returns: `Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `full([2, 2], 3.0)`
 
 ## `reshape(tensor, shape) -> Tensor`
@@ -877,6 +1873,7 @@ Reshape contiguous storage without changing element order.
 - domain: Tensor and bounded shape with exactly the same element count
 - shape: constructor
 - returns: `Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `reshape(arange(6), [2, 3])`
 
 ## `flatten(value) -> any`
@@ -886,6 +1883,7 @@ Flatten a Tensor to rank one or flatten one level of a list.
 - domain: Tensor or ordinary list; tensors preserve dtype
 - shape: constructor
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `flatten(reshape(arange(6), [2, 3]))`
 
 ## `squeeze(tensor, axis?) -> Tensor`
@@ -896,6 +1894,7 @@ Remove singleton dimensions.
 - shape: constructor
 - returns: `Tensor`
 - keywords: `axis`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `squeeze(zeros([1, 2, 1]))`
 
 ## `unsqueeze(tensor, axis) -> Tensor`
@@ -905,6 +1904,7 @@ Insert a singleton dimension.
 - domain: Tensor and insertion axis
 - shape: constructor
 - returns: `Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `unsqueeze(arange(3), 0)`
 
 ## `transpose_axes(tensor, axes?) -> Tensor`
@@ -914,6 +1914,7 @@ Permute tensor axes into new contiguous storage.
 - domain: Tensor and optional complete signed-axis permutation
 - shape: constructor
 - returns: `Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `transpose_axes(reshape(arange(6), [2, 3]), [1, 0])`
 
 ## `broadcast_to(tensor, shape) -> Tensor`
@@ -923,6 +1924,7 @@ Materialize NumPy-compatible broadcasting.
 - domain: Tensor and compatible higher-rank bounded shape
 - shape: elementwise
 - returns: `Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `broadcast_to(tensor([1.0, 2.0]), [2, 2])`
 
 ## `broadcast_arrays(tensors...) -> any`
@@ -932,6 +1934,7 @@ Broadcast all tensors to their common bounded shape.
 - domain: one tensor list or variadic broadcast-compatible tensors
 - shape: elementwise
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `broadcast_arrays(tensor([[1.0], [2.0]]), tensor([3.0, 4.0]))`
 
 ## `concatenate(tensors, axis?) -> Tensor`
@@ -942,6 +1945,7 @@ Concatenate tensors along one axis.
 - shape: constructor
 - returns: `Tensor`
 - keywords: `axis`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `concatenate([arange(2), arange(3)])`
 
 ## `concat(tensors, axis?) -> Tensor`
@@ -952,6 +1956,7 @@ Alias for concatenate.
 - shape: constructor
 - returns: `Tensor`
 - keywords: `axis`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `concat([arange(2), arange(3)])`
 
 ## `stack(tensors, axis?) -> Tensor`
@@ -962,6 +1967,7 @@ Stack tensors along a new axis.
 - shape: constructor
 - returns: `Tensor`
 - keywords: `axis`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `stack([arange(3), arange(3)])`
 
 ## `batch(tensors, axis?) -> Tensor`
@@ -972,6 +1978,7 @@ Build a dense batch by stacking equal-shape tensors.
 - shape: constructor
 - returns: `Tensor`
 - keywords: `axis`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `batch([arange(3), arange(3)])`
 
 ## `split(tensor, sections, axis?) -> any`
@@ -982,6 +1989,7 @@ Split a tensor into equal contiguous sections.
 - shape: constructor
 - returns: `any`
 - keywords: `axis`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `split(arange(6), 3)`
 
 ## `slice(tensor, start, stop, step?, axis?) -> Tensor`
@@ -992,6 +2000,7 @@ Copy a signed-step slice along one axis.
 - shape: constructor
 - returns: `Tensor`
 - keywords: `step`, `axis`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `slice(arange(6), 1, 5, 2)`
 
 ## `index(tensor, indices) -> any`
@@ -1001,6 +2010,7 @@ Read a scalar or trailing subtensor by signed prefix indices.
 - domain: Tensor and exact integer or prefix index tuple/list
 - shape: introspection
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `index(reshape(arange(6), [2, 3]), [1, 2])`
 
 ## `gather(tensor, indices, axis?) -> Tensor`
@@ -1011,6 +2021,7 @@ Gather positions along one axis.
 - shape: constructor
 - returns: `Tensor`
 - keywords: `axis`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `gather(arange(4), [3, 1])`
 
 ## `scatter(tensor, indices, updates, axis?) -> Tensor`
@@ -1021,6 +2032,7 @@ Return an immutable tensor with indexed updates applied.
 - shape: constructor
 - returns: `Tensor`
 - keywords: `axis`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `scatter(arange(4), [1, 3], tensor([9.0, 8.0]))`
 
 ## `einsum(specification, left, right?) -> Tensor`
@@ -1030,6 +2042,7 @@ Bounded Einstein summation with exact shape validation.
 - domain: explicit-output ASCII-label Einstein notation over one or two same-dtype f64 or complex tensors
 - shape: contraction
 - returns: `Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `einsum("ij,jk->ik", eye(2), ones([2, 2]))`
 
 ## `tensordot(left, right, axes?) -> Tensor`
@@ -1040,6 +2053,7 @@ Contract the final left and initial right axes.
 - shape: contraction
 - returns: `Tensor`
 - keywords: `axes`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `tensordot(eye(2), ones([2, 2]), 1)`
 
 ## `contiguous(tensor) -> Tensor`
@@ -1049,6 +2063,7 @@ Return the tensor unchanged; all native tensors are contiguous.
 - domain: native Tensor (already row-major contiguous by invariant)
 - shape: introspection
 - returns: `Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `contiguous(arange(3))`
 
 ## `device(tensor) -> str`
@@ -1058,6 +2073,7 @@ Report the honest native backend device (`cpu`).
 - domain: native Tensor
 - shape: introspection
 - returns: `str`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `device(arange(3))`
 
 ## `to_device(tensor, device) -> Tensor`
@@ -1067,6 +2083,7 @@ Select the native CPU device without fake accelerator transfers.
 - domain: native Tensor and `cpu` or `auto`; unsupported devices fail loudly
 - shape: introspection
 - returns: `Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `to_device(arange(3), "cpu")`
 
 ## `to_dtype(tensor, dtype) -> Tensor`
@@ -1076,6 +2093,7 @@ Convert tensor elements to a supported dtype.
 - domain: native Tensor and f64, bool, or complex dtype with checked conversion
 - shape: elementwise
 - returns: `Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `to_dtype(arange(3), "complex")`
 
 ## `shape(value) -> list[int]`
@@ -1085,6 +2103,7 @@ Dimensions of a tensor as a list of ints.
 - domain: a Tensor/Embedding/list (scalars report [])
 - shape: introspection
 - returns: `list[int]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `shape(zeros([2, 3]))`
 
 ## `dtype(tensor) -> str`
@@ -1094,6 +2113,7 @@ Return the tensor dtype (`f64`, `bool`, or `complex`).
 - domain: Tensor with an explicit runtime dtype
 - shape: introspection
 - returns: `str`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `dtype(tensor([true, false]))`
 
 ## `where(condition, when_true, when_false) -> Tensor`
@@ -1103,6 +2123,7 @@ Select broadcast branch elements using a boolean tensor condition.
 - domain: broadcastable bool condition and same-dtype f64, bool, or complex branches
 - shape: elementwise (binary broadcast)
 - returns: `Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `where(tensor([true, false]), tensor([1.0, 2.0]), 0.0)`
 
 # sparse_linalg
@@ -1114,6 +2135,7 @@ Construct a first-class canonical sparse CSR matrix.
 - domain: validated finite COO triplets canonicalized to immutable CSR under shape and nnz ceilings
 - shape: constructor
 - returns: `SparseMatrix`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `sparse(2, 2, [0, 1], [0, 1], [1.0, 2.0])`
 
 ## `sparse_matmul(matrix, operand) -> SparseMatrix | Vec | Matrix`
@@ -1123,6 +2145,7 @@ Sparse-preserving product; dense operands produce dense tensors.
 - domain: CSR times CSR or a dense real vector/matrix under exact work and fill ceilings
 - shape: contraction
 - returns: `SparseMatrix | Vec | Matrix`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `sparse_matmul(sparse(1, 1, [0], [0], [2.0]), sparse(1, 1, [0], [0], [3.0]))`
 
 ## `sparse_solve(matrix, rhs) -> Vec`
@@ -1132,6 +2155,7 @@ Solve through bounded pivoted sparse LU without densification.
 - domain: square finite CSR system and length-matching dense real right-hand side
 - shape: contraction
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `sparse_solve(sparse(1, 1, [0], [0], [2.0]), [4.0])`
 
 ## `sparse_transpose(matrix) -> SparseMatrix`
@@ -1141,6 +2165,7 @@ Transpose while preserving canonical CSR storage.
 - domain: canonical CSR matrix under shape and nnz ceilings
 - shape: decomposition
 - returns: `SparseMatrix`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `sparse_transpose(sparse(1, 2, [0], [1], [2.0]))`
 
 ## `sparse_lu(matrix) -> tuple[SparseMatrix, SparseMatrix, list[int]]`
@@ -1150,6 +2175,7 @@ Return sparse L/U factors and row permutation.
 - domain: square finite CSR matrix under pivot-search, work, and factor-fill ceilings
 - shape: decomposition
 - returns: `tuple[SparseMatrix, SparseMatrix, list[int]]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `sparse_lu(sparse(1, 1, [0], [0], [2.0]))`
 
 ## `sparse_lstsq(matrix, rhs) -> Vec`
@@ -1159,6 +2185,7 @@ Sparse normal-equation least squares with typed rank deficiency.
 - domain: finite CSR design matrix and length-matching dense real right-hand side
 - shape: contraction
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `sparse_lstsq(sparse(2, 1, [0, 1], [0, 0], [1.0, 1.0]), [1.0, 3.0])`
 
 ## `sparse_eigs(matrix, iterations?, tolerance?) -> tuple[float, Vec, float, int, bool]`
@@ -1168,6 +2195,7 @@ Dominant sparse eigenpair with residual and convergence evidence.
 - domain: square finite CSR matrix, optional bounded positive iterations and finite positive tolerance
 - shape: decomposition
 - returns: `tuple[float, Vec, float, int, bool]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `sparse_eigs(sparse(2, 2, [0, 1], [0, 1], [4.0, 1.0]), 100, 0.0000000001)`
 
 # reduction
@@ -1180,6 +2208,7 @@ Whether any element is true; bool tensors support axis reduction.
 - shape: reduction
 - returns: `bool | Tensor`
 - keywords: `axis`, `keepdims`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `any(tensor([true, false]))`
 
 ## `all(values) -> bool | Tensor`
@@ -1190,6 +2219,7 @@ Whether every element is true; bool tensors support axis reduction.
 - shape: reduction
 - returns: `bool | Tensor`
 - keywords: `axis`, `keepdims`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `all(tensor([true, false]))`
 
 ## `mean(values) -> rational | float | Tensor`
@@ -1200,6 +2230,7 @@ Mean; exact rational for exact inputs, float once any float enters, or determini
 - shape: reduction
 - returns: `rational | float | Tensor`
 - keywords: `axis`, `keepdims`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `mean([1.0, 2.0, 4.0])`
 
 ## `sum(values, start?) -> int | rational | float | Tensor`
@@ -1210,6 +2241,7 @@ Sum; exact for exact inputs, float once any float enters, or deterministic compl
 - shape: reduction
 - returns: `int | rational | float | Tensor`
 - keywords: `start`, `axis`, `keepdims`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `sum([1, 2, 3], start=4)`
 
 ## `min(values...) -> float | Tensor`
@@ -1220,6 +2252,7 @@ Minimum value, with signed-axis tensor reduction support.
 - shape: reduction
 - returns: `float | Tensor`
 - keywords: `axis`, `keepdims`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `min([3, 1, 2])`
 
 ## `max(values...) -> float | Tensor`
@@ -1230,6 +2263,7 @@ Maximum value, with signed-axis tensor reduction support.
 - shape: reduction
 - returns: `float | Tensor`
 - keywords: `axis`, `keepdims`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `max([3, 1, 2])`
 
 ## `prod(tensor) -> float | Tensor`
@@ -1240,6 +2274,7 @@ Deterministic product over all elements or one signed axis.
 - shape: reduction
 - returns: `float | Tensor`
 - keywords: `axis`, `keepdims`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `prod(tensor([2.0, 3.0, 4.0]))`
 
 ## `argmin(tensor) -> int | Tensor`
@@ -1250,6 +2285,7 @@ Index of the first minimum over all elements or one signed axis.
 - shape: reduction
 - returns: `int | Tensor`
 - keywords: `axis`, `keepdims`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `argmin(tensor([3.0, 1.0, 2.0]))`
 
 ## `argmax(tensor) -> int | Tensor`
@@ -1260,6 +2296,7 @@ Index of the first maximum over all elements or one signed axis.
 - shape: reduction
 - returns: `int | Tensor`
 - keywords: `axis`, `keepdims`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `argmax(tensor([3.0, 1.0, 2.0]))`
 
 # embedding
@@ -1271,6 +2308,7 @@ Embed text as a rank-1 tensor via the configured embedding seam.
 - domain: any string (deterministic hash embedder unless a model is configured)
 - shape: constructor
 - returns: `Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - effects: `model.embed`
 - example: `embed("sema native registry")`
 
@@ -1283,6 +2321,7 @@ Python-compatible floored quotient/remainder pair (a//b, a%b); exact for exact o
 - domain: numbers with a nonzero divisor
 - shape: scalar
 - returns: `tuple[int | rational | float, int | rational | float]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `divmod(9, 4)`
 
 

@@ -1,27 +1,18 @@
-# SDK multimodal bridge example
+# SDK multimodal consumer
 
-The checked-in default is an explicit, deterministic `fixture` profile. It
-validates the exact image asset, executes every Sema-to-Python bridge call, and
-writes then validates a real WAV container. This makes the release example
-portable; it is bridge evidence, not evidence that an ML model is correct.
-
-Run the portable release profile:
+The maintained API is `sema_sdk.ai`, native package `sema_sdk` version `0.1.0`. Install it with the existing package manager before checking or running this consumer:
 
 ```bash
-sema check examples/sdk-multimodal
-SEMA_STRICT=1 sema run examples/sdk-multimodal
-sema assure examples/sdk-multimodal --grade silver
+(cd examples/sdk-multimodal && sema add "$OLDPWD/sdk/sema")
+sema check examples/sdk-multimodal --strict
+SEMA_SDK_MULTIMODAL_BACKEND=fixture SEMA_STRICT=1 sema run examples/sdk-multimodal
+SEMA_SDK_MULTIMODAL_BACKEND=fixture SEMA_STRICT=1 sema assure examples/sdk-multimodal --grade silver
 ```
 
-To execute the development-only HuggingFace adapters, build the SDK environment
-and select `real` explicitly:
+Use an admitted Python interpreter via `[python] bin` or `SEMA_PYTHON`. Fresh release roots admit `src/main.sema`, `src/fixture_bridge.sema`, `sema.toml`, `multimodal_bridge.py`, and `text.png`, and install the separately admitted canonical SDK; generated `.sema` state is never copied.
 
-```bash
-scripts/build-sdk.sh
-SEMA_PYTHON="$PWD/sdk/python/.venv/bin/python3" \
-SEMA_SDK_MULTIMODAL_BACKEND=real \
-SEMA_STRICT=1 sema run examples/sdk-multimodal
-```
+The default fixture bridge validates the checked-in image digest and bounded VQA/TTS inputs, then writes and reads an actual 16kHz mono PCM16 WAV with 4,000 alternating samples. This waveform is not speech. Exact phrase assertions apply only to this explicit fixture profile. Sema and Python negatives reject changed questions/text, missing images/audio and corrupt WAV without turning caught assertion failures into success. Run the bridge unit tests with the managed interpreter and fixture environment selected.
 
-The real profile never falls back to fixture results. A missing interpreter,
-package, model, or artifact is a typed bridge failure.
+`SEMA_SDK_MULTIMODAL_BACKEND=real` instead calls the canonical SDK and never falls back. `scripts/build-sdk.sh --models` provisions only locked declared model dependencies, not all real capability prerequisites. OCR/TTS packages easyocr, soundfile, torchvision and sacremoses are unverified and intentionally absent from the lock. Qualify those packages/licenses and genuine HF assets, including the CMU-Arctic speaker dataset, before admitting the real lane. Configure genuine text, native caption and native STT/Whisper models/providers for multimodal composition and streaming; installing Python adapters alone does not supply them.
+
+Real outputs are checked for nonempty inference, actual output paths and valid WAV/container metadata, never for fixture phrases. Preserve selected backend/model/provider and source/asset identities with the external acceptance report. These checks are invocation evidence, not OCR/VQA/STT/TTS accuracy certification. Missing prerequisites mean BLOCKED/INCOMPLETE, never fixture PASS.

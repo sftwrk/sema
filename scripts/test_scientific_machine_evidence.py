@@ -43,19 +43,35 @@ if sys.argv[1:] == ['--version']:
     raise SystemExit(0)
 source=(pathlib.Path(sys.argv[2])/'src'/'main.sema').read_text()
 if 'echo.bounce' in source:
-    kind='JsonError'
+    kind='BridgeArgumentError'
     message='Python bridge does not understand modint values; convert explicitly to a tagged record or str'
+    print('[sema] uncaught error — self-repair packet:\\n## Error\\n',file=sys.stderr)
     print(f'**{kind}** — {message} [main.sema:1:1]',file=sys.stderr)
     print(f'[sema] run failed: {kind}: {message} [main.sema:1:1]',file=sys.stderr)
     raise SystemExit(1)
 if 'tensor([[' in source or 'tensor([' in source:
     kind='TypeError'
     message='modint value must be an exact integer'
+    print('[sema] uncaught error — self-repair packet:\\n## Error\\n',file=sys.stderr)
     print(f'**{kind}** — {message} [main.sema:1:1]',file=sys.stderr)
     print(f'[sema] run failed: {kind}: {message} [main.sema:1:1]',file=sys.stderr)
     raise SystemExit(1)
 sys.stdout.write('4\\n7\\n2\\n4\\n')
 """
+
+
+def executor_fixture(spec) -> dict:
+    """Synthetic identities for validator tests, never native qualification evidence."""
+    return {
+        "provenance": {"kind": "local", "id": "unit-test-only", "environment": "physical", "physical_architecture": "arm64" if spec.system == "darwin" else "x86_64", "basis": "Synthetic test fixture; not native execution evidence"},
+        "host": {"system": spec.system, "release": "25.1.0" if spec.system == "darwin" else "fixture-release", "version": "fixture-version", "machine": spec.machines[0], "os_version": "fixture-os-version", "libc": "glibc" if spec.system == "linux" else ""},
+        "tools": {name: {"path": f"/fixture/{name}", "binary_sha256": "a" * 64, "version_stdout": f"{name} 1.98.0 (fixture)\n" + (f"host: {spec.target_triple}\n" if name == "rustc" else ""), "version_stderr": ""} for name in ("rustc", "cargo")},
+        "github": None,
+    }
+
+
+def executor_probe(_provenance, _rustc, _cargo, spec, _timeout):
+    return executor_fixture(spec)
 
 
 class ScientificMachineEvidenceTest(unittest.TestCase):
@@ -118,7 +134,10 @@ class ScientificMachineEvidenceTest(unittest.TestCase):
                 binary=binary,
                 python=Path(sys.executable),
                 platform_name=platform_name,
-                runner=spec.runner,
+                executor_provenance=Path("fixture-only.json"),
+                rustc=Path(sys.executable),
+                cargo=Path(sys.executable),
+                executor_probe=executor_probe,
                 target_triple=spec.target_triple,
                 output=shard,
                 report_path=report,
@@ -535,7 +554,10 @@ class ScientificMachineEvidenceTest(unittest.TestCase):
                 binary=extracted,
                 python=Path(sys.executable),
                 platform_name=platform_name,
-                runner=spec.runner,
+                executor_provenance=Path("fixture-only.json"),
+                rustc=Path(sys.executable),
+                cargo=Path(sys.executable),
+                executor_probe=executor_probe,
                 target_triple=spec.target_triple,
                 output=shard,
                 report_path=manifest.parent / "report.json",
@@ -630,7 +652,7 @@ class ScientificMachineEvidenceTest(unittest.TestCase):
             )
         self.assertFalse(output.exists())
 
-    def test_three_native_shards_merge_to_canonical_v1(self) -> None:
+    def test_three_native_shards_merge_to_canonical_v3(self) -> None:
         directory, shards = self.bundle()
         output = directory / "final.json"
         final = self.merge(shards, output)
@@ -674,7 +696,10 @@ class ScientificMachineEvidenceTest(unittest.TestCase):
                 binary=binary,
                 python=Path(sys.executable),
                 platform_name="linux-x86_64",
-                runner=spec.runner,
+                executor_provenance=Path("fixture-only.json"),
+                rustc=Path(sys.executable),
+                cargo=Path(sys.executable),
+                executor_probe=executor_probe,
                 target_triple=spec.target_triple,
                 output=directory / "shard.json",
                 report_path=directory / "report.json",
@@ -720,7 +745,10 @@ class ScientificMachineEvidenceTest(unittest.TestCase):
                         binary=binary,
                         python=Path(sys.executable),
                         platform_name="linux-x86_64",
-                        runner=spec.runner,
+                        executor_provenance=Path("fixture-only.json"),
+                        rustc=Path(sys.executable),
+                        cargo=Path(sys.executable),
+                        executor_probe=executor_probe,
                         target_triple=spec.target_triple,
                         output=directory / "shard.json",
                         report_path=directory / "report.json",
@@ -730,15 +758,14 @@ class ScientificMachineEvidenceTest(unittest.TestCase):
                         python_probe=self._python_probe,
                     )
 
-    def test_shard_requires_exact_native_runner_target_and_binary_format(self) -> None:
+    def test_shard_requires_exact_native_target_and_binary_format(self) -> None:
         platform_name = "linux-x86_64"
         spec = PLATFORMS[platform_name]
-        for runner, target, host in (
-            ("ubuntu-latest", spec.target_triple, (spec.system, spec.machines[0])),
-            (spec.runner, "aarch64-unknown-linux-gnu", (spec.system, spec.machines[0])),
-            (spec.runner, spec.target_triple, (spec.system, "aarch64")),
+        for target, host in (
+            ("aarch64-unknown-linux-gnu", (spec.system, spec.machines[0])),
+            (spec.target_triple, (spec.system, "aarch64")),
         ):
-            with self.subTest(runner=runner, target=target, host=host):
+            with self.subTest(target=target, host=host):
                 directory = Path(tempfile.mkdtemp(dir=self.base))
                 with self.assertRaises(EvidenceError):
                     create_shard(
@@ -746,7 +773,10 @@ class ScientificMachineEvidenceTest(unittest.TestCase):
                         binary=self.binaries[platform_name],
                         python=Path(sys.executable),
                         platform_name=platform_name,
-                        runner=runner,
+                        executor_provenance=Path("fixture-only.json"),
+                        rustc=Path(sys.executable),
+                        cargo=Path(sys.executable),
+                        executor_probe=executor_probe,
                         target_triple=target,
                         output=directory / "shard.json",
                         report_path=directory / "report.json",
@@ -762,7 +792,10 @@ class ScientificMachineEvidenceTest(unittest.TestCase):
                 binary=self.binaries[platform_name],
                 python=Path(sys.executable),
                 platform_name=platform_name,
-                runner=spec.runner,
+                executor_provenance=Path("fixture-only.json"),
+                rustc=Path(sys.executable),
+                cargo=Path(sys.executable),
+                executor_probe=executor_probe,
                 target_triple=spec.target_triple,
                 output=directory / "shard.json",
                 report_path=directory / "report.json",
@@ -787,7 +820,10 @@ class ScientificMachineEvidenceTest(unittest.TestCase):
                     binary=self.binaries["linux-x86_64"],
                     python=Path(sys.executable),
                     platform_name="linux-x86_64",
-                    runner=spec.runner,
+                    executor_provenance=Path("fixture-only.json"),
+                    rustc=Path(sys.executable),
+                    cargo=Path(sys.executable),
+                    executor_probe=executor_probe,
                     target_triple=spec.target_triple,
                     output=output,
                     report_path=report,
@@ -832,7 +868,7 @@ class ScientificMachineEvidenceTest(unittest.TestCase):
             self.merge(shards, output, {"linux-x86_64": self.binaries["linux-x86_64"]})
         duplicate = copy.deepcopy(json.loads(shards[-1].read_text(encoding="utf-8")))
         duplicate["platform"] = "linux-x86_64"
-        duplicate["runner"] = PLATFORMS["linux-x86_64"].runner
+        duplicate["executor"] = executor_fixture(PLATFORMS["linux-x86_64"])
         duplicate["target_triple"] = PLATFORMS["linux-x86_64"].target_triple
         shards[-1].write_text(json.dumps(duplicate), encoding="utf-8")
         with self.assertRaises(EvidenceError):
@@ -911,7 +947,10 @@ class ScientificMachineEvidenceTest(unittest.TestCase):
                 binary=slow,
                 python=Path(sys.executable),
                 platform_name="linux-x86_64",
-                runner=spec.runner,
+                executor_provenance=Path("fixture-only.json"),
+                rustc=Path(sys.executable),
+                cargo=Path(sys.executable),
+                executor_probe=executor_probe,
                 target_triple=spec.target_triple,
                 output=output,
                 report_path=report,
@@ -925,6 +964,235 @@ class ScientificMachineEvidenceTest(unittest.TestCase):
         self.assertFalse(report.exists())
         with self.assertRaises(EvidenceError):
             _binary_arguments(["linux-x86_64=a", "linux-x86_64=b"])
+
+
+    def test_executor_preserves_actual_darwin_release_without_hosted_label(self) -> None:
+        spec = PLATFORMS["macos-arm64"]
+        executor = executor_fixture(spec)
+        self.assertIs(evidence._validate_executor(executor, spec), executor)
+        self.assertEqual(executor["host"]["release"], "25.1.0")
+        self.assertIsNone(executor["github"])
+        executor["provenance"]["environment"] = "native-vm"
+        self.assertIs(evidence._validate_executor(executor, spec), executor)
+
+    def test_executor_rejects_unknown_emulated_cross_native_and_tool_mismatch(self) -> None:
+        spec = PLATFORMS["linux-x86_64"]
+        mutations = (
+            lambda e: e["provenance"].update(environment="emulated"),
+            lambda e: e["provenance"].update(environment="unknown"),
+            lambda e: e["provenance"].update(physical_architecture="arm64"),
+            lambda e: e["provenance"].update(basis=""),
+            lambda e: e["host"].update(machine="aarch64"),
+            lambda e: e["host"].update(system="windows"),
+            lambda e: e["host"].update(release=""),
+            lambda e: e["host"].update(libc="musl"),
+            lambda e: e["tools"]["rustc"].update(version_stdout="rustc 1.98.0 (fixture)\nhost: aarch64-unknown-linux-gnu\n"),
+            lambda e: e["tools"]["cargo"].update(version_stdout="cargo 1.97.0 (fixture)\n"),
+            lambda e: e.update(github={"run_id": "invented"}),
+            lambda e: e["provenance"].update(kind="github-actions"),
+        )
+        for mutation in mutations:
+            with self.subTest(mutation=mutation):
+                executor = executor_fixture(spec)
+                mutation(executor)
+                with self.assertRaises(EvidenceError):
+                    evidence._validate_executor(executor, spec)
+
+    def test_executor_probe_records_observed_host_tools_and_rejects_fake_github(self) -> None:
+        spec = PLATFORMS["macos-arm64"]
+        directory = Path(tempfile.mkdtemp(dir=self.base))
+        provenance = directory / "provenance.json"
+        declaration = executor_fixture(spec)["provenance"]
+        provenance.write_text(json.dumps(declaration), encoding="utf-8")
+        rustc, cargo = directory / "rustc", directory / "cargo"
+        rustc.write_bytes(b"synthetic rustc identity fixture")
+        cargo.write_bytes(b"synthetic cargo identity fixture")
+
+        def observed(command, **kwargs):
+            if command[0] == "/usr/sbin/sysctl":
+                return 0, "0\n", "", 0
+            name = Path(command[0]).name
+            return 0, executor_fixture(spec)["tools"][name]["version_stdout"], "", 0
+
+        with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(evidence, "_run_bytes", side_effect=observed), mock.patch.object(evidence, "_default_host_probe", return_value=("darwin", "arm64")), mock.patch.object(evidence.host_platform, "release", return_value="25.1.0"), mock.patch.object(evidence.host_platform, "version", return_value="Darwin Kernel Version 25.1.0"), mock.patch.object(evidence.host_platform, "mac_ver", return_value=("26.1", ("", "", ""), "arm64")):
+            executor = evidence._executor_identity(provenance, rustc, cargo, spec, 1.0)
+            self.assertEqual(executor["host"]["release"], "25.1.0")
+            self.assertEqual(executor["host"]["os_version"], "26.1")
+            self.assertEqual(executor["tools"]["rustc"]["binary_sha256"], hashlib.sha256(rustc.read_bytes()).hexdigest())
+            declaration["kind"] = "github-actions"
+            provenance.write_text(json.dumps(declaration), encoding="utf-8")
+            with self.assertRaises(EvidenceError):
+                evidence._executor_identity(provenance, rustc, cargo, spec, 1.0)
+
+    def test_rustup_proxy_resolution_binds_selected_toolchain_bytes(self) -> None:
+        spec = PLATFORMS["linux-x86_64"]
+        directory = Path(tempfile.mkdtemp(dir=self.base)).resolve()
+        provenance = directory / "provenance.json"
+        provenance.write_text(json.dumps(executor_fixture(spec)["provenance"]), encoding="utf-8")
+        selected_dir = directory / "toolchain" / "bin"
+        selected_dir.mkdir(parents=True)
+        selected = {name: selected_dir / name for name in ("rustc", "cargo")}
+        for name, path in selected.items():
+            path.write_bytes(f"selected {name} executable generation one".encode())
+
+        def observed(command, **kwargs):
+            if command[1] == "which":
+                self.assertEqual(Path(command[0]).name, "rustup")
+                return 0, str(selected[command[2]]) + "\n", "", 0
+            name = Path(command[0]).name
+            self.assertEqual(Path(command[0]), selected[name])
+            return 0, executor_fixture(spec)["tools"][name]["version_stdout"], "", 0
+
+        for mode in ("symlink", "hardlink", "copy"):
+            with self.subTest(mode=mode):
+                proxy_dir = directory / mode
+                proxy_dir.mkdir()
+                launcher = proxy_dir / "rustup"
+                launcher.write_bytes(b"synthetic rustup launcher")
+                proxies = {name: proxy_dir / name for name in selected}
+                for proxy in proxies.values():
+                    if mode == "symlink":
+                        proxy.symlink_to(launcher)
+                    elif mode == "hardlink":
+                        os.link(launcher, proxy)
+                    else:
+                        proxy.write_bytes(launcher.read_bytes())
+                with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(evidence, "_run_bytes", side_effect=observed), mock.patch.object(evidence, "_default_host_probe", return_value=("linux", "x86_64")), mock.patch.object(evidence.host_platform, "libc_ver", return_value=("glibc", "2.35")):
+                    first = evidence._executor_identity(provenance, proxies["rustc"], proxies["cargo"], spec, 1.0)
+                    for name, executable in selected.items():
+                        self.assertEqual(first["tools"][name]["path"], str(executable))
+                        self.assertEqual(first["tools"][name]["binary_sha256"], hashlib.sha256(executable.read_bytes()).hexdigest())
+                        self.assertNotEqual(first["tools"][name]["binary_sha256"], hashlib.sha256(launcher.read_bytes()).hexdigest())
+                        executable.write_bytes(executable.read_bytes() + b" changed tool bytes")
+                    second = evidence._executor_identity(provenance, proxies["rustc"], proxies["cargo"], spec, 1.0)
+                    for name in selected:
+                        self.assertNotEqual(first["tools"][name]["binary_sha256"], second["tools"][name]["binary_sha256"])
+                    evidence._validate_executor(second, spec)
+
+    def test_rustup_resolution_fails_closed_for_missing_relative_or_proxy_target(self) -> None:
+        directory = Path(tempfile.mkdtemp(dir=self.base))
+        launcher = directory / "rustup"
+        launcher.write_bytes(b"synthetic rustup launcher")
+        proxy = directory / "rustc"
+        proxy.symlink_to(launcher)
+        copied = directory / "copied-proxy"
+        copied.write_bytes(launcher.read_bytes())
+        for response in (
+            (1, "", "toolchain missing", 0),
+            (0, "relative/rustc\n", "", 0),
+            (0, str(launcher) + "\n", "", 0),
+            (0, str(copied) + "\n", "", 0),
+            (0, str(copied) + "\nsecond-path\n", "", 0),
+        ):
+            with self.subTest(response=response), mock.patch.object(evidence, "_run_bytes", return_value=response):
+                with self.assertRaises(EvidenceError):
+                    evidence._resolve_rust_tool(proxy, "rustc", 1.0)
+
+    def test_merge_rejects_rehashed_report_with_different_selected_tool_digest(self) -> None:
+        for name in ("rustc", "cargo"):
+            with self.subTest(tool=name):
+                directory, shards = self.bundle()
+                self.mutate_report(shards[1], lambda report: report["executor"]["tools"][name].update(binary_sha256="f" * 64))
+                with self.assertRaises(EvidenceError):
+                    self.merge(shards, directory / "final.json")
+
+    @staticmethod
+    def universal_python_bytes(endian="big", fat64=False, arm_cpu=0x0100000C, arm_header_cpu=0x0100000C):
+        magic = {
+            ("big", False): b"\xca\xfe\xba\xbe",
+            ("little", False): b"\xbe\xba\xfe\xca",
+            ("big", True): b"\xca\xfe\xba\xbf",
+            ("little", True): b"\xbf\xba\xfe\xca",
+        }[endian, fat64]
+        width = 8 if fat64 else 4
+        table = bytearray(magic + (2).to_bytes(4, endian))
+        for cpu, offset in ((0x01000007, 128), (arm_cpu, 192)):
+            table.extend(cpu.to_bytes(4, endian) + (0).to_bytes(4, endian))
+            table.extend(offset.to_bytes(width, endian) + (64).to_bytes(width, endian))
+            table.extend((6).to_bytes(4, endian))
+            if fat64:
+                table.extend(b"\0" * 4)
+        table.extend(b"\0" * (128 - len(table)))
+        for cpu in (0x01000007, arm_header_cpu):
+            table.extend(b"\xcf\xfa\xed\xfe" + cpu.to_bytes(4, "little") + b"\0" * 56)
+        return bytes(table)
+
+    def test_native_universal_python_accepts_arm64_running_slice_not_packaged_sema(self) -> None:
+        spec = PLATFORMS["macos-arm64"]
+        directory = Path(tempfile.mkdtemp(dir=self.base))
+        python = directory / "python3.12"
+        for endian in ("big", "little"):
+            for fat64 in (False, True):
+                with self.subTest(endian=endian, fat64=fat64):
+                    raw = self.universal_python_bytes(endian, fat64)
+                    python.write_bytes(raw)
+                    response = json.dumps({"implementation": "cpython", "version": "3.12.12", "machine": "arm64"})
+                    with mock.patch.object(evidence, "_run_bytes", return_value=(0, response, "", 0)):
+                        identity = evidence._python_identity(python, spec, 1.0, evidence._default_python_probe)
+                    self.assertEqual(identity["machine"], "arm64")
+                    self.assertEqual(identity["binary_sha256"], hashlib.sha256(raw).hexdigest())
+                    with self.assertRaises(EvidenceError):
+                        evidence._default_binary_probe(python, spec)
+        response = json.dumps({"implementation": "cpython", "version": "3.12.12", "machine": "x86_64"})
+        with mock.patch.object(evidence, "_run_bytes", return_value=(0, response, "", 0)):
+            with self.assertRaises(EvidenceError):
+                evidence._python_identity(python, spec, 1.0, evidence._default_python_probe)
+
+    def test_universal_python_rejects_missing_arm_slice_bad_header_and_slice_bounds(self) -> None:
+        spec = PLATFORMS["macos-arm64"]
+        directory = Path(tempfile.mkdtemp(dir=self.base))
+        python = directory / "python3.12"
+        valid = self.universal_python_bytes()
+        overlap = bytearray(valid)
+        overlap[36:40] = (128).to_bytes(4, "big")
+        inside_table = bytearray(valid)
+        inside_table[36:40] = (8).to_bytes(4, "big")
+        count_overflow = bytearray(valid)
+        count_overflow[4:8] = (65).to_bytes(4, "big")
+        malformed = (
+            self.universal_python_bytes(arm_cpu=0x01000007, arm_header_cpu=0x01000007),
+            self.universal_python_bytes(arm_header_cpu=0x01000007),
+            valid[:10], valid[:-40], bytes(overlap), bytes(inside_table), bytes(count_overflow),
+        )
+        for raw in malformed:
+            with self.subTest(raw=raw[:48]):
+                python.write_bytes(raw)
+                with self.assertRaises(EvidenceError):
+                    evidence._python_binary_probe(python, spec)
+
+    def test_rejection_uses_typed_runtime_stage_and_retains_actual_diagnostic(self) -> None:
+        message = "actual diagnostic can gain actionable context"
+        stderr = f"[sema] uncaught error — self-repair packet:\n## Error\n\n**BridgeArgumentError** — {message} [main.sema:1:1]\n[sema] run failed: BridgeArgumentError: {message} [main.sema:1:1]\n"
+        expected = evidence.PROTOCOL["rejections"]["bridge"]
+        identity = evidence._rejection_identity("reject.bridge.vm", 1, "", stderr, expected)
+        self.assertEqual(identity, {"kind": "BridgeArgumentError", "stage": "runtime-self-repair", "message": message, "output": "stderr"})
+        for invalid in (stderr.replace("BridgeArgumentError", "JsonError"), stderr.replace("[sema] uncaught error — self-repair packet:", "[sema] static checker:"), stderr + "panic: failed\n"):
+            with self.assertRaises(EvidenceError):
+                evidence._rejection_identity("reject.bridge.vm", 1, "", invalid, expected)
+        with self.assertRaises(EvidenceError):
+            evidence._rejection_identity("reject.bridge.vm", 1, "", stderr, {**expected, "stage": "static-check"})
+
+    def test_v2_and_rehashed_executor_or_typed_error_mismatch_are_rejected(self) -> None:
+        directory, shards = self.bundle()
+        self.mutate(shards[0], "schema", "sema.scientific-platform-evidence-shard/v2")
+        with self.assertRaises(EvidenceError):
+            self.merge(shards, directory / "final.json")
+        for mutation in (
+            lambda r: r.update(schema="sema.scientific-machine-evidence-report/v2"),
+            lambda r: r["executor"]["host"].update(release="different-native-host"),
+            lambda r: r["cases"][-1]["error"].update(stage="static-check"),
+            lambda r: r["cases"][-1]["error"].update(kind="JsonError"),
+        ):
+            directory, shards = self.bundle()
+            self.mutate_report(shards[0], mutation)
+            with self.assertRaises(EvidenceError):
+                self.merge(shards, directory / "final.json")
+        directory, shards = self.bundle()
+        output = directory / "final.json"
+        self.merge(shards, output)
+        self.mutate(output, "schema", "sema.scientific-machine-evidence/v2")
+        with self.assertRaises(EvidenceError):
+            evidence._release_document(output, self.root)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,77 @@
+{
+  "schema": "sema.native-notice-obligation-assessment/v1",
+  "scope": "Narrow primary-text interpretation for the two previously overstated constituent blockers; not legal advice, owner approval, or general release clearance.",
+  "assessments": [
+    {
+      "package": "candle-metal-kernels@0.8.4",
+      "classification": "provenance-granularity-qualification-not-identified-missing-license-or-notice",
+      "identified_omitted_required_notice": false,
+      "primary_condition": "The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.",
+      "source_members": [
+        {
+          "path": "src/quantized.metal",
+          "sha256": "1575d1ae1e8873e62ba1b12100d84791f885fc024dda494b59d2da4d3951abd3"
+        },
+        {
+          "path": "src/sort.metal",
+          "sha256": "a63451c127c90209ee9f14405a9412d15cbe60535035fdf52fe814477f6e9c48"
+        }
+      ],
+      "retained_attributions": [
+        "Copyright (c) 2023 Georgi Gerganov",
+        "Copyright (c) 2023-2024 The ggml authors",
+        "// MIT licensed. Copyright (c) 2023 Jeffrey Quesnelle and Bowen Peng."
+      ],
+      "retained_material": "Complete historical llama.cpp MIT license bodies, historical ggml AUTHORS, supplied exact source import/comment attribution blocks including YaRN, and applicable full Candle/MLX licenses are already in the corpus.",
+      "condition_analysis": "The preserved primary MIT text requires retention of copyright and permission notices; it does not require recording an immutable source-import commit. The absence of that historical SHA alone is not an identified unsatisfied MIT notice condition or evidence of no grant. Full supplied notices and permissions are retained, including the separately named YaRN copyright. No missing obligatory notice file was identified in the inspected archive.",
+      "remaining_limit": "Exact historical llama.cpp import revision remains unknown; this limits historical provenance precision, not an independently established missing notice obligation. This is not legal clearance or a universal assertion about unknown upstream history.",
+      "applicability": "Apply only to artifacts containing this shader material. A default portable build must have its own actual compiler package/feature set and conveyed-member evidence; absence must not be inferred solely from its label. If its actual closure and payload exclude these shaders, do not impose their historical import-revision qualification on that artifact."
+    },
+    {
+      "package": "ring@0.17.14",
+      "classification": "provenance-granularity-qualification-not-identified-missing-license-or-notice",
+      "identified_omitted_required_notice": false,
+      "primary_conditions": {
+        "4a": "You must give any other recipients of the Work or Derivative Works a copy of this License",
+        "4b": "You must cause any modified files to carry prominent notices stating that You changed the files",
+        "4c": "You must retain, in the Source form of any Derivative Works that You distribute, all copyright, patent, trademark, and attribution notices from the Source form of the Work, excluding those notices that do not pertain to any part of the Derivative Works",
+        "4d": "If the Work includes a \"NOTICE\" text file as part of its distribution, then any Derivative Works that You distribute must include a readable copy of the attribution notices contained within such NOTICE file"
+      },
+      "source_license": {
+        "path": "third_party/fiat/LICENSE",
+        "sha256": "9eacbcb81be660840c714a560a9d65ba07913db98dd4baf969f78dd499fdd60f"
+      },
+      "exact_supplied_group_attribution": "Copyright 2015-2020 the fiat-crypto authors (see the AUTHORS file)",
+      "notice_files_in_inspected_ring_archive": [],
+      "retained_material": "Exact supplied fiat group attribution including its parenthetical AUTHORS reference, full fiat license declaration, full Apache2.0 text, and all selected source copyright/attribution blocks are preserved. No primary text was removed or rewritten.",
+      "condition_analysis": "Section4(a) requires the license copy, which is included. Section4(c) expressly concerns retention of supplied source notices in distributed source derivatives; those supplied attributions are retained here. Section4(d) is conditional on an accompanying NOTICE text file; no such file is present in the checksum-bound ring distribution. The AUTHORS reference is part of a preserved group attribution, not a separate license clause requiring creation of an unavailable individual-author list. No omitted mandatory NOTICE file or withheld supplied attribution was identified. Modified-file obligations remain applicable if a distributor actually changes covered files; this evidence does not waive them.",
+      "remaining_limit": "The archive does not provide the referenced fiat AUTHORS or an immutable fiat origin commit. Do not invent an author list or assert complete individual-author historical provenance. That absence alone is not classified as an unsatisfied Apache notice condition or absence of permission.",
+      "applicability": "Evaluate only when actual artifact source/package/object evidence includes ring/fiat material; retain other ring license terms and notices independently."
+    }
+  ],
+  "confirmed_missing_required_notice_files": [],
+  "recommendation": "These two provenance granularity limits alone should not block admission of the technical notice body. Retain them as disclosed qualifications while Main independently binds each actual native artifact, conveyed payload and toolchain/OS components. Do not call this source corpus a complete multi-platform artifact or legal approval.",
+  "artifact_profiles": [
+    {
+      "profile": "darwin-arm64-real-model-cli",
+      "status": "observed",
+      "compiler_input": "/tmp/sema-review/native-cli-cargo.json",
+      "compiler_input_sha256": "144f664ddb34b4ab20a1b2a2b7bd463bfcc0fd5d6050011781b1329cda632080",
+      "executable": {
+        "path": "/tmp/sema-release-target.y44AQt/release/sema",
+        "sha256": "732e3358925954691a3a27e6b213e84c14d14734f8a321dc480c07e07d5de07d",
+        "size": 33935936,
+        "receipt_binding": "Fresh executable hash differs from historical target/sema-docs-cli.json; do not treat old receipt as this executable/source attestation."
+      },
+      "package_set_sha256": "c413764983f87816478b5c7f4c5c92cdcac49298b3dc662c906719d0ebbe65fe",
+      "package_count": 284,
+      "third_party_package_count": 275,
+      "feature_binding": "Exact per-package compiler-artifact features and native link directives are in provenance.json; not inferred from Cargo.metadata alone."
+    },
+    {
+      "profile": "default-cargo-dist-cli-lsp",
+      "status": "no-separate-completed-compiler-artifact-input-supplied-to-this-worker",
+      "qualification": "Do not inherit real-model Metal inclusion or its provenance qualifications merely because this superset corpus accompanies a portable archive. Main must associate the actual default feature/package/native-link set and conveyed files. If shader code/packages are absent there, its shader provenance qualification is not applicable. This does not assert that a portable binary was inspected."
+    }
+  ]
+}

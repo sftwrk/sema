@@ -1,0 +1,57 @@
+{
+  "title": "Runtime Systems",
+  "audience": "technical",
+  "chapters": [
+    {
+      "title": "Queue Bounds",
+      "body": "A bounded queue admits at most eight waiting jobs. [https://example.org/fixtures/runtime-base#queue-bound]",
+      "claims": [
+        {
+          "id": "queue-bound",
+          "text": "A bounded queue admits at most eight waiting jobs.",
+          "citation": {
+            "title": "Runtime Baseline Notes",
+            "authors": [
+              "A. Example",
+              "B. Example"
+            ],
+            "year": 2025,
+            "uri": "https://example.org/fixtures/runtime-base"
+          },
+          "status": "supported"
+        }
+      ]
+    },
+    {
+      "title": "Lease Ownership",
+      "body": "A lease permits only its current owner to commit work. [https://example.org/fixtures/runtime-base#lease-owner]",
+      "claims": [
+        {
+          "id": "lease-owner",
+          "text": "A lease permits only its current owner to commit work.",
+          "citation": {
+            "title": "Runtime Baseline Notes",
+            "authors": [
+              "A. Example",
+              "B. Example"
+            ],
+            "year": 2025,
+            "uri": "https://example.org/fixtures/runtime-base"
+          },
+          "status": "supported"
+        }
+      ]
+    }
+  ],
+  "bibliography": [
+    {
+      "title": "Runtime Baseline Notes",
+      "authors": [
+        "A. Example",
+        "B. Example"
+      ],
+      "year": 2025,
+      "uri": "https://example.org/fixtures/runtime-base"
+    }
+  ]
+}

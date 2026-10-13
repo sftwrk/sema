@@ -25,6 +25,8 @@ flattened payload, so categorical values are comparable and monitorable too.
 Foreign or opaque values (FFI returns) are *not* `Semantic` until you write an
 adapter that gives them a canonical rendering.
 
+**Named real-context fragment — not standalone.** Compose with the complete [`neurosymbolic-semantic-values-article`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs.
+
 ```sema
 struct Article:
     sem "A news article ingested from a feed"
@@ -96,7 +98,9 @@ descriptors are first-class syntax, **not comments**. They feed:
 - policy decisions and monitor channels,
 - self-repair context on a boundary parse.
 
-```sema
+**Non-runnable sketch.** Coercion-signature sketch, not runnable: parse_age is an application parser and must be implemented before constructing IntakeProfile. The semantic descriptor does not parse ages by itself.
+
+```text
 struct IntakeProfile:
     age: int sem "Human age in whole years; accepts numerals or spelled-out English" where 0 <= value <= 130 coerce by parse_age
 ```
@@ -111,6 +115,8 @@ A field declaration may carry three things beyond its type:
 
 Long descriptors that would clutter a field can be declared out of line:
 
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/trial-safety/src/domain.sema`](https://github.com/Xpitfire/sema/blob/main/examples/trial-safety/src/domain.sema#L74-L74); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+
 ```sema
 sem SafetyReport.narrative = "Untrusted medical narrative from trial operations"
 ```
@@ -119,6 +125,8 @@ Struct-level `sem` describes the object as a whole. It participates in canonical
 flattening *before* the field descriptors, and it is the anchor for holistic
 `check semantics(...)` clauses that validate coherence after every field has passed
 its own deterministic contracts:
+
+**Named real-context fragment — not standalone.** Compose with the complete [`neurosymbolic-locale-profile`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs. Its model operations explicitly use deterministic fixture mode; this is not real model inference.
 
 ```sema
 struct LocaleProfile:

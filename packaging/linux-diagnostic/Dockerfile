@@ -32,10 +32,10 @@ RUN apt-get update \
     && apt-get update \
     && apt-get install -y --no-install-recommends python3.12
 
-# Pinned Rust toolchain 1.92.0 via a checksum-verified rustup-init 1.29.0
+# Pinned Rust toolchain 1.98.0 via a checksum-verified rustup-init 1.29.0
 # (no pipe-to-shell: the installer binary is downloaded, digest-asserted
 # against the constants below, and only then executed). The in-container gate
-# runner re-asserts `rustc 1.92.0` and the host triple at run time; the image
+# runner re-asserts `rustc 1.98.0` and the host triple at run time; the image
 # never self-certifies.
 ARG RUSTUP_VERSION=1.29.0
 ARG RUSTUP_SHA256_AARCH64=9732d6c5e2a098d3521fca8145d826ae0aaa067ef2385ead08e6feac88fa5792
@@ -52,7 +52,7 @@ RUN set -eu; \
     echo "${expected}  /usr/local/bin/rustup-init" | sha256sum -c -; \
     chmod 0755 /usr/local/bin/rustup-init; \
     /usr/local/bin/rustup-init -y --profile minimal \
-      --default-toolchain 1.92.0 --no-modify-path; \
+      --default-toolchain 1.98.0 --no-modify-path; \
     rm /usr/local/bin/rustup-init
 
 ENV PATH=/root/.cargo/bin:${PATH} \
@@ -60,7 +60,7 @@ ENV PATH=/root/.cargo/bin:${PATH} \
     RUSTUP_TERM_COLOR=never
 
 # Fail closed at image build if the pins did not materialize.
-RUN test "$(rustc --version | cut -d' ' -f2)" = "1.92.0" \
+RUN test "$(rustc --version | cut -d' ' -f2)" = "1.98.0" \
     && cargo --version \
     && rustup --version \
     && python3.12 --version

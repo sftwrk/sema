@@ -3,7 +3,6 @@
 import math
 
 from pilot.domain import LorenzParameters, LorenzState, Observation, StepForecast, observation_state
-from std.quantities import derivative_compatible, dimensionless, divide_dimensions, time_dimension
 
 
 equation lorenz_rhs(t, y, sigma, rho, beta, forcing) -> any:
@@ -54,7 +53,7 @@ pub def forecast_residual(previous: Observation, current: Observation, dt: f64, 
 
 
 def derivative_dimensions_valid() !{}:
-    state_dimension = dimensionless()
-    independent_dimension = time_dimension()
-    derivative_dimension = divide_dimensions(state_dimension, independent_dimension)
-    return derivative_compatible(state_dimension, independent_dimension, derivative_dimension)
+    # The Lorenz state is dimensionless and time is the independent variable,
+    # so the right-hand side has dimension 1/s (native quantities, §5.55).
+    rate = 1.0 / 1s
+    return dimension_check(rate, "1/s")

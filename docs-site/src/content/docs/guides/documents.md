@@ -30,8 +30,10 @@ deterministic `render(report, nl)` that emits Markdown. `nl` is the newline
 separator — parametrizable so the same renderer emits a single-line form for
 tests or real newlines for output.
 
+**Named real-context fragment — not standalone.** Exact excerpt from [`crates/sema-runtime/assets/stdlib/sema/document.sema`](https://github.com/Xpitfire/sema/blob/main/crates/sema-runtime/assets/stdlib/sema/document.sema#L12-L20); use the containing project, not this block alone.
+
 ```sema
-struct Report:
+pub struct Report:
     title: str
     context: str
     confidence: f64          # < 0 means "no confidence section"
@@ -45,20 +47,23 @@ struct Report:
 Rendering is a function, so what you build is what you get — no regex repair of
 freeform LLM Markdown, and section placement is structural:
 
+**Complete executable project — [`guides-documents-2`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+
 ```sema
 from std.document import Report, render
-
-r = Report(
-    title="Renewable Energy Findings",
-    context="Auto-synthesized from 2 sources.",
-    confidence=0.82,
-    rationale="Confidence is a Beta-Bernoulli posterior over iteration evidence.",
-    takeaways=["costs fell", "capacity grew"],
-    section_titles=["Findings"],
-    sections_text="Solar capacity grew [1]. Costs fell [2].",
-    conclusion="Costs continue to decline as capacity scales.",
-)
-print(render(r, "\n"))
+def main() -> None !{observe.record}:
+    r = Report(
+        title="Renewable Energy Findings",
+        context="Auto-synthesized from 2 sources.",
+        confidence=0.82,
+        rationale="Confidence is a Beta-Bernoulli posterior over iteration evidence.",
+        takeaways=["costs fell", "capacity grew"],
+        section_titles=["Findings"],
+        sections_text="Solar capacity grew [1]. Costs fell [2].",
+        conclusion="Costs continue to decline as capacity scales.",
+    )
+    print(render(r, "\n"))
+    ensure "# Renewable Energy Findings" in render(r, "\n")
 ```
 
 Set `confidence` below zero to omit the confidence section entirely — the
@@ -77,15 +82,13 @@ ask it for the typed fields. A `simulate def … by <model>` has the model
 implement the body, decoded into your struct, with contracts on the result. The
 `finops-ledger` example drafts a compliance case summary this way:
 
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/finops-ledger/src/reporting.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/reporting.sema#L17-L29); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+
 ```sema
-simulate def draft_suspicious_activity(
-    decision: ReconciliationDecision,
-    bank: BankLine,
-    ledger: list[LedgerEntry],
-) -> SuspiciousActivityDraft by anomaly_writer:
+simulate def draft_suspicious_activity(decision: ReconciliationDecision, bank: BankLine, ledger: list[LedgerEntry]) -> SuspiciousActivityDraft by anomaly_writer:
     sem "Draft a cautious case summary for a compliance analyst"
     sem "Do not claim criminality; state uncertainty and cite evidence references"
-    budget tokens=768, time="3s"
+    budget tokens=768, time=3s
     ensure len(result.reasons) >= 1
     ensure result.subject_counterparty_id != ""
     check semantics(
@@ -117,20 +120,28 @@ In `finops-ledger`, the export path requires a human approval record, sanitizes
 the draft, and wraps the write in a semantic guard so a non-conforming draft is
 quarantined instead of shipped:
 
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/finops-ledger/src/reporting.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/reporting.sema#L57-L75); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+
 ```sema
 @RegulatedExport
-def export_after_approval(draft: SuspiciousActivityDraft, approval: AnalystApproval) -> None !{fs.write, net.connect, model.invoke}:
+def export_after_approval(draft: SuspiciousActivityDraft, approval: AnalystApproval) -> None !{fs.write, net.connect, model.invoke, observe.record}:
+    # Human approval is the only path from generated draft to export. The
+    # semantic guard verifies scope and tone but does not replace the approval.
     safe = sanitize_draft(draft)
     report_path = validate f"out/regulatory/{approval.decision_id}.json":
         sem "Local regulated-report path derived from analyst approval"
         ensure path.is_relative_to(value, "out/regulatory")
         ensure not path.contains_parent_ref(value)
+    analyst_notice = validate f"Case {approval.decision_id} approved by {approval.analyst_id}: {safe.summary}":
+        sem "Short analyst-facing export notice"
+        ensure len(value) <= 500
+        check semantics("notice contains no raw account numbers or unapproved evidence", value, judge=policy_judge, alpha=0.01)
     expect semantics("regulated draft contains only approved evidence and no raw account number", safe, judge=policy_judge, alpha=0.01):
         write_report(report_path, safe)
-        log.info("regulated export prepared")
+        log.info("regulated export prepared", notice=analyst_notice)
         submit_report("https://regulator-gateway.internal:443/drafts", safe)
     except SemanticsViolation as violation:
-        quarantine(safe, evidence=violation)
+        quarantine({"subject": safe, "evidence": violation})
 ```
 
 The `validate f"…"` block turns an interpolated path into a checked value — the
@@ -145,8 +156,12 @@ triple-quoted string as the first statement of a module, `def`, `struct`, or
 `enum` (as in Python). Unlike a comment, a docstring is a real value the runtime
 can reflect:
 
+**Complete executable project — [`guides-documents-5`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+
 ```sema
 """Geometry helpers."""
+
+import math
 
 def norm(x: f64, y: f64) -> f64 !{}:
     """
@@ -155,11 +170,17 @@ def norm(x: f64, y: f64) -> f64 !{}:
     > [!NOTE]
     > The result is always non-negative.
 
-    ```sema
+    Non-runnable documentation example; call `norm` in this module.
+
+    ```text
     n = norm(3.0, 4.0)   # -> 5.0
     ```
     """
     return math.sqrt(x * x + y * y)
+
+def main() -> None !{observe.record}:
+    ensure norm(3.0, 4.0) == 5.0
+    print("norm: 5")
 ```
 
 `sema doc <project>` then emits Markdown that combines **reflection** (the exact
@@ -190,6 +211,8 @@ code, because they *are* the code.
 
 From the `sema/` directory:
 
+**Foreign/configuration example — not standalone Sema.** Shell command example, not standalone Sema; substitute project/run identifiers and satisfy the stated prerequisites before running.
+
 ```bash
 sema check examples/finops-ledger
 SEMA_STRICT=1 sema run examples/finops-ledger
@@ -197,7 +220,8 @@ sema assure examples/finops-ledger --grade gold
 sema doc examples/finops-ledger --html
 ```
 
-`finops-ledger` is an `assure gold` project — the strongest grade, which
+`finops-ledger` declares `assure gold`; that is a requested grade, not a fresh
+verification result. Gold
 mutation-tests on top of running `test` blocks and fuzzing `ensure` properties.
 
 ## Variations

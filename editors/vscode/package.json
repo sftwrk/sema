@@ -1,12 +1,23 @@
 {
   "name": "sema-language",
   "displayName": "Sema Language",
-  "description": "Syntax highlighting and language server client for the Sema programming language",
-  "version": "0.2.1",
+  "description": "Project-aware navigation, references, effects, diagnostics and source links for Sema",
+  "version": "0.3.0",
   "publisher": "sema-project",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Xpitfire/sema.git",
+    "directory": "editors/vscode"
+  },
   "engines": {
     "vscode": "^1.85.0"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "SEMA starts the configured external toolchain. Trust the workspace before enabling language-server or debugger execution."
+    }
   },
   "categories": [
     "Programming Languages"
@@ -14,9 +25,26 @@
   "main": "./dist/extension.js",
   "activationEvents": [
     "onLanguage:sema",
-    "onDebugResolve:sema"
+    "onDebugResolve:sema",
+    "onView:sema.projectLinks"
   ],
   "contributes": {
+    "commands": [
+      { "command": "sema.restartLanguageServer", "title": "Sema: Restart Language Server" },
+      { "command": "sema.showLanguageServerOutput", "title": "Sema: Show Language Server Output" },
+      { "command": "sema.showProjectLinks", "title": "Sema: Show Project Links" },
+      { "command": "sema.refreshProjectLinks", "title": "Refresh Project Links", "icon": "$(refresh)" }
+    ],
+    "views": {
+      "explorer": [
+        { "id": "sema.projectLinks", "name": "Sema Project Links", "when": "workspaceFolderCount > 0" }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        { "command": "sema.refreshProjectLinks", "when": "view == sema.projectLinks", "group": "navigation" }
+      ]
+    },
     "languages": [
       {
         "id": "sema",
@@ -91,14 +119,19 @@
           "type": "boolean",
           "default": true,
           "description": "Start the Sema language server when a .sema file is opened. Highlighting works without it."
+        },
+        "sema.lint.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show compiler lint guidance and safe quick fixes. Project-enforced lint errors remain visible; rule selection and thresholds belong in sema.toml [lint]."
         }
       }
     }
   },
   "scripts": {
-    "compile": "tsc --noEmit && esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --target=node18",
+    "compile": "tsc --noEmit && esbuild src/extension.ts --bundle --outfile=dist/extension.js --metafile=dist/extension.meta.json --external:vscode --format=cjs --platform=node --target=node18",
     "watch": "esbuild src/extension.ts --bundle --outfile=dist/extension.js --external:vscode --format=cjs --platform=node --target=node18 --watch",
-    "package": "npx @vscode/vsce package"
+    "package": "npm run compile && npx @vscode/vsce package"
   },
   "dependencies": {
     "vscode-languageclient": "^9.0.1"

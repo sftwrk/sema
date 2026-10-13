@@ -86,7 +86,7 @@ pub fn verify_module(file: &str, src: &str, module: &Module, diags: &mut Vec<Dia
                     &stmt.kind,
                     StmtKind::Assign { target: AssignTarget::Name(n), .. } if n == "total"
                 ),
-                DeclKind::Def(d) | DeclKind::Provide(d) => d.name == "total",
+                DeclKind::Def(d) | DeclKind::Provide(d, _) => d.name == "total",
                 DeclKind::Agent(a) => a.callable.name == "total",
                 DeclKind::Circuit(c) => c.callable.name == "total",
                 DeclKind::Struct(s) => s.name == "total",
@@ -1261,7 +1261,7 @@ fn collect_fact_expr<'a>(expr: &'a Expr, assigned: &BTreeSet<String>, out: &mut 
 
 /// Every name assigned anywhere in the body (assignment targets, `for`
 /// patterns, `with ... as`, `expect ... as`, match bindings).
-fn assigned_names(body: &[Stmt]) -> BTreeSet<String> {
+pub(crate) fn assigned_names(body: &[Stmt]) -> BTreeSet<String> {
     let mut names = BTreeSet::new();
     walk_stmts(body, &mut |stmt| match &stmt.kind {
         StmtKind::Assign { target, .. } => match target {
@@ -1596,7 +1596,6 @@ pub(crate) fn walk_expr(expr: &Expr, visit: &mut impl FnMut(&Expr)) {
             iterable,
             init,
             lambda,
-            by,
             opts,
             ..
         } => {
@@ -1605,11 +1604,10 @@ pub(crate) fn walk_expr(expr: &Expr, visit: &mut impl FnMut(&Expr)) {
                 walk_expr(e, visit);
             }
             walk_expr(lambda, visit);
-            if let Some(e) = by {
-                walk_expr(e, visit);
-            }
-            for (_, e) in opts {
-                walk_expr(e, visit);
+            for (key, e) in opts {
+                if key != "on_error" {
+                    walk_expr(e, visit);
+                }
             }
         }
         ExprKind::Comprehension {

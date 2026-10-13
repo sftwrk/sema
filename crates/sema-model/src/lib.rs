@@ -25,7 +25,7 @@ mod ocr;
 mod stt;
 mod vision;
 mod vqa;
-pub use bundle::ModelBundleError;
+pub use bundle::{ModelBundleError, PreparedGenerationTokenizer};
 pub use embed::LocalEmbedder;
 pub use ocr::LocalOcr;
 pub use stt::LocalTranscriber;
@@ -35,7 +35,8 @@ pub use vqa::LocalVqa;
 /// A loaded GGUF model ready for generation, pinned to a device.
 pub struct LocalModel {
     model: ModelWeights,
-    tokenizer: Tokenizer,
+    gguf_sha256: [u8; 32],
+    tokenizer: std::sync::Arc<Tokenizer>,
     device: Device,
     eos: u32,
     pub device_kind: &'static str,
@@ -218,7 +219,7 @@ pub struct ModelArtifactInfo {
 pub struct ModelArtifacts {
     gguf: File,
     gguf_sha256: [u8; 32],
-    tokenizer: Tokenizer,
+    tokenizer: std::sync::Arc<Tokenizer>,
     info: ModelArtifactInfo,
     identity: String,
     gguf_source: PathBuf,
@@ -292,6 +293,7 @@ pub fn open_artifacts(
         tokenizer_source_path,
         None,
         None,
+        None,
     )
 }
 
@@ -314,17 +316,83 @@ pub fn validate_generation_bundle_manifest(
     bundle::validate_generation_bundle_manifest(root.as_ref(), manifest_path)
 }
 
+/// Read a bounded immutable tokenizer byte snapshot. When generation supplies
+/// an already prepared object, verify its source digest at the caller and reuse
+/// that object rather than parsing or substituting a different tokenizer.
+fn read_tokenizer_snapshot(
+    mut file: File,
+    expected_bytes: u64,
+    prepared: Option<&std::sync::Arc<Tokenizer>>,
+) -> std::result::Result<(std::sync::Arc<Tokenizer>, [u8; 32]), ModelArtifactError> {
+    if expected_bytes > MAX_TOKENIZER_BYTES {
+        return Err(ModelArtifactError::Resource {
+            kind: "tokenizer",
+            bytes: expected_bytes,
+            max: MAX_TOKENIZER_BYTES,
+        });
+    }
+    file.seek(SeekFrom::Start(0))
+        .map_err(|error| ModelArtifactError::Invalid {
+            kind: "tokenizer",
+            detail: format!("rewind tokenizer snapshot: {error}"),
+        })?;
+    let mut bytes = Vec::with_capacity(expected_bytes as usize);
+    file.take(expected_bytes + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| ModelArtifactError::Corrupt {
+            kind: "tokenizer",
+            detail: format!("read tokenizer snapshot: {error}"),
+        })?;
+    if bytes.len() as u64 != expected_bytes {
+        return Err(ModelArtifactError::Invalid {
+            kind: "tokenizer",
+            detail: "content changed while snapshotting tokenizer".into(),
+        });
+    }
+    let digest = Sha256::digest(&bytes).into();
+    let tokenizer = match prepared {
+        Some(tokenizer) => std::sync::Arc::clone(tokenizer),
+        None => {
+            if bytes
+                .iter()
+                .copied()
+                .find(|byte| !byte.is_ascii_whitespace())
+                != Some(b'{')
+            {
+                return Err(ModelArtifactError::Corrupt {
+                    kind: "tokenizer",
+                    detail: "expected a JSON object".into(),
+                });
+            }
+            std::sync::Arc::new(Tokenizer::from_bytes(&bytes).map_err(|error| {
+                ModelArtifactError::Corrupt {
+                    kind: "tokenizer",
+                    detail: error.to_string(),
+                }
+            })?)
+        }
+    };
+    if tokenizer.get_truncation().is_some() {
+        return Err(ModelArtifactError::Invalid {
+            kind: "tokenizer",
+            detail: "truncating tokenizers cannot preserve complete requests or responses".into(),
+        });
+    }
+    Ok((tokenizer, digest))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn open_artifacts_from_descriptors(
     mut gguf_source: File,
     gguf_bytes: u64,
     gguf_source_path: PathBuf,
     expected_gguf_sha256: Option<[u8; 32]>,
-    mut tokenizer_file: File,
+    tokenizer_file: File,
     tokenizer_bytes: u64,
     tokenizer_source_path: PathBuf,
     expected_tokenizer_sha256: Option<[u8; 32]>,
     identity: Option<String>,
+    prepared_tokenizer: Option<&std::sync::Arc<Tokenizer>>,
 ) -> std::result::Result<ModelArtifacts, ModelArtifactError> {
     let mut gguf = snapshot_artifact("GGUF", &mut gguf_source, gguf_bytes)?;
 
@@ -349,30 +417,8 @@ fn open_artifacts_from_descriptors(
         });
     }
 
-    let mut tokenizer_bytes_buf = Vec::with_capacity(tokenizer_bytes as usize);
-    tokenizer_file
-        .read_to_end(&mut tokenizer_bytes_buf)
-        .map_err(|error| ModelArtifactError::Corrupt {
-            kind: "tokenizer",
-            detail: format!("cannot read JSON: {error}"),
-        })?;
-    if tokenizer_bytes_buf
-        .iter()
-        .copied()
-        .find(|byte| !byte.is_ascii_whitespace())
-        != Some(b'{')
-    {
-        return Err(ModelArtifactError::Corrupt {
-            kind: "tokenizer",
-            detail: "expected a JSON object".into(),
-        });
-    }
-    let tokenizer = Tokenizer::from_bytes(&tokenizer_bytes_buf).map_err(|error| {
-        ModelArtifactError::Corrupt {
-            kind: "tokenizer",
-            detail: error.to_string(),
-        }
-    })?;
+    let (tokenizer, tokenizer_sha256) =
+        read_tokenizer_snapshot(tokenizer_file, tokenizer_bytes, prepared_tokenizer)?;
     let gguf_sha256 = hash_opened_artifact("GGUF", &mut gguf, gguf_bytes)?;
     if expected_gguf_sha256.is_some_and(|expected| expected != gguf_sha256) {
         return Err(ModelArtifactError::Invalid {
@@ -380,7 +426,6 @@ fn open_artifacts_from_descriptors(
             detail: "content does not match bundle manifest SHA-256".into(),
         });
     }
-    let tokenizer_sha256: [u8; 32] = Sha256::digest(&tokenizer_bytes_buf).into();
     if expected_tokenizer_sha256.is_some_and(|expected| expected != tokenizer_sha256) {
         return Err(ModelArtifactError::Invalid {
             kind: "tokenizer",
@@ -1433,6 +1478,39 @@ pub(crate) fn validate_image_dimensions(path: &str) -> Result<()> {
 }
 
 impl LocalModel {
+    /// Text/completion count, excluding tokenizer-added request special tokens.
+    pub fn count_tokens(&self, text: &str) -> Option<usize> {
+        self.tokenizer
+            .encode(text, false)
+            .ok()
+            .map(|encoding| encoding.get_ids().len())
+    }
+
+    /// Exact request encoding used by generate_stream: the same tokenizer
+    /// object with add_special_tokens=true, including its postprocessor.
+    pub fn count_request_tokens(&self, text: &str) -> Option<usize> {
+        self.tokenizer
+            .encode(text, true)
+            .ok()
+            .map(|encoding| encoding.get_ids().len())
+    }
+
+    /// After admission, reuse already-loaded weights only when their verified
+    /// GGUF digest matches, then attach the exact prepared tokenizer object.
+    /// This does not reopen tokenizers or load/drop weight tensors.
+    pub fn rebind_artifact_tokenizer(&mut self, artifacts: &ModelArtifacts) -> bool {
+        if self.gguf_sha256 != artifacts.gguf_sha256 {
+            return false;
+        }
+        self.tokenizer = std::sync::Arc::clone(&artifacts.tokenizer);
+        self.eos = self
+            .tokenizer
+            .token_to_id("</s>")
+            .or_else(|| self.tokenizer.token_to_id("<|endoftext|>"))
+            .unwrap_or(2);
+        true
+    }
+
     /// Load a llama-architecture GGUF plus its tokenizer.
     pub fn load(gguf_path: &str, tokenizer_path: &str) -> Result<LocalModel> {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -1481,6 +1559,7 @@ impl LocalModel {
             .unwrap_or(2);
         Ok(LocalModel {
             model,
+            gguf_sha256: artifacts.gguf_sha256,
             tokenizer,
             device,
             eos,

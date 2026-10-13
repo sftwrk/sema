@@ -1,0 +1,30 @@
+"""Physics fixture: a coupled FitzHugh–Nagumo cell chain (B2) and a glucose
+diffusion box (B3) driven through `import physics` (docs/PHYSICS.md).
+
+Unit system of the network kernels: time ms, v in mV-like dimensionless units.
+"""
+
+import physics
+
+# FitzHugh–Nagumo right-hand side: the engine passes t in ms (time_unit="ms").
+pub equation fhn(t: f64, y: Vec[f64], a: f64, b: f64, eps: f64, i_ext: f64) -> any:
+    v := y[0]
+    w := y[1]
+    return [v - v * v * v / 3.0 - w + i_ext, eps * (v + a - b * w)]
+
+# Derived per-cell output: positive drive, integrated by the engine.
+pub equation fhn_drive(t: f64, y: Vec[f64]) -> any:
+    return [max(y[0], 0.0)]
+
+# A chain of `n` cells; the input current rises along the chain.
+pub def make_network(n: int) -> any !{}:
+    drive = tensor([0.3 + 0.05 * i for i in range(n)])
+    return physics.network(rhs=fhn, count=n, state=[-1.0, 1.0], params={"a": 0.7, "b": 0.8, "eps": 0.08, "i_ext": drive}, method="rk4", dt=50us, time_unit="ms", names=["v", "w"], state_units=["mV", ""], outputs=fhn_drive, output_names=["drive"], output_units=["mV"])
+
+# Nearest-neighbour edges along the chain.
+pub def chain_edges(n: int) -> list[list[int]] !{}:
+    return [[i, i + 1] for i in range(n - 1)]
+
+# A closed (8 × 4 µm)³ box at 5 mM glucose with one point source.
+pub def make_field() -> any !{}:
+    return physics.field(shape=[8, 8, 8], spacing=4um, species={"glucose": Quantity(6.0e-10, "m^2/s")}, dt=2ms, initial={"glucose": 5mM})

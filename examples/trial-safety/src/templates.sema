@@ -1,0 +1,16 @@
+from trial_safety.domain import AdverseEvent, LabObservation, ReviewPacket, SafetyReport
+from std.json import encode as encode_json
+
+assure gold
+
+# Machine-readable fixture input is explicit. It is not a medical prompt oracle.
+pub template report_fixture_input(report: SafetyReport) -> Prompt[AdverseEvent]:
+    role user:
+        text f"TRIAL_REPORT_JSON:{encode_json(report)}"
+
+def packet_input_json(event: AdverseEvent, labs: list[LabObservation]) -> str !{}:
+    return encode_json({"event": event, "labs": labs})
+
+pub template packet_fixture_input(event: AdverseEvent, labs: list[LabObservation]) -> Prompt[ReviewPacket]:
+    role user:
+        text f"TRIAL_PACKET_JSON:{packet_input_json(event, labs)}"

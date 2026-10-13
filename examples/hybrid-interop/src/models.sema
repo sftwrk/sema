@@ -10,10 +10,3 @@ pub model explanation_writer = model(
     rev="sha256:88b2c0ffee00112233445566778899aabbccddeeff00112233445566778899bb",
     role=generator,
 )
-
-pub model document_embedder = model(
-    "bge-small-en-v1.5",
-    rev="sha256:99c3c0ffee00112233445566778899aabbccddeeff00112233445566778899cc",
-    role=embedder,
-    calibration="calsets/hybrid-interop/similarity@v1",
-)

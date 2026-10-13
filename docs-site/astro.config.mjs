@@ -2,6 +2,8 @@
 import { defineConfig, passthroughImageService } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import searchIndex from './scripts/search-index.mjs';
 
 // Authentic Sema syntax highlighting: reuse the very same TextMate grammar the
 // VS Code extension ships (staged into src/grammars by the sync script). This
@@ -22,11 +24,21 @@ export default defineConfig({
   // passthrough service avoids a native `sharp` build dependency.
   image: { service: passthroughImageService() },
   integrations: [
+    {
+      name: 'sema-release-inputs',
+      hooks: {
+        'astro:config:setup'({ config, updateConfig }) {
+          updateConfig({ vite: { define: {
+            'import.meta.env.SEMA_RELEASE_PUBLIC_ROOT': JSON.stringify(fileURLToPath(config.publicDir)),
+          } } });
+        },
+      },
+    },
     starlight({
+      pagefind: false,
       title: 'Cortex SEMA',
       description:
         'Cortex SEMA — Semantic Execution & Model Assurance. The AI-native, neurosymbolic programming language.',
-      tagline: 'Semantic Execution & Model Assurance.',
       social: [
         { icon: 'github', label: 'GitHub', href: 'https://github.com/Xpitfire/sema' },
       ],
@@ -45,6 +57,7 @@ export default defineConfig({
         { tag: 'meta', attrs: { name: 'twitter:image', content: `${SITE}/og.png` } },
       ],
       components: {
+        Search: './src/components/Search.astro',
         // Per-page LLM actions (copy / markdown / ChatGPT / Claude).
         PageTitle: './src/components/PageTitle.astro',
         // "Install skill" CTA in the header nav.
@@ -62,20 +75,18 @@ export default defineConfig({
       pagination: true,
       sidebar: [
         {
-          label: 'Install the Sema Skill',
-          link: '/install-skill/',
-          badge: { text: 'AI', variant: 'tip' },
-        },
-        {
           label: 'Start Here',
           items: [
             { label: 'Introduction', link: '/' },
             { label: 'Why Cortex SEMA', link: '/start/why-sema/' },
             { label: 'Installation', link: '/start/installation/' },
+            { label: 'Downloads', link: '/downloads/' },
+            { label: 'Terms and component licenses', link: '/legal/licenses/' },
             { label: 'Your First Program', link: '/start/first-program/' },
             { label: 'Project Layout', link: '/start/project-layout/' },
             { label: 'The Toolchain', link: '/start/toolchain/' },
             { label: 'Mental Model', link: '/start/mental-model/' },
+            { label: 'Install the language skill', link: '/install-skill/' },
           ],
         },
         {
@@ -99,6 +110,7 @@ export default defineConfig({
             { label: 'Modules & Imports', link: '/language/modules/' },
             { label: 'Operators & Semantic Algebra', link: '/language/operators/' },
             { label: 'Equations & Math', link: '/language/equations/' },
+            { label: 'Quantities & Units', link: '/language/quantities/' },
           ],
         },
         {
@@ -140,10 +152,12 @@ export default defineConfig({
             { label: 'std.provenance', link: '/stdlib/provenance/' },
             {
               label: 'API Reference (generated)',
+              collapsed: true,
               items: [{ autogenerate: { directory: 'reference/stdlib-api' } }],
             },
             {
               label: 'Native API (generated)',
+              collapsed: true,
               items: [{ autogenerate: { directory: 'reference/native-api' } }],
             },
           ],
@@ -161,6 +175,19 @@ export default defineConfig({
             { label: 'Reflection & Staged Code', link: '/guides/reflection/' },
             { label: 'Packaging & Providers', link: '/guides/packaging/' },
             { label: 'Long-Stream Processing', link: '/guides/streams/' },
+            { label: 'Physics Engines', link: '/guides/physics/' },
+          ],
+        },
+        {
+          label: 'Science, formal methods and debugging',
+          items: [
+            { label: 'Equations and tensors', link: '/language/equations/' },
+            { label: 'Units and quantities', link: '/language/quantities/' },
+            { label: 'Physics and model limits', link: '/guides/physics/' },
+            { label: 'Lean proof boundary', link: '/reference/native-api/native-lean/' },
+            { label: 'Bounded SMT solving', link: '/reference/native-api/native-smt/' },
+            { label: 'Inspect and replay runs', link: '/reference/cli/#sema-debug' },
+            { label: 'Governed interop', link: '/guides/python-interop/' },
           ],
         },
         {
@@ -169,6 +196,7 @@ export default defineConfig({
             { label: 'Overview', link: '/examples/overview/' },
             {
               label: 'Gallery (generated)',
+              collapsed: true,
               items: [{ autogenerate: { directory: 'reference/examples-api' } }],
             },
           ],
@@ -183,11 +211,13 @@ export default defineConfig({
             { label: 'Citations & Sources', link: '/reference/citations/' },
             {
               label: 'Language Spec (generated)',
+              collapsed: true,
               items: [{ autogenerate: { directory: 'reference/language-spec' } }],
             },
           ],
         },
       ],
     }),
+    searchIndex(),
   ],
 });

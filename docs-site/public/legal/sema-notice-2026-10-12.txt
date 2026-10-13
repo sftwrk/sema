@@ -1,0 +1,52 @@
+SEMA
+Published by Alpha Omega Labs
+Copyright 2026 Alpha Omega Labs, for its original contributions.
+Existing notices and other authors' rights remain intact.
+
+FIRST-PARTY COMPONENTS
+
+The native SEMA compiler/interpreter/runtime, standard library, CLI, language
+server, native bindings and SDK are proprietary under LICENSE and TERMS.txt,
+except for files or components carrying a separate license.
+
+The first-party VS Code extension in editors/vscode is MIT-licensed under
+editors/vscode/LICENSE. It launches separately installed SEMA executables;
+its MIT license does not extend to those executables, bindings or SDK.
+
+The enclosing Cortex project's Apache-2.0 license applies to its own covered
+components. It does not replace the SEMA license or separate upstream terms.
+
+THIRD-PARTY COMPONENTS
+
+Dependencies and embedded upstream code retain their own copyrights and
+licenses. Each distributed artifact must carry the license texts, attribution
+and any other materials required by the actual components it contains. Consult
+that artifact's THIRD-PARTY-NOTICES.txt and included license/source materials.
+Those files identify the exact shipped components; this scope notice is not a
+substitute for them or a statement that all upstream obligations are satisfied.
+An SBOM or dependency manifest does not replace required full license texts.
+
+Optional models, weights, tokenizers and datasets are not covered by the
+first-party software grant. No qualified model bundle is included in the
+ordinary portable native release. Separately supplied assets retain their
+own license and provenance requirements.
+
+These notices are informational and do not expand or restrict any license.
+
+LOCAL SECURITY ANALYSIS TOOLING (NOT RELEASE PAYLOAD)
+
+The original rules in security/sast/local-rules.json carry the separate MIT
+license in security/sast/licenses/local-rules-LICENSE. This exception does not
+license Sema implementation code or documentation under MIT.
+
+The separately downloaded Semgrep Community Edition and Opengrep engines
+(LGPL-2.1), zizmor engine (MIT) and exact Trail of Bits public rule snapshot
+(AGPL-3.0-only rules) retain their upstream rights. Full primary licenses are
+retained in security/sast/licenses; private tool setup retains the original
+source/notice and rule archives. These standalone development tools/rules are
+not Sema release payloads and are not relicensed by LICENSE or TERMS.txt.
+Redistribution of a scanner binary bundle, including Semgrep's wheel-bundled
+shared libraries, or rule pack requires its own full notices, source and
+applicable copyleft/transitive-dependency obligations review. See
+security/README.md and security/sast/tools.lock.json for exact identities and
+scope.

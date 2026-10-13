@@ -3,10 +3,13 @@ export const PLAYGROUND_EXAMPLES = [
     id: 'hello',
     group: 'Language core',
     title: 'Hello, Cortex SEMA',
-    concepts: 'def · explicit type · pure !{}',
-    summary: 'A pure function: !{} proves there are no model, network, filesystem, or process effects.',
-    source: `def main() -> str !{}:
-    message = "hello from Cortex SEMA"
+    concepts: 'def · explicit type · pure !{} · observe.record',
+    summary: 'A pure function: !{} proves greeting has no model, network, filesystem, or process effects. Printing is observable, so main declares observe.record.',
+    source: `def greeting(name: str) -> str !{}:
+    return "hello from " + name
+
+def main() -> str !{observe.record}:
+    message = greeting("Cortex SEMA")
     print(message)
     return message`,
   },
@@ -15,16 +18,17 @@ export const PLAYGROUND_EXAMPLES = [
     group: 'Language core',
     title: 'Typed recursion',
     concepts: 'types · recursion · deterministic !{}',
-    summary: 'Python-shaped syntax with explicit types and a deterministic effect row.',
+    summary: 'Python-shaped syntax with explicit types: fibonacci is deterministic !{}, and main declares observe.record because printing is observable.',
     source: `def fibonacci(n: int) -> int !{}:
     if n < 2:
         return n
     return fibonacci(n - 1) + fibonacci(n - 2)
 
-def main() -> int !{}:
-    result = fibonacci(10)
-    print("fib(10) = " + str(result))
-    return result`,
+def main() -> int !{observe.record}:
+    answer = fibonacci(10)
+    ensure answer == 55
+    print("fib(10) = " + str(answer))
+    return answer`,
   },
   {
     id: 'strings-templates',
@@ -39,7 +43,7 @@ def main() -> int !{}:
         case _:
             return "unclassified"
 
-def main() -> str !{}:
+def main() -> str !{observe.record}:
     single = 'single quotes'
     double = "double quotes"
     accent = "caf\\u00e9 with a\\nnewline escape"
@@ -48,13 +52,9 @@ def main() -> str !{}:
     aligned = f"price={price:>8.2f}"
     braces = f"{{literal}} braces around {double}"
     raw_template = rf"raw template: {pattern} interpolates, \\d stays literal"
-    result = single + "\\n" + accent
-    result = result + "\\n" + aligned
-    result = result + "\\n" + braces
-    result = result + "\\n" + raw_template
-    result = result + "\\n" + classify("REF 8842")
-    print(result)
-    return result`,
+    rendered = "\\n".join([single, accent, aligned, braces, raw_template, classify("REF 8842")])
+    print(rendered)
+    return rendered`,
   },
   {
     id: 'regex-match',
@@ -73,10 +73,10 @@ def main() -> str !{}:
         case _:
             return "unclassified"
 
-def main() -> str !{}:
-    result = classify_memo("FEE 250 EUR") + " | " + classify_memo("REF 8842")
-    print(result)
-    return result`,
+def main() -> str !{observe.record}:
+    classification = classify_memo("FEE 250 EUR") + " | " + classify_memo("REF 8842")
+    print(classification)
+    return classification`,
   },
   {
     id: 'structured-data',
@@ -104,14 +104,14 @@ def route(incident: Incident) -> str !{}:
         case _:
             return "record for review"
 
-def main() -> str !{}:
+def main() -> str !{observe.record}:
     incident = Incident(
         title="payment gateway unavailable",
         priority=Priority.critical,
     )
-    result = route(incident)
-    print(result)
-    return result`,
+    action = route(incident)
+    print(action)
+    return action`,
   },
   {
     id: 'operators',
@@ -130,13 +130,13 @@ operator +(left: Money, right: Money) -> Money !{}:
         minor_units=left.minor_units + right.minor_units,
     )
 
-def main() -> str !{}:
+def main() -> str !{observe.record}:
     subtotal = Money(currency="EUR", minor_units=1299)
     shipping = Money(currency="EUR", minor_units=450)
     total = subtotal + shipping
-    result = total.currency + " " + str(total.minor_units)
-    print(result)
-    return result`,
+    receipt = total.currency + " " + str(total.minor_units)
+    print(receipt)
+    return receipt`,
   },
   {
     id: 'semantic-dedup',
@@ -144,15 +144,13 @@ def main() -> str !{}:
     title: 'Semantic cluster & de-dup',
     concepts: 'semantic.cluster · semantic.dedup · model.embed',
     summary: 'Native semantic verbs use the deterministic local embedding seam here; a production embedder plugs into the same typed effect path.',
-    source: `def main() -> str !{model.embed}:
+    source: `def main() -> str !{model.embed, observe.record}:
     items = ["cat", "cat", "dog", "cat", "dog"]
     deduped = semantic.dedup(items, 0.99)
     groups = semantic.cluster(items, 0.99)
-    result = "unique=" + str(deduped)
-    result = result + "\\ngroups=" + str(len(groups))
-    result = result + "\\nfirst_group_size=" + str(len(groups[0]))
-    print(result)
-    return result`,
+    report = f"unique={deduped}\\ngroups={len(groups)}\\nfirst_group_size={len(groups[0])}"
+    print(report)
+    return report`,
   },
   {
     id: 'agent-loop',
@@ -168,7 +166,7 @@ struct ResearchState:
     facts: int
     belief: Belief
 
-def main() -> str !{}:
+def main() -> str !{observe.record}:
     evidence = [0.7, 0.8, 0.9, 0.95]
     facts_per_step = [3, 2, 4, 1]
     step = lambda state: ResearchState(
@@ -182,10 +180,8 @@ def main() -> str !{}:
         facts=0,
         belief=Belief(alpha=1.0, beta=1.0, history=[0.5]),
     )
-    result = loop_until(start, len(evidence), step, done)
-    summary = "stopped=" + str(result.iteration)
-    summary = summary + " facts=" + str(result.facts)
-    summary = summary + " confidence=" + str(result.belief.confidence())
+    finished = loop_until(start, len(evidence), step, done)
+    summary = f"stopped={finished.iteration} facts={finished.facts} confidence={finished.belief.confidence()}"
     print(summary)
     return summary`,
   },
@@ -206,11 +202,11 @@ def outstanding(invoice: Invoice) -> int !{}:
     ensure result >= 0
     return invoice.total_minor - invoice.paid_minor
 
-def main() -> int !{}:
+def main() -> int !{observe.record}:
     invoice = Invoice(total_minor=12500, paid_minor=8200)
-    result = outstanding(invoice)
-    print("outstanding_minor=" + str(result))
-    return result`,
+    remaining = outstanding(invoice)
+    print("outstanding_minor=" + str(remaining))
+    return remaining`,
   },
   {
     id: 'meter',
@@ -219,11 +215,11 @@ def main() -> int !{}:
     concepts: 'with meter · with budget · BudgetExceeded',
     summary: 'Model usage is ambient and inspectable; the second call inside a one-call budget is blocked as a typed error.',
     source: `def over_budget() -> None !{model.invoke}:
-    with budget(calls=1) as cap:
+    with budget(model_calls=1) as cap:
         generate("first", 8)
         generate("second", 8)
 
-def main() -> str !{model.invoke}:
+def main() -> str !{model.invoke, observe.record}:
     mut calls = 0
     mut prompt_tokens = 0
     with meter as usage:
@@ -238,11 +234,12 @@ def main() -> str !{model.invoke}:
     except BudgetExceeded as error:
         blocked = true
 
-    result = "calls=" + str(calls)
-    result = result + " prompt_tokens=" + str(prompt_tokens)
-    result = result + " budget_blocked=" + str(blocked)
-    print(result)
-    return result`,
+    report = f"calls={calls} prompt_tokens={prompt_tokens} budget_blocked={blocked}"
+    ensure calls == 2
+    ensure prompt_tokens == 6
+    ensure blocked
+    print(report)
+    return report`,
   },
   {
     id: 'budget',
@@ -251,45 +248,48 @@ def main() -> str !{model.invoke}:
     concepts: 'budget · expect/except · typed error',
     summary: 'Budgets are runtime-enforced scopes, and violations arrive as an explicit BudgetExceeded value rather than hidden billing state.',
     source: `def spend() -> None !{model.invoke}:
-    with budget(calls=1) as cap:
+    with budget(model_calls=1) as cap:
         generate("first call", 8)
         generate("second call", 8)
 
-def main() -> str !{model.invoke}:
-    mut result = "budget was not enforced"
+def main() -> str !{model.invoke, observe.record}:
+    mut message = "budget was not enforced"
     expect spend():
-        result = "budget was not enforced"
+        message = "budget was not enforced"
     except BudgetExceeded as error:
-        result = "BudgetExceeded: second model call blocked"
-    print(result)
-    return result`,
+        message = "BudgetExceeded: second model call blocked"
+    ensure message == "BudgetExceeded: second model call blocked"
+    print(message)
+    return message`,
   },
   {
     id: 'simulate',
     group: 'Featured capabilities',
     title: 'Model-backed incident summary',
-    concepts: 'simulate def · sem · budget · contracts',
-    summary: 'The real simulate/generation contract pipeline runs against Sema\'s deterministic local backend—no API key or network call.',
-    source: `simulate def summarize(note: str) -> str !{model.invoke} by playground_model:
+    concepts: 'model · simulate def · sem · budget · contracts',
+    summary: 'The real simulate/generation contract pipeline runs against the explicitly opted-in deterministic test engine—not real-model quality evidence. `by` names a declared model; the budget time is a duration literal.',
+    source: `model playground_model = model("playground-model")
+
+simulate def summarize(note: str) -> str !{model.invoke} by playground_model:
     sem "Return one concise operator summary grounded only in the supplied note"
-    budget tokens=64, time="1s"
+    budget tokens=128, time=1s
     ensure len(result) > 0
     check semantics("summary is concise and supported by the note", note, result)
 
-def main() -> str !{model.invoke}:
-    result = summarize("Gateway latency rose after deploy 42; rollback restored service.")
-    print(result)
-    return result`,
+def main() -> str !{model.invoke, observe.record}:
+    summary = summarize("Gateway latency rose after deploy 42; rollback restored service.")
+    print(summary)
+    return summary`,
   },
   {
     id: 'policy',
     group: 'Featured capabilities',
     title: 'Policy-confined local model',
     concepts: 'policy · allow · forbid · justification',
-    summary: 'Program policy narrows the sealed Cortex posture: local model work is allowed while network, writes, and execution stay forbidden.',
+    summary: 'Program policy narrows the sealed Cortex posture: local model work and console output are allowed while network, writes, and execution stay forbidden.',
     source: `policy LocalAnalyst:
     allow:
-        model.invoke, model.embed
+        model.invoke, model.embed, observe.record
     forbid cap:
         fs.write, net.connect, code.exec, proc.spawn
     examples:
@@ -300,9 +300,9 @@ def main() -> str !{model.invoke}:
     justification "Analysis stays inside the governed local model boundary."
 
 @LocalAnalyst
-def main() -> str !{model.invoke}:
-    result = generate("Return a short local-only incident summary", 16)
-    print(result)
-    return result`,
+def main() -> str !{model.invoke, observe.record}:
+    completion = generate("Return a short local-only incident summary", 16)
+    print(completion)
+    return completion`,
   },
 ] as const;

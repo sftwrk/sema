@@ -13,6 +13,8 @@ A **project** is a directory. Its Sema source lives in `src/`, and the entry poi
 is `src/main.sema`, whose `main()` function runs when you `sema run` the project.
 A larger project just has more files under `src/`:
 
+**Non-runnable sketch.** Reference/output diagram, not executable source.
+
 ```
 finops/
 ├── sema.toml            # the manifest (optional; see below)
@@ -32,6 +34,8 @@ every module in that tree. So if `sema.toml` declares `name = "finops"`, the fil
 Import from another module with `from … import …` or `import … [as …]`. Both
 resolve at compile time against the package graph — there is no runtime path
 search:
+
+**Named real-context fragment — `start-project-layout-2`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 from finops.domain import LedgerEntry, Money
@@ -54,7 +58,9 @@ shadowing each other.
 Declarations are **module-private by default.** Mark the public surface with `pub`
 (a soft keyword). Anything without `pub` is invisible outside its own module:
 
-```sema
+**Non-runnable sketch.** Public/private signature sketch: ellipses mark omitted application algorithms and are not executable Sema.
+
+```text
 pub struct ReconciliationDecision:
     matched: list[LedgerEntry]
 
@@ -83,6 +89,8 @@ smuggle in ambient authority.
 defaults. When present, it declares the package and overrides defaults without
 touching code. A minimal manifest names the package and sets an edition:
 
+**Non-runnable foreign/configuration example.** TOML configuration fragment, not a standalone program; replace application-specific model paths with real installed resources.
+
 ```toml
 [package]
 name = "finops"
@@ -95,6 +103,8 @@ default = "silver"        # module grade if a module doesn't declare its own
 
 Beyond the package identity, the manifest is the single place to configure the
 runtime. The most useful sections:
+
+**Non-runnable foreign/configuration example.** TOML configuration fragment, not a standalone program; replace application-specific model paths with real installed resources.
 
 ```toml
 [engine]
@@ -115,8 +125,10 @@ level = "standard"        # off | minimal | standard | audit
 Everything the manifest sets is also readable from a program via `config.get`,
 `config.model`, and `config.temperature`, so configuration is diffable,
 tool-readable, and overridable without recompiling. A missing file means all
-defaults; present keys override; unspecified capabilities keep their smart
-default.
+defaults; present keys override. Generation and judging do not silently acquire
+a backend: configure a real provider/model, or explicitly set `[engine]
+deterministic = true` for a hermetic test. The default hash embedder is
+deterministic but still requires `model.embed`.
 
 :::tip[Assurance grade precedence]
 The verification grade for a function is resolved most-specific-wins: the manifest
@@ -134,6 +146,8 @@ project-local, gitignored `.sema/` directory.
 recorded in `.sema/packages.txt`, and become immediately usable from Sema through
 the Python bridge — classes and methods included, no per-package glue:
 
+**Non-runnable foreign/configuration example.** Shell command recipe, not Sema source; run only after supplying the project paths, installed tools and external resources described in the surrounding instructions.
+
 ```bash
 sema add numpy
 sema remove numpy
@@ -143,6 +157,8 @@ sema list
 **Native Sema packages** — a directory with a `sema-pkg.toml` (`[package] name = …`)
 and its own `src/*.sema` — install from a local path or a `git+<url>` source into
 `.sema/packages/<name>/`:
+
+**Non-runnable foreign/configuration example.** Shell command recipe, not Sema source; run only after supplying the project paths, installed tools and external resources described in the surrounding instructions.
 
 ```bash
 sema add ./greetings
@@ -157,6 +173,8 @@ which is how you shadow or patch a dependency locally.
 
 The `std` package ships **embedded in the compiler** — its source lives in Sema
 itself — so it is available to every project with no `sema add`:
+
+**Named real-context fragment — `start-project-layout-8`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 from std.belief import Belief

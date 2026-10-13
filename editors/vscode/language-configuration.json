@@ -29,7 +29,7 @@
   },
   "onEnterRules": [
     {
-      "beforeText": "^\\s*(def|if|elif|else|while|for|match|case|with|struct|enum|policy|template|context|monitor|subscriber|supervise|worker|collector|config|args|component|container|bridge|protocol|event|scope|expect|except|heal|role|transition|test|impl|provide|allow|forbid|examples|inject|expose|validate)\\b.*:\\s*(#.*)?$",
+      "beforeText": "^\\s*(def|if|elif|else|while|for|match|case|with|struct|enum|policy|template|context|monitor|subscriber|supervise|collector|config|args|component|container|bridge|protocol|event|scope|expect|except|heal|role|transition|test|impl|provide|allow|forbid|examples|inject|expose|validate|solve|handle|on)\\b.*:\\s*(#.*)?$",
       "action": {
         "indent": "indent"
       }

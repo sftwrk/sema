@@ -1,0 +1,272 @@
+================================================================================
+Unit literals with SI prefixes
+================================================================================
+
+xs = [2.5nm, 310K, 5mM, 1.2kDa, 30pS, 1e-10m, 1_000ms]
+
+--------------------------------------------------------------------------------
+
+(module
+  (expression_statement
+    (assignment
+      (identifier)
+      (list
+        (quantity)
+        (quantity)
+        (quantity)
+        (quantity)
+        (quantity)
+        (quantity)
+        (quantity)))))
+
+================================================================================
+Unit literals with glued powers
+================================================================================
+
+xs = [2m^2, 1s^-1, 4cm^+3]
+
+--------------------------------------------------------------------------------
+
+(module
+  (expression_statement
+    (assignment
+      (identifier)
+      (list
+        (quantity)
+        (quantity)
+        (quantity)))))
+
+================================================================================
+Unit literals with non-ASCII symbols
+================================================================================
+
+xs = [3µM, 3μM, 1.5Å, 10kΩ]
+
+--------------------------------------------------------------------------------
+
+(module
+  (expression_statement
+    (assignment
+      (identifier)
+      (list
+        (quantity)
+        (quantity)
+        (quantity)
+        (quantity)))))
+
+================================================================================
+Negative unit literal is unary minus on a quantity
+================================================================================
+
+v = -70mV
+
+--------------------------------------------------------------------------------
+
+(module
+  (expression_statement
+    (assignment
+      (identifier)
+      (unary_operator
+        (quantity)))))
+
+================================================================================
+Scientific number without a unit stays a number
+================================================================================
+
+x = 1e5 * 2.5e-3
+
+--------------------------------------------------------------------------------
+
+(module
+  (expression_statement
+    (assignment
+      (identifier)
+      (binary_operator
+        (number)
+        (number)))))
+
+================================================================================
+Quantity type annotations
+================================================================================
+
+def f(d: Quantity[m^2/s], k: Quantity[M^-1*s^-1]) -> Quantity[J]:
+    return d
+
+--------------------------------------------------------------------------------
+
+(module
+  (function_definition
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type
+          (generic_type
+            (dotted_name
+              (identifier))
+            (unit_expression
+              (unit_quotient
+                (unit_power
+                  (unit_symbol)
+                  (number))
+                (unit_symbol))))))
+      (parameter
+        (identifier)
+        (type
+          (generic_type
+            (dotted_name
+              (identifier))
+            (unit_expression
+              (unit_product
+                (unit_power
+                  (unit_symbol)
+                  (number))
+                (unit_power
+                  (unit_symbol)
+                  (number))))))))
+    (type
+      (generic_type
+        (dotted_name
+          (identifier))
+        (type
+          (dotted_name
+            (identifier)))))
+    (block
+      (return_statement
+        (identifier)))))
+
+================================================================================
+Quantity type annotations with groups, juxtaposition and dimensionless
+================================================================================
+
+def g(r: Quantity[J/(mol*K)], t: Quantity[kg m^2], n: Quantity[1], f: Quantity[1/s], q: Quantity) -> Quantity[nm]:
+    return r
+
+--------------------------------------------------------------------------------
+
+(module
+  (function_definition
+    (identifier)
+    (parameters
+      (parameter
+        (identifier)
+        (type
+          (generic_type
+            (dotted_name
+              (identifier))
+            (unit_expression
+              (unit_quotient
+                (unit_symbol)
+                (unit_group
+                  (unit_product
+                    (unit_symbol)
+                    (unit_symbol))))))))
+      (parameter
+        (identifier)
+        (type
+          (generic_type
+            (dotted_name
+              (identifier))
+            (unit_expression
+              (unit_product
+                (unit_symbol)
+                (unit_power
+                  (unit_symbol)
+                  (number)))))))
+      (parameter
+        (identifier)
+        (type
+          (generic_type
+            (dotted_name
+              (identifier))
+            (unit_expression
+              (number)))))
+      (parameter
+        (identifier)
+        (type
+          (generic_type
+            (dotted_name
+              (identifier))
+            (unit_expression
+              (unit_quotient
+                (number)
+                (unit_symbol))))))
+      (parameter
+        (identifier)
+        (type
+          (dotted_name
+            (identifier)))))
+    (type
+      (generic_type
+        (dotted_name
+          (identifier))
+        (type
+          (dotted_name
+            (identifier)))))
+    (block
+      (return_statement
+        (identifier)))))
+
+==================
+Top-level pub binding
+==================
+
+pub k_B = physical_constant("k_B")
+pub g: Float = 9.81
+
+---
+
+(module
+  (pub_binding
+    (modifier)
+    name: (identifier)
+    value: (call
+      function: (identifier)
+      arguments: (argument_list
+        (string
+          (string_start)
+          (string_content)
+          (string_end)))))
+  (pub_binding
+    (modifier)
+    name: (identifier)
+    type: (type
+      (dotted_name
+        (identifier)))
+    value: (number)))
+
+==================
+Stdlib struct fields: sem name, union type, default; inline enum
+==================
+
+struct B:
+    sem: str
+    tokens: int | None = None
+
+enum S: a | b
+
+---
+(module
+  (struct_definition
+    name: (identifier)
+    (field_definition
+      name: (identifier)
+      type: (type
+        (dotted_name
+          (identifier))))
+    (field_definition
+      name: (identifier)
+      type: (type
+        (union_type
+          (dotted_name
+            (identifier))
+          (dotted_name
+            (identifier))))
+      default: (none)))
+  (enum_definition
+    name: (identifier)
+    (variant_line
+      (enum_variant
+        name: (identifier))
+      (enum_variant
+        name: (identifier)))))

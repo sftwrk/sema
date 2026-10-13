@@ -128,7 +128,7 @@ type ObservationRecord =
   | { type: "status"; node_id: string; status: ObservationStatus; reason: string }
   | { type: "span"; span_id: string; node_id: string; phase: "start" | "end"; monotonic_ns: number }
   | { type: "decision" | "gate"; node_id: string; outcome: string }
-  | { type: "budget"; node_id: string; resource: "agents" | "tokens" | "model_calls" | "time_ns" | "restarts"; used: number; limit: number }
+  | { type: "budget"; node_id: string; resource: "agent_calls" | "tokens" | "model_calls" | "time_ns" | "restarts"; used: number; limit: number }
   | { type: "input"; node_id: string; digest: string; complete: boolean }
   | { type: "artifact"; node_id: string; digest: string }
   | { type: "gap"; reason: string; lost_records: number };
@@ -1100,7 +1100,7 @@ function isObservationRecord(value: unknown): value is ObservationRecord {
     && isObservationId(value.node_id) && ["passed", "failed", "error"].includes(String(value.outcome));
   if (value.type === "budget") return hasExactKeys(value, ["type", "node_id", "resource", "used", "limit"])
     && isObservationId(value.node_id)
-    && ["agents", "tokens", "model_calls", "time_ns", "restarts"].includes(String(value.resource))
+    && ["agent_calls", "tokens", "model_calls", "time_ns", "restarts"].includes(String(value.resource))
     && isBoundedInteger(value.used, Number.MAX_SAFE_INTEGER)
     && isBoundedInteger(value.limit, Number.MAX_SAFE_INTEGER);
   if (value.type === "input") return hasExactKeys(value, ["type", "node_id", "digest", "complete"])

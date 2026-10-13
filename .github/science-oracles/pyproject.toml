@@ -6,7 +6,8 @@ dependencies = [
     "numpy==2.4.6",
     "scipy==1.17.1",
     "sympy==1.14.0",
-    "torch==2.12.1",
+    "torch==2.14.1",
+    "setuptools==83.0.0",
     "z3-solver==4.15.4.0",
 ]
 

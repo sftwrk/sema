@@ -26,39 +26,45 @@ construct is what discharges that obligation.
 
 ## Syntax
 
-```sema
+**Non-runnable sketch.** Monitor shape sketch, not runnable: summarize, its captured output fields and writer_large belong to the application. This is not a complete model or calibration configuration.
+
+```text
 monitor summary_drift on summarize:
     capture  topics, sentiment, result.embedding      # channels
-    baseline from assure                              # reference profile from verification runs
     test     conformal_martingale(alpha=0.01)
-    on drifted:   degrade(summarize, to=models.writer_large); alert("summaries drifting")
+    on drifted:
+        degrade(summarize, to=writer_large)
+        alert("summaries drifting")
     on undecided: log.debug("insufficient evidence")
 ```
 
 A `monitor` is a **declaration** that attaches to a callable's output stream (`on
-summarize`). It has four parts:
+summarize`). It has three parts:
 
-- **`capture`** — the *channels* to track. Each must be `Semantic`, numeric, `bool`,
-  or `enum`. Booleans and enums are monitored as categorical `counts` sketches; an
-  `Option[T]` channel captures presence plus the inner value.
-- **`baseline`** — the reference profile. `baseline from assure` derives it from the
-  verification harness sampling the generative component; a string path
-  (`baseline "calsets/robot-telemetry@v2"`) pins a versioned calibration set.
-- **`test`** — the streaming statistic, restricted to the streaming-statistic library
-  so monitors stay O(1) per observation.
-- **`on drifted:` / `on undecided:`** — the reactions.
+- **`capture`** — the *channels* to track, evaluated per observation in the call's
+  scope with `result` bound. Numbers score directly, embeddings by distance to the
+  channel's running centroid, non-numeric lists by length; a struct/dict channel is
+  a typed `MonitorError`, and a `None` channel makes the observation undecided.
+  Each channel runs its own martingale at `alpha/k`.
+- **`test`** — `conformal_martingale(alpha=…)` with a float literal in `(0, 0.5]`
+  (default `0.01`); it is the only test. There is no `baseline` clause — the
+  martingale scores against the stream's own history.
+- **`on drifted:` / `on undecided:`** — the reactions (no other `on` clause exists).
 
 ### Capture channel resolution
 
-Capture expressions resolve against the monitored callable's signature scope:
-parameter names, `result`, and field paths under either. A **bare field name
-abbreviates `result.<field>`** when unambiguous, otherwise it is a compile error
-naming both candidates. From the verified `robotics-cell` corpus:
+Capture expressions resolve in the monitored call's scope: parameter names,
+`result`, and field paths under either. A **bare name that is a field of a struct
+result abbreviates `result.<name>`**; if that name is *also* bound at the call
+(parameter, local, module name, builtin) the monitor raises `MonitorError` asking for
+`result.<name>`. A struct-returning target needs a `capture`. From the verified
+`robotics-cell` corpus:
+
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/robotics-cell/src/monitors.sema`](https://github.com/Xpitfire/sema/blob/main/examples/robotics-cell/src/monitors.sema#L24-L28); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
 
 ```sema
 monitor recovery_plan_drift on propose_recovery:
     capture summary.embedding, safe_steps, requires_operator
-    baseline from assure
     test conformal_martingale(alpha=0.01)
     on drifted: alert("recovery procedure drafts drifted")
     on undecided: log.debug("recovery monitor undecided")
@@ -111,18 +117,22 @@ targets **only** model-backed sites.
 ### Deterministic reactions are events
 
 For anything that is not a model swap — a safe stop, a mode change, a shutdown —
-emit an [event](/governance/events/). The `robotics-cell` monitor does exactly this,
-turning a drift verdict into a deterministic hardware reaction:
+emit an [event](/governance/events/). The `robotics-cell` monitor raises an alarm on
+a drift verdict, while the deterministic hardware reaction to a faulted frame is the
+`CellFaultDetected` event that synchronous live execution emits:
+
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/robotics-cell/src/monitors.sema`](https://github.com/Xpitfire/sema/blob/main/examples/robotics-cell/src/monitors.sema#L5-L16); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
 
 ```sema
 monitor telemetry_fault_drift on detect_fault:
-    capture frame.pose.embedding, frame.gripper_force_n, frame.vibration_rms, result
-    baseline "calsets/robot-telemetry@v2"
+    # Physical channels remain geometry, never a model embedding of a Pose.
+    # The optional structured fault is projected to its observed presence.
+    capture frame.pose.x_mm, frame.pose.y_mm, frame.pose.z_mm, frame.pose.roll_rad, frame.pose.pitch_rad, frame.pose.yaw_rad, frame.gripper_force_n, frame.vibration_rms, result != None
     test conformal_martingale(alpha=0.005)
     on drifted:
-        # degrade() only swaps models at simulate sites; deterministic reactions
-        # to drift are event emissions. Before burn-in this stays an alarm.
-        emit CellFaultDetected(order_id=order.id, observed=frame)
+        # A drift verdict is a statement about the telemetry distribution, not
+        # about one frame, so it raises an alarm. The deterministic reaction to
+        # a faulted frame is the CellFaultDetected event synchronous live execution emits.
         alert("robot telemetry distribution drifted")
     on undecided:
         log.debug("telemetry fault monitor undecided")
@@ -141,9 +151,9 @@ Derived monitors are **shared by judge identity**: all sites keyed on the same
 exchangeability assumption they guard is the same assumption. The monitor population
 therefore grows with distinct judge+calibration pairs, not with syntactic sites. Each
 derived monitor is the same O(1)-per-observation mergeable sketch as a declared one
-and is charged to the module's sketch-memory budget; `sema doctor` reports the
-per-monitor memory/CPU footprint, so the cost of a calibrated site is *visible, never
-ambient*. An explicit `monitor` on the same stream overrides and absorbs the derived
+and is charged to the module's sketch-memory budget. There is no `sema doctor`
+command or shipped per-monitor CPU/memory report; inspect actual observation
+and debug records without treating them as a performance measurement. An explicit `monitor` on the same stream overrides and absorbs the derived
 one.
 
 :::note
@@ -182,8 +192,7 @@ event.
 
 - `sema check <project>` validates channel types, capture resolution, and
   monitor-or-decay coverage of calibrated sites.
-- `sema assure <project>` samples the generative component to build the baseline
-  prior.
+- `sema assure <project>` exercises the generative component the monitor watches.
 - Drift verdicts are journaled (`monitor.drift`), so replay reproduces exactly when a
   stream drifted.
 

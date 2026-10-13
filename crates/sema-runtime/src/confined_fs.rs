@@ -6,6 +6,12 @@ use std::path::Path;
 
 pub(crate) const MAX_READ_BYTES: u64 = 256 * 1024 * 1024;
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod generation;
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) use generation::replace_checked;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EntryKind {
     File,
@@ -31,9 +37,9 @@ mod imp {
     const MAX_REMOVE_DEPTH: usize = 64;
     const MAX_REMOVE_ENTRIES: usize = 1_000_000;
 
-    struct Parent {
-        directory: File,
-        leaf: CString,
+    pub(super) struct Parent {
+        pub(super) directory: File,
+        pub(super) leaf: CString,
     }
 
     fn components(relative: &Path) -> io::Result<Vec<CString>> {
@@ -80,7 +86,7 @@ mod imp {
         original
     }
 
-    fn root_directory(root: &Path) -> io::Result<File> {
+    pub(super) fn root_directory(root: &Path) -> io::Result<File> {
         let root = c_string(root.as_os_str())?;
         let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
         // SAFETY: `root` is NUL-terminated and open returns a separately owned descriptor.
@@ -92,7 +98,7 @@ mod imp {
         Ok(unsafe { File::from_raw_fd(descriptor) })
     }
 
-    fn open_directory_at(parent: RawFd, name: &CStr, create: bool) -> io::Result<File> {
+    pub(super) fn open_directory_at(parent: RawFd, name: &CStr, create: bool) -> io::Result<File> {
         let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
         // SAFETY: `parent` is a live directory descriptor and `name` is NUL-terminated.
         let mut descriptor = unsafe { libc::openat(parent, name.as_ptr(), flags) };
@@ -121,19 +127,30 @@ mod imp {
         Ok(current)
     }
 
-    fn parent(root: &Path, relative: &Path, create: bool) -> io::Result<Parent> {
+    pub(super) fn parent(root: &Path, relative: &Path, create: bool) -> io::Result<Parent> {
+        parent_from(root_directory(root)?, relative, create)
+    }
+
+    pub(super) fn parent_from(
+        mut directory: File,
+        relative: &Path,
+        create: bool,
+    ) -> io::Result<Parent> {
         let mut components = components(relative)?;
         let leaf = components
             .pop()
             .ok_or_else(|| invalid("confined file path must name a project child"))?;
-        let mut directory = root_directory(root)?;
         for component in components {
             directory = open_directory_at(directory.as_raw_fd(), &component, create)?;
         }
         Ok(Parent { directory, leaf })
     }
 
-    fn open_file_at(parent: &Parent, flags: libc::c_int, mode: libc::mode_t) -> io::Result<File> {
+    pub(super) fn open_file_at(
+        parent: &Parent,
+        flags: libc::c_int,
+        mode: libc::mode_t,
+    ) -> io::Result<File> {
         // SAFETY: the parent descriptor is live and the leaf is NUL-terminated.
         let descriptor = unsafe {
             libc::openat(
@@ -150,7 +167,7 @@ mod imp {
         Ok(unsafe { File::from_raw_fd(descriptor) })
     }
 
-    fn require_regular(file: &File) -> io::Result<()> {
+    pub(super) fn require_regular(file: &File) -> io::Result<()> {
         if file.metadata()?.is_file() {
             Ok(())
         } else {

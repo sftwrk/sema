@@ -1,0 +1,14 @@
+from semantic_library.main import run_library
+from semantic_library.lane_verifier import bounded_verifier
+from semantic_library.assurance import bounded_resource_receipt
+
+# No fixture response/provider: all editor and judge work delegates to actual
+# configured native generation. The returned meter is compared with native
+# settled turn receipts, not accepted as self-authenticating model evidence.
+pub def metered_library(packet: any) -> dict[str, any] !{env.read, fs.read, fs.write, model.invoke, model.load("library/models/**"), model.embed, observe.record}:
+    with meter as usage:
+        result = run_library("model")
+        return {"result": result, "meter": {"prompt_tokens": usage.prompt_tokens, "completion_tokens": usage.completion_tokens, "total_tokens": usage.total_tokens, "total_calls": usage.total_calls}}
+
+pub def resource_receipt(packet: dict[str, any]) -> dict[str, any] !{fs.read, model.invoke, model.load("library/models/**"), model.embed}:
+    return bounded_resource_receipt(packet)

@@ -26,9 +26,9 @@ fn failed_attempts_roll_back_mutations_before_fallback() {
 
 #[test]
 fn falls_back_after_exhausting_retries() {
-    // Always fails → fallback runs and execution continues (no propagation).
+    // Always fails: fallback returns its value from the enclosing callable.
     let out = run(
-        "def boom() -> int !{}:\n    require false\n    return 1\n\ndef main() -> str !{}:\n    supervise s:\n        restart limit=2\n        fallback 0\n        x = boom()\n    return \"recovered\"\n",
+        "def boom() -> int !{}:\n    require false\n    return 1\n\ndef main() -> str !{}:\n    supervise s:\n        restart limit=2\n        fallback \"recovered\"\n        x = boom()\n    return \"unreached\"\n",
     )
     .unwrap();
     assert_eq!(out, "recovered");

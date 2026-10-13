@@ -10,7 +10,7 @@ sidebar:
 keyword arguments retained — `struct` + `enum` + traits (§3.9) replace `class`; explicitly not
 a superset; PEG grammar with soft keywords; edition field in the manifest from v0.1.**
 
-Rationale ([12 §1–2](/reference/citations/#digest-12)):
+Rationale ([12 §1–2](https://github.com/Xpitfire/sema/blob/main/docs/research/12-syntax-dx.md)):
 
 - The founder base and the ML ecosystem are Python-first; adoption empirics say familiarity,
   interop, and existing code dominate intrinsic features
@@ -33,7 +33,7 @@ Rationale ([12 §1–2](/reference/citations/#digest-12)):
 **Rejected alternatives:** braces family (Rust/Go surface) — abandons the audience and the LLM
 prior for tooling benefits tree-sitter already neutralizes; Python superset — Codon/Mojo
 demonstrate the compatibility tax and credibility burn; new exotic syntax — zero evidence any
-intrinsic-syntax bet has ever driven adoption ([12 §7](/reference/citations/#digest-12)).
+intrinsic-syntax bet has ever driven adoption ([12 §7](https://github.com/Xpitfire/sema/blob/main/docs/research/12-syntax-dx.md)).
 
 Keyword disposition versus the brief (evidence-driven changes flagged; details in §5 and the
 Decision record):

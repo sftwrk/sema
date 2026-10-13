@@ -29,7 +29,7 @@ Coding agents work because of their harness, not despite it: constrained decodin
 11. [`docs/ROADMAP.md`](docs/ROADMAP.md) — criteria-gated phases P0–P4, feature-completeness definitions, self-testing program, risks.
 12. [`docs/IMPLEMENTATION-PLAN.md`](docs/IMPLEMENTATION-PLAN.md) — build program, workstreams, acceptance gates, first implementation slice.
 13. [`docs/REVIEW-2026-07-07.md`](docs/REVIEW-2026-07-07.md) — recovered review-gate record.
-14. [`examples/README.md`](examples/README.md) — substantial non-runnable source examples for syntax, policy, monitor, healing, and interop review.
+14. [`examples/README.md`](examples/README.md) — executable corpus with explicit portable fixture, real-model, hardware, and external-oracle boundaries; the admitted release inventory records grades, data, lifecycle, and behavioral evidence rather than production-readiness claims.
 
 ## Research corpus (`docs/research/`)
 

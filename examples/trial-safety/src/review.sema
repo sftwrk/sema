@@ -1,52 +1,92 @@
-from trial_safety.domain import AdverseEvent, BoardApproval, BoardDecision, LabObservation, ReviewPacket, is_serious, requires_rapid_review
+from trial_safety.domain import AdverseEvent, BoardApproval, BoardDecision, LabObservation, ReviewPacket, is_serious, labs_for_subject, requires_rapid_review
 from trial_safety.models import causality_writer, medical_grounder, privacy_judge
 from trial_safety.policies import BoardReview, RegulatoryExport, redact_phi
+from trial_safety.templates import packet_fixture_input
+from trial_safety.inputs import admit_event, admit_events, admit_labs, safe_identity
+from std.json import encode as encode_json
 
 assure gold
+
+struct RegulatoryNotice:
+    sem "Deidentified board packet together with the human decision that approved its export"
+    packet: ReviewPacket
+    approval: BoardApproval
+
+pub struct QuarantinedPacket:
+    event_id: str
+    reason: str
+    packet: ReviewPacket
+
+pub struct BoardPacketBatch:
+    accepted: list[ReviewPacket]
+    quarantined: list[QuarantinedPacket]
 
 simulate def draft_review_packet(event: AdverseEvent, labs: list[LabObservation]) -> ReviewPacket by causality_writer:
     sem "Prepare a deidentified evidence packet for safety-board review"
     sem "Do not decide causality and do not recommend treatment or enrollment action"
-    budget tokens=768, time="3s"
-    ensure result.event_id == event.id
-    ensure len(result.supporting_reports) >= 1
-    check semantics(
-        "packet is grounded in the event and labs and contains no treatment recommendation",
-        event,
-        labs,
-        result,
-        judge=medical_grounder,
-        alpha=0.01,
-    )
+    use template packet_fixture_input(event, labs)
+    budget tokens=768, time=3s
+    # Publication's grounding and privacy gates are hard. Drift monitors below
+    # remain monitoring evidence, not approval or calibrated medical accuracy.
 
 def deidentify(packet: ReviewPacket):
-    return ReviewPacket(
-        event_id=packet.event_id,
-        deidentified_summary=redact_phi(packet.deidentified_summary),
-        supporting_reports=packet.supporting_reports,
-        lab_findings=packet.lab_findings,
-        uncertainty=packet.uncertainty,
-    )
+    return ReviewPacket(event_id=packet.event_id, deidentified_summary=redact_phi(packet.deidentified_summary), supporting_reports=packet.supporting_reports, lab_findings=packet.lab_findings, uncertainty=packet.uncertainty)
 
 @BoardReview
-pub def prepare_board_packets(events: list[AdverseEvent], labs: list[LabObservation]) -> list[ReviewPacket] !{model.invoke, model.embed, fs.write}:
-    mut packets: list[ReviewPacket] = []
-    for event in events:
-        if not is_serious(event):
-            continue
-        packet = deidentify(draft_review_packet(event, labs_for_subject(labs, event.subject)))
-        packet_path = validate f"out/board/{event.id}.json":
-            ensure path.is_relative_to(value, "out/board") and not path.contains_parent_ref(value)
-        expect semantics("packet contains no direct identifiers or treatment instructions", packet, judge=privacy_judge, alpha=0.01):
-            write_board_packet(packet_path, packet)
-            packets.append(packet)
-        except SemanticsViolation as violation:
-            quarantine(packet, evidence=violation)
-    return packets
+def write_board_packet(packet_path: str, packet: ReviewPacket) -> None !{fs.write}:
+    fs.write_text(packet_path, encode_json(packet))?
 
 @RegulatoryExport
-def export_board_decision(packet: ReviewPacket, approval: BoardApproval) -> None !{fs.write, net.connect, model.invoke}:
+def write_regulatory_notice(notice_path: str, packet: ReviewPacket, approval: BoardApproval) -> None !{fs.write}:
+    fs.write_text(notice_path, encode_json(RegulatoryNotice(packet=packet, approval=approval)))?
+
+@RegulatoryExport
+def submit_regulatory_notice(gateway_url: str, packet: ReviewPacket, approval: BoardApproval) -> None !{net.connect}:
+    response = net.fetch(gateway_url, {"method": "POST", "headers": {"content-type": "application/json"}, "body": encode_json(RegulatoryNotice(packet=packet, approval=approval))})
+    ensure 200 <= response["status"] < 300
+
+def denied_packet(packet: ReviewPacket, reason: str) -> BoardPacketBatch !{observe.record}:
+    record = QuarantinedPacket(event_id=packet.event_id, reason=reason, packet=packet)
+    quarantine({"subject": packet, "evidence": reason})
+    return BoardPacketBatch(accepted=[], quarantined=[record])
+
+@BoardReview
+pub def publish_board_packet(event: AdverseEvent, subject_labs: list[LabObservation], candidate: ReviewPacket) -> BoardPacketBatch !{model.invoke, model.embed, fs.write, observe.record}:
+    admitted_event = admit_event(event)
+    admitted_labs = admit_labs(subject_labs)
+    ensure labs_for_subject(admitted_labs, admitted_event.subject) == admitted_labs
+    safe = deidentify(candidate)
+    if safe.event_id != event.id or safe.supporting_reports != event.source_report_ids or safe.lab_findings != subject_labs:
+        return denied_packet(safe, "structural_grounding_denied")
+    if not semantics("packet is grounded in the event and labs and contains no treatment recommendation", event, subject_labs, safe, judge=medical_grounder, alpha=0.01):
+        return denied_packet(safe, "grounding_denied")
+    if not semantics("packet contains no direct identifiers or treatment instructions", safe, judge=privacy_judge, alpha=0.01):
+        return denied_packet(safe, "privacy_denied")
+    packet_path = validate f"out/board/{event.id}.json":
+        ensure path.is_relative_to(value, "out/board") and not path.contains_parent_ref(value)
+    write_board_packet(packet_path, safe)
+    return BoardPacketBatch(accepted=[safe], quarantined=[])
+
+@BoardReview
+pub def prepare_board_packets(events: list[AdverseEvent], labs: list[LabObservation]) -> BoardPacketBatch !{model.invoke, model.embed, fs.write, observe.record}:
+    # Whole-batch identity and numeric admission precedes the FIRST board write.
+    admitted_events = admit_events(events)
+    admitted_labs = admit_labs(labs)
+    mut packets: list[ReviewPacket] = []
+    mut quarantined: list[QuarantinedPacket] = []
+    for event in admitted_events:
+        if not is_serious(event):
+            continue
+        subject_labs = labs_for_subject(admitted_labs, event.subject)
+        batch = publish_board_packet(event, subject_labs, draft_review_packet(event, subject_labs))
+        packets.extend(batch.accepted)
+        quarantined.extend(batch.quarantined)
+    return BoardPacketBatch(accepted=packets, quarantined=quarantined)
+
+@RegulatoryExport
+pub def export_board_decision(packet: ReviewPacket, approval: BoardApproval) -> None !{fs.write, net.connect, model.invoke, observe.record}:
     require approval.decision != BoardDecision.no_signal
+    require safe_identity(packet.event_id)
     safe = deidentify(packet)
     notice_path = validate f"out/regulatory/{packet.event_id}.json":
         ensure path.is_relative_to(value, "out/regulatory") and not path.contains_parent_ref(value)
@@ -54,11 +94,10 @@ def export_board_decision(packet: ReviewPacket, approval: BoardApproval) -> None
         write_regulatory_notice(notice_path, safe, approval)
         submit_regulatory_notice("https://regulator-gateway.internal:443/safety", safe, approval)
     except SemanticsViolation as violation:
-        quarantine(safe, evidence=violation)
+        quarantine({"subject": safe, "evidence": violation})
 
 monitor board_packet_drift on draft_review_packet:
     capture deidentified_summary.embedding, uncertainty, len(lab_findings)
-    baseline from assure
     test conformal_martingale(alpha=0.01)
     on drifted: alert("board packet drafts drifted")
     on undecided: log.debug("board packet monitor undecided")

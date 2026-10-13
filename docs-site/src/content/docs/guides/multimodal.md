@@ -30,7 +30,9 @@ real small models behind clean Sema functions.
 `message(role, parts)` groups a role with a list of parts — strings for text,
 plus `image`, `audio`, and `attachment` builders:
 
-```sema
+**Non-runnable sketch.** Multimodal deployment sketch, not runnable alone: clip.wav and scene.png must be real admitted assets; compose needs configured image/audio backends and generate needs a real generation backend. See the complete SDK project below.
+
+```text
 msgs = [
     message("system", ["You are a helpful assistant."]),
     message("user", ["What do you hear and see?", audio("clip.wav"), image("scene.png")]),
@@ -53,7 +55,9 @@ takes the parts directly at the provider boundary — the seam is the same.
 Because the composed value is a `Prompt`, you can inspect exactly what the model
 will receive, including how each modality resolved:
 
-```sema
+**Non-runnable sketch.** Prompt-inspection sketch, not runnable alone: sys and msg are message values created by the enclosing application, with admitted media files and configured resolvers.
+
+```text
 composed = compose([sys, msg])
 print(composed.debug)     # roles, resolved parts, token estimate, warnings
 ```
@@ -68,51 +72,94 @@ Rather than call the raw builders everywhere, `sdk-multimodal` exposes each
 capability as a clean Sema function whose backend is chosen by the config/model
 registry. The whole surface is ordinary Sema with declared effects:
 
+**Named real-context fragment — not standalone.** Exact excerpt from [`sdk/sema/src/ai.sema`](https://github.com/Xpitfire/sema/blob/main/sdk/sema/src/ai.sema#L68-L90); use the containing project, not this block alone. The canonical module imports python and tools. These Python adapters require ffi.call plus their declared process/filesystem capabilities and actual installed dependencies; deterministic engine mode does not replace them.
+
 ```sema
-def caption(image_path: str) -> str !{proc.run, fs.read}:
+pub def caption(image_path: str) -> str !{proc.run, fs.read, ffi.call}:
     sem "Describe an image in natural language"
     return python.call("sema_lang_sdk.vision", "caption", [image_path])
 
-def vqa(image_path: str, question: str) -> str !{proc.run, fs.read}:
+pub def vqa(image_path: str, question: str) -> str !{proc.run, fs.read, ffi.call}:
     sem "Answer a question about an image"
     return python.call("sema_lang_sdk.vision", "vqa", [image_path, question])
 
-def ocr(image_path: str) -> str !{proc.run, fs.read}:
+# ---- OCR -----------------------------------------------------------------
+
+pub def ocr(image_path: str) -> str !{proc.run, fs.read, ffi.call}:
     sem "Extract text from an image (OCR)"
     return python.call("sema_lang_sdk.ocr", "read", [image_path])
 
-def transcribe(audio_path: str) -> str !{proc.run, fs.read}:
+# ---- speech --------------------------------------------------------------
+
+pub def transcribe(audio_path: str) -> str !{proc.run, fs.read, ffi.call}:
     sem "Transcribe speech from an audio file to text (STT)"
     return python.call("sema_lang_sdk.stt", "transcribe", [audio_path])
 
-def speak(text: str, out_path: str) -> str !{proc.run, fs.write}:
+pub def speak(text: str, out_path: str) -> str !{proc.run, fs.write, ffi.call}:
     sem "Synthesize speech audio from text (TTS); returns the output path"
     return python.call("sema_lang_sdk.tts", "speak", [text, out_path])
 ```
 
-Using them is a short program — vision, OCR, and VQA on an image, then a speech
-round-trip:
+The installed native package is `sema_sdk`, and its maintained API is
+`sema_sdk.ai` — not a copied `sdk_multimodal.ai` module. Before checking the
+consumer, install the repository package with `sema add /absolute/path/to/sema/sdk/sema`
+from `examples/sdk-multimodal`. The complete project below separately selects
+a real SDK profile or an explicit fixture bridge; the latter does not exercise
+real model inference. Its imports require both the installed package and the
+project-owned `fixture_bridge` module:
+
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/sdk-multimodal/src/main.sema`](https://github.com/Xpitfire/sema/blob/main/examples/sdk-multimodal/src/main.sema#L1-L36); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
 
 ```sema
-from sdk_multimodal.ai import caption, ocr, vqa, transcribe, speak
+from sema_sdk.ai import caption, vqa, ocr, transcribe, speak, speak_streaming, transcribe_streaming, chat_mm, voice_reply
+from sdk_multimodal.fixture_bridge import profile, exercise
+import python
+import fs
 
-def main() -> None !{proc.run, fs.read, fs.write, observe.record}:
-    log.info("caption", text=caption("text.png"))
-    log.info("ocr", text=ocr("text.png"))
-    log.info("vqa", answer=vqa("text.png", "what color is the box?"))
-    # Speech round-trip: TTS writes audio, STT reads it back.
-    speak("the quick brown fox jumps over the lazy dog", "spoken.wav")
-    log.info("stt (round-trip)", text=transcribe("spoken.wav"))
+assure silver
+
+pub def main() -> dict[str, any] !{model.invoke, model.load, proc.run, fs.read, fs.write, ffi.call}:
+    if profile() == "fixture":
+        report = exercise("spoken.wav")
+        ensure report.get("results") == ["a red outlined box beside the text HELLO SEMA", "HELLO SEMA", "red", "the quick brown fox jumps over the lazy dog"]
+        ensure report.get("audio").get("frames") == 4000
+        return {"profile": "fixture-bridge", "report": report}
+    description = caption("text.png")
+    text = ocr("text.png")
+    answer = vqa("text.png", "what color is the box?")
+    ensure len(description) > 0
+    ensure len(text) > 0
+    ensure len(answer) > 0
+    ensure speak("the quick brown fox jumps over the lazy dog", "spoken.wav") == "spoken.wav"
+    metadata = python.call("multimodal_bridge", "validate_audio", ["spoken.wav"])
+    transcript = transcribe("spoken.wav")
+    ensure len(transcript) > 0
+    partials = transcribe_streaming("spoken.wav")
+    ensure len(partials) > 0
+    paths = speak_streaming("One sentence. Another sentence.", ".")
+    ensure len(paths) == 2
+    mut segment_audio: list = []
+    for path in paths:
+        segment_audio.append({"path": path, "audio": python.call("multimodal_bridge", "validate_audio", [path])})
+    mm = chat_mm([message("user", [image("text.png"), audio("spoken.wav")])])
+    ensure len(mm) > 0
+    reply = voice_reply("spoken.wav", "reply.wav")
+    ensure len(reply) > 0
+    reply_metadata = python.call("multimodal_bridge", "validate_audio", ["reply.wav"])
+    return {"profile": "real-sdk", "backend": profile(), "image_path": "text.png", "audio_path": "spoken.wav", "caption": description, "ocr": text, "vqa": answer, "transcript": transcript, "stream_segments": len(paths), "stream_audio": segment_audio, "native_transcript_segments": len(partials), "native_transcripts": partials, "multimodal_reply": mm, "voice_reply": reply, "reply_path": "reply.wav", "reply_audio": reply_metadata, "audio": metadata}
 ```
 
 ## Native, on-device backends
 
-Every text/vision/speech-in modality now runs **natively on-device via candle,
-zero Python**: text generation (GGUF), embeddings (BERT), speech-to-text
+The `real-model` build provides native on-device backends for text generation (GGUF), embeddings (BERT), speech-to-text
 (Whisper), image captioning (BLIP), OCR (TrOCR), and visual question answering
 (moondream). Each is a config-registry seam — set `[models] <cap>` in `sema.toml`
-to a Hugging Face repo id and the `real-model` build routes to the native
-backend:
+to the actual supported local/model asset configuration and the `real-model`
+build routes the corresponding native builtin. The Python-backed SDK functions
+above remain FFI calls; this native configuration does not replace them.
+The following registry entries are illustrative identifiers, not downloaded assets:
+
+**Foreign/configuration example — not standalone Sema.** TOML configuration fragment, not executable Sema; merge into the named project configuration.
 
 ```toml
 [models]
@@ -127,25 +174,39 @@ SDK's `speak` remains available for it. See
 [Packaging & Providers](/guides/packaging/) for the config layer and how to swap
 a backend.
 
-:::caution[Unresolvable modalities never crash]
-If a part can't be resolved, it composes to a labelled placeholder (visible in
-`prompt.debug`) rather than crashing the run — Sema degrades safely and always
-surfaces the degradation. Set `SEMA_STRICT=1` to turn that into a hard error while
-you debug.
+:::caution[Missing backends are not successful media processing]
+Model/backend failures surface typed errors such as `SttError` and `VisionError`.
+Inspect `prompt.debug` and use `SEMA_STRICT=1` when qualifying a configured
+profile. A labelled unresolved part, where a recovery path permits one, is not
+a transcript or caption and must not be reported as a successful inference.
 :::
 
 ## Run and verify
 
 From the `sema/` directory:
 
+**Foreign/configuration example — not standalone Sema.** Shell command example, not standalone Sema; substitute project/run identifiers and satisfy the stated prerequisites before running.
+
 ```bash
+# From the repository root; use the admitted Sema executable and Python interpreter.
+# First install /absolute/path/to/sema/sdk/sema with sema add in examples/sdk-multimodal.
 sema check examples/sdk-multimodal
-SEMA_STRICT=1 sema run examples/sdk-multimodal
+SEMA_SDK_MULTIMODAL_BACKEND=fixture SEMA_STRICT=1 sema run examples/sdk-multimodal
 ```
 
-Runs for real once the model extras are installed; otherwise model-backed calls
-fail with a typed `ModelUnavailable` error — opt into `[engine] deterministic =
-true` for a hermetic, testable run.
+Select `SEMA_SDK_MULTIMODAL_BACKEND=fixture` explicitly for the finite bridge
+fixture. It admits the checked-in `text.png`, validates the bounded question/text
+inputs, and writes/reads a real PCM WAV; that waveform is not speech and its
+expected phrases are fixture data, not OCR/STT accuracy evidence. The fixture
+requires the admitted Python interpreter and `multimodal_bridge.py`.
+
+For `SEMA_SDK_MULTIMODAL_BACKEND=real`, install and qualify the canonical SDK
+Python adapters, their licensed model assets and the native image/audio/text
+backends used by composition and streaming. In particular, OCR/TTS dependencies
+`easyocr`, `soundfile`, `torchvision`, `sacremoses` and the required speaker assets
+need independent admission; the model-extra lock alone does not establish them.
+Missing prerequisites are a blocked real run, never a fixture pass. Setting
+`[engine] deterministic = true` does not mock `python.call` or supply these assets.
 
 ## Variations
 

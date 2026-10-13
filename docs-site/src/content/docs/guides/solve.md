@@ -19,13 +19,18 @@ scarce resources must be assigned to incidents under hard rules.
 A `solve:` block declares variables over finite domains and constraints, and the
 runtime searches for a satisfying assignment, binding it into the enclosing scope:
 
+**Complete executable project — [`guides-solve-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+
 ```sema
-solve:
-    var x in range(1, 10)
-    var y in range(1, 10)
-    constraint x + y == 10
-    constraint x < y
-# binds x = 1, y = 9 into the enclosing scope (the first solution)
+def main() -> None !{observe.record}:
+    solve:
+        var x in range(1, 10)
+        var y in range(1, 10)
+        constraint x + y == 10
+        constraint x < y
+    # binds x = 1, y = 9 into the enclosing scope (the first solution)
+    ensure x == 1 and y == 9
+    print(x, y)
 ```
 
 - `var name in <domain>` binds a variable ranging over any iterable domain — a
@@ -49,13 +54,20 @@ legal constraint.
 Use `solve all:` to bind a `solutions` list of every satisfying assignment
 instead of just the first:
 
+**Complete executable project — [`guides-solve-2`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+
 ```sema
-solve all:                       # binds `solutions` = list[dict] of every model
-    var a in range(1, 6)
-    var b in range(1, 6)
-    constraint a + b == 6
-    constraint a <= b
-# solutions == [{a:1,b:5}, {a:2,b:4}, {a:3,b:3}]
+def main() -> None !{observe.record}:
+    solve all:                       # binds `solutions` = list[dict] of every model
+        var a in range(1, 6)
+        var b in range(1, 6)
+        constraint a + b == 6
+        constraint a <= b
+    # solutions == [{a:1,b:5}, {a:2,b:4}, {a:3,b:3}]
+    ensure len(solutions) == 3
+    ensure solutions[0]["a"] == 1 and solutions[0]["b"] == 5
+    ensure solutions[2]["a"] == 3 and solutions[2]["b"] == 3
+    print(len(solutions))
 ```
 
 Each entry is a `dict` mapping variable names to their values, in solver order.
@@ -73,11 +85,10 @@ The `crisis-logistics` example dispatches scarce resources — ambulances, rescu
 boats, generators — to incidents. Its `domain` models the pieces `solve` reasons
 over:
 
-```sema
-enum ResourceKind:
-    ambulance | rescue_boat | water_truck | generator | shelter_bed | drone | debris_team
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/crisis-logistics/src/domain.sema`](https://github.com/Xpitfire/sema/blob/main/examples/crisis-logistics/src/domain.sema#L58-L66); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
 
-struct Resource:
+```sema
+pub struct Resource:
     sem "A scarce deployable response resource"
     id: str
     kind: ResourceKind
@@ -89,12 +100,15 @@ struct Resource:
 ```
 
 Suppose you have three incidents and a pool of resource *slots*, and you must
-choose exactly one slot per incident such that no slot is used twice and total
-capacity is respected. That is a finite-domain search — a perfect fit for
+choose exactly one slot per incident such that no slot is used twice. This
+three-incident example enforces distinctness; it does not model resource capacities. That is a finite-domain search — a perfect fit for
 `solve`:
 
+**Complete executable project — [`guides-solve-4`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+
 ```sema
-def assign_slots(n_incidents: int, n_slots: int) -> None !{}:
+def assign_slots(n_slots: int) -> None !{observe.record}:
+    require n_slots >= 3
     # Pick a distinct slot for each of three incidents from the available pool.
     solve:
         var i0 in range(0, n_slots)
@@ -103,7 +117,12 @@ def assign_slots(n_incidents: int, n_slots: int) -> None !{}:
         constraint i0 != i1
         constraint i0 != i2
         constraint i1 != i2
+    ensure i0 != i1 and i0 != i2 and i1 != i2
     log.info("assignment", incident0=i0, incident1=i1, incident2=i2)
+
+def main() -> None !{observe.record}:
+    assign_slots(3)
+    print("three distinct slots assigned")
 ```
 
 Because `constraint` expressions are ordinary Sema, you can express real rules —
@@ -118,14 +137,16 @@ The power of a neurosymbolic language is that the symbolic result feeds the neur
 side and vice versa. Solve the *hard* combinatorial constraints with `solve`, then
 run the chosen plan through a `check semantics(…)` guard for the *soft* judgments a
 solver can't encode — as `crisis-logistics` does when it drafts and gates a public
-briefing built from the dispatch plan. The solver guarantees feasibility; the
-semantic guard guarantees the human-facing framing is safe. See
+briefing built from the dispatch plan. The solver checks the declared finite constraints; the
+semantic guard supplies graded evidence about the human-facing framing, not a safety proof. See
 [Semantic Operations](/neurosymbolic/semantic-operations/) and
 [Contracts](/neurosymbolic/contracts/).
 
 ## Run and verify
 
 From the `sema/` directory:
+
+**Foreign/configuration example — not standalone Sema.** Shell command example, not standalone Sema; substitute project/run identifiers and satisfy the stated prerequisites before running.
 
 ```bash
 sema check examples/crisis-logistics

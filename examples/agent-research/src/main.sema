@@ -1,27 +1,100 @@
-"""Durable research fan-out/fan-in with typed native agents."""
+"""Explicit synthetic durable research fan-out/fan-in consumer profile.
 
+The local provider requires nonempty questions and attributable source records.
+It preserves actual question order, not live research truth or source quality.
+Executable result guards and authored positive/negative tests cover this admitted
+domain; unrestricted strings are not falsely promised as valid fixture inputs.
+"""
 assure silver
+model research_model = model("research-model")
+model writer_model = model("writer-model")
 
-def search(query: str):
+def search(query: str) -> str !{}:
+    ensure result == "source:" + query
     return "source:" + query
 
+@provides("agent.execute")
+def research_fixture(packet: dict[str, any]) -> any !{}:
+    name = packet["agent"]
+    ensure name == "researcher" or name == "writer"
+    if name == "researcher":
+        question = packet["inputs"]["question"]
+        ensure len(question) > 0
+        return search(question)
+    evidence = packet["inputs"]["evidence"]
+    ensure len(evidence) > 0
+    ensure all(item.startswith("source:") and len(item) > len("source:") for item in evidence)
+    return "Synthetic synthesis: " + " | ".join(evidence)
+
 agent researcher(question: str) -> str by research_model:
-    sem "Collect one attributable finding and separate fact from inference"
+    sem "Synthetic local fixture attribution, not live research accuracy"
     use tools [search]
     budget model_calls=2, tokens=512
-    ensure len(result) >= 1
 
 agent writer(evidence: list[str]) -> str by writer_model:
-    sem "Synthesize the evidence with provenance and explicit uncertainty"
+    sem "Synthetic fixture synthesis retaining exact supplied provenance"
     budget model_calls=1, tokens=512
-    ensure len(result) >= 1
+
+def research_question(question: str) -> str !{model.invoke}:
+    require len(question) > 0
+    evidence = researcher(question)
+    ensure evidence == search(question)
+    return evidence
+
+def write_synthesis(evidence: list[str]) -> str !{model.invoke}:
+    require len(evidence) > 0
+    require all(item.startswith("source:") and len(item) > len("source:") for item in evidence)
+    synthesis = writer(evidence)
+    ensure synthesis == "Synthetic synthesis: " + " | ".join(evidence)
+    return synthesis
 
 circuit synthesize(questions: list[str]) -> str !{model.invoke}:
-    budget agents=8, spawn_depth=0, model_calls=16, tokens=8000
-    evidence = parallel [researcher(question) for question in questions]
-    return writer(evidence)
+    budget agent_calls=8, model_calls=16, tokens=8000
+    require len(questions) > 0
+    require all(len(question) > 0 for question in questions)
+    evidence = parallel [research_question(question) for question in questions]
+    return write_synthesis(evidence)
 
-def main() !{model.invoke}:
-    result = synthesize(["energy storage", "grid reliability", "source quality"])
-    print(result)
-    return result
+def main() -> str !{model.invoke, observe.record}:
+    synthesis = synthesize(["energy storage", "grid reliability", "source quality"])
+    print(synthesis)
+    return synthesis
+
+test "fixture research retains real supplied question order and evidence":
+    first = synthesize(["alpha", "beta"])
+    changed = synthesize(["beta", "alpha"])
+    ensure first == "Synthetic synthesis: source:alpha | source:beta"
+    ensure changed == "Synthetic synthesis: source:beta | source:alpha"
+    ensure first != changed
+    ensure synthesize(["alpha", "alpha"]) == "Synthetic synthesis: source:alpha | source:alpha"
+
+test "empty questions reject at the executable boundary":
+    mut empty_rejected = false
+    expect ignored = synthesize([""]):
+        pass
+    except ContractViolation as error:
+        empty_rejected = true
+    ensure empty_rejected
+    mut list_rejected = false
+    expect ignored = synthesize([]):
+        pass
+    except ContractViolation as error:
+        list_rejected = true
+    ensure list_rejected
+
+test "writer rejects empty and unattributed evidence":
+    for evidence in [[], ["not attributable"], ["source:"]]:
+        mut rejected = false
+        expect ignored = write_synthesis(evidence):
+            pass
+        except ContractViolation as error:
+            rejected = true
+        ensure rejected
+
+test "unclassified agent rejects without successful synthesis":
+    mut unknown_rejected = false
+    expect ignored = research_fixture({"agent": "unknown", "inputs": {}}):
+        pass
+    except ContractViolation as error:
+        unknown_rejected = true
+    ensure unknown_rejected

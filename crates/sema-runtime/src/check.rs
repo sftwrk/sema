@@ -1,7 +1,9 @@
-//! Static checks that don't require execution: parse errors, duplicate
-//! top-level definitions, and imports that reference a name a sibling module
-//! doesn't export. Undefined *call* targets are not flagged here — they surface
-//! as loud runtime NameErrors (there is no permissive stub fallback).
+//! Static checks that don't require execution: parse errors, name resolution
+//! (undefined names, unknown types, immutable rebinding — `crate::resolve`),
+//! duplicate top-level definitions, imports that reference a name a sibling
+//! module doesn't export, effect-row discipline, and the whole-project type
+//! checker. A single file and a whole project run the same passes; a file
+//! simply has fewer modules in view.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -56,9 +58,27 @@ impl Diagnostic {
     }
 }
 
-/// Check a single file: parse errors + duplicate top-level definitions.
+/// Check a single file. Runs exactly the passes `check_project` runs, over a
+/// one-module view: sibling modules are not in view, so a name imported from
+/// one is bound but not inspected, and nothing is reported about it.
 pub fn check_file(path: &Path) -> Vec<Diagnostic> {
     let file = path.display().to_string();
+    let root = enclosing_root(path);
+    let lint_options = match root
+        .as_deref()
+        .map(crate::loader::static_lint_options)
+        .transpose()
+    {
+        Ok(options) => options.unwrap_or_default(),
+        Err(error) => {
+            return vec![Diagnostic::new(
+                &root.unwrap().join("sema.toml").display().to_string(),
+                "",
+                Span::dummy(),
+                error,
+            )]
+        }
+    };
     let src = match std::fs::read_to_string(path) {
         Ok(s) => s,
         Err(e) => {
@@ -82,93 +102,444 @@ pub fn check_file(path: &Path) -> Vec<Diagnostic> {
             )];
         }
     };
+    let name = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("main")
+        .to_string();
+    let package = enclosing_package(path);
+    let capabilities = model_capabilities(enclosing_root(path).as_deref());
     let mut diags = Vec::new();
-    duplicate_defs(&file, &src, &module, &mut diags);
-    let grade = module_grade(&file, &src, &module, Grade::Bronze, &mut diags);
-    // Single-file view: inference sees only this module, so a call into a
-    // sibling is undetermined here and determined by `check_project`. That can
-    // only ask for a row the project check does not, never the reverse.
-    let effects = crate::typecheck::infer_effects(&[&module]);
-    effect_rows(&file, &src, &module, grade, &effects, 0, &mut diags);
-    agentic_declarations(&file, &src, &module, grade, &mut diags);
-    contract_positions(&file, &src, &module, &mut diags);
-    decorator_contracts(&file, &src, &module, &mut diags);
-    policy_examples(&file, &src, &module, &mut diags);
-    theorem_elaboration(&file, &src, &module, &mut diags);
-    effect_row_typos(&file, &src, &module, &mut diags);
-    unrecognized_directives(&file, &src, &module, &mut diags);
-    // Single-file view: the whole-project type checker (which owns the rest of
-    // the return-type rules) does not run here, so the two that need nothing
-    // beyond this module are reported directly. `check_project` gets all of
-    // them from `typecheck::check` instead, so neither is reported twice.
-    exported_return_types(&file, &src, &module, &mut diags);
-    crate::totality::verify_module(&file, &src, &module, &mut diags);
-    // Single-file view: check conformance/bounds against what this file can see
-    // (no cross-module traits), so unknown-name warnings are suppressed.
-    let mods = [&module];
-    let traits = gather_traits(&mods);
-    let provided = gather_provided(&mods);
-    conformance(&file, &src, &module, &traits, &provided, false, &mut diags);
+    let modules = vec![(name, file, src, module)];
+    let native_origins = root
+        .as_deref()
+        .and_then(|root| {
+            crate::loader::static_catalog(root, &BTreeMap::new(), &mut Default::default()).ok()
+        })
+        .map(|catalog| {
+            catalog
+                .sources
+                .into_iter()
+                .filter(|source| source.kind == "stdlib")
+                .map(|source| source.name)
+                .collect()
+        });
+    check_modules(
+        &package,
+        &modules,
+        Grade::Bronze,
+        &capabilities,
+        native_origins.as_ref(),
+        &mut diags,
+    );
+    enforce_lint(
+        &modules[0].1,
+        &modules[0].2,
+        &modules[0].3,
+        &lint_options,
+        &mut diags,
+    );
     diags
 }
 
-/// Check a whole project: per-file checks plus cross-module import resolution.
-pub fn check_project(root: &Path) -> Result<Vec<Diagnostic>, String> {
-    let canonical_root = crate::loader::canonical_project_root(root)?;
-    let root = canonical_root.as_path();
-    let mut modules: Vec<(String, String, String, Module)> = Vec::new(); // (module, file, src, ast)
-    let mut diags = Vec::new();
-    let mut grades: Vec<Grade> = Vec::new();
-    let manifest_grade = manifest_grade(root)?;
+/// The package name a lone file's imports are rooted at: its enclosing manifest
+/// or manifestless `src`/`tests` project, matching the directory loader.
+fn enclosing_package(path: &Path) -> String {
+    enclosing_root(path).map_or_else(|| "app".to_string(), |root| package_of(&root))
+}
 
-    let discovered = crate::loader::discover_project_modules(root, true)?;
-    for (name, path) in &discovered {
-        let file = path.display().to_string();
-        let src = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-        match parser::parse(&src) {
-            Ok(module) => {
-                duplicate_defs(&file, &src, &module, &mut diags);
-                let grade = module_grade(&file, &src, &module, manifest_grade, &mut diags);
-                grades.push(grade);
-                agentic_declarations(&file, &src, &module, grade, &mut diags);
-                contract_positions(&file, &src, &module, &mut diags);
-                decorator_contracts(&file, &src, &module, &mut diags);
-                policy_examples(&file, &src, &module, &mut diags);
-                theorem_elaboration(&file, &src, &module, &mut diags);
-                effect_row_typos(&file, &src, &module, &mut diags);
-                unrecognized_directives(&file, &src, &module, &mut diags);
-                crate::totality::verify_module(&file, &src, &module, &mut diags);
-                modules.push((name.clone(), file, src, module));
+/// Prefer an enclosing manifest; otherwise use the nearest source-tree root.
+fn enclosing_root(path: &Path) -> Option<std::path::PathBuf> {
+    let absolute = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    absolute
+        .ancestors()
+        .skip(1)
+        .find(|dir| dir.join("sema.toml").is_file())
+        .or_else(|| {
+            absolute
+                .ancestors()
+                .skip(1)
+                .find(|dir| {
+                    matches!(
+                        dir.file_name().and_then(|name| name.to_str()),
+                        Some("src" | "tests")
+                    )
+                })
+                .and_then(Path::parent)
+        })
+        .map(Path::to_path_buf)
+}
+
+/// The capabilities `by models.<cap>` may name (D151): the runtime's known
+/// capabilities plus every `[models]` key the project configures.
+fn model_capabilities(root: Option<&Path>) -> BTreeSet<String> {
+    root.and_then(|root| crate::config::static_values(root).ok())
+        .unwrap_or_default()
+        .into_keys()
+        .filter_map(|key| key.strip_prefix("models.").map(str::to_owned))
+        .collect()
+}
+
+fn package_of(root: &Path) -> String {
+    root.file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("app")
+        .replace('-', "_")
+}
+
+/// Check a whole project: every module under the root, in one view.
+pub fn check_project(root: &Path) -> Result<Vec<Diagnostic>, String> {
+    let catalog = crate::loader::static_catalog(root, &BTreeMap::new(), &mut Default::default())?;
+    let mut diagnostics = analyze_catalog(&catalog)?.diagnostics;
+    if catalog.lint_options.enforce {
+        for source in &catalog.sources {
+            if !matches!(source.kind, "project" | "test") {
+                continue;
             }
-            Err(e) => diags.push(Diagnostic::new(
+            let Some(module) = &source.module else {
+                continue;
+            };
+            let file = source
+                .path
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default();
+            enforce_lint(
                 &file,
-                &src,
-                e.span,
-                format!("parse error: {}", e.message),
-            )),
+                &source.text,
+                module,
+                &catalog.lint_options,
+                &mut diagnostics,
+            );
         }
     }
+    Ok(diagnostics)
+}
 
-    // Trait/conformance checking has the full project in view (§3.9): a trait
-    // in one module can be implemented by a type in another. Stdlib modules the
-    // project imports join that view too — otherwise `struct T (Monoid)` against
-    // a `std.algebra` trait reads as a conformance to an unknown trait and skips
-    // every obligation, laws included.
+fn enforce_lint(
+    file: &str,
+    source: &str,
+    module: &Module,
+    options: &crate::lint::LintOptions,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    if !options.enforce {
+        return;
+    }
+    for lint in crate::lint::lint_module(source, module, options) {
+        if options.enforces(&lint) {
+            diagnostics.push(Diagnostic::new(
+                file,
+                source,
+                lint.span,
+                format!("{}: {}", lint.code, lint.message),
+            ));
+        }
+    }
+}
+
+/// Compiler-owned diagnostics and proven effect rows, without runtime loading.
+pub struct StaticAnalysis {
+    pub diagnostics: Vec<Diagnostic>,
+    pub effects: BTreeMap<String, BTreeMap<u32, BTreeSet<String>>>,
+}
+
+pub fn analyze_catalog(catalog: &crate::loader::StaticCatalog) -> Result<StaticAnalysis, String> {
+    let mut modules = Vec::new();
+    let mut diagnostics = Vec::new();
+    for source in &catalog.sources {
+        if source.kind == "stdlib" {
+            continue;
+        }
+        let file = source
+            .path
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default();
+        if let Some((span, error)) = &source.error {
+            diagnostics.push(Diagnostic::new(
+                &file,
+                &source.text,
+                *span,
+                format!("parse error: {error}"),
+            ));
+        }
+        if let Some(ast) = &source.module {
+            let mut ast = (**ast).clone();
+            // Canonicalize installed compatibility aliases once, from the same
+            // catalog that execution uses, before all existing compiler passes.
+            for decl in &mut ast.decls {
+                if let DeclKind::Import {
+                    module,
+                    names,
+                    membrane,
+                    ..
+                } = &mut decl.kind
+                {
+                    if membrane.is_foreign() {
+                        continue;
+                    }
+                    let target =
+                        crate::loader::import_identity(module, &catalog.package, &catalog.aliases);
+                    if !catalog.sources.iter().any(|source| source.name == target)
+                        && !crate::loader::native_import(module, names.is_some())
+                    {
+                        diagnostics.push(Diagnostic::new(
+                            &file,
+                            &source.text,
+                            decl.span,
+                            format!("unresolved import '{}'", module.join(".")),
+                        ));
+                    }
+                    if module.first().is_none_or(|s| s != "std") {
+                        if let Some(provider) =
+                            catalog.sources.iter().find(|source| source.name == target)
+                        {
+                            let physical = target.split('.').map(str::to_owned);
+                            *module = if matches!(provider.kind, "project" | "test") {
+                                std::iter::once(catalog.package.clone())
+                                    .chain(physical)
+                                    .collect()
+                            } else {
+                                physical.collect()
+                            };
+                        }
+                    }
+                }
+            }
+            modules.push((source.name.clone(), file, source.text.to_string(), ast));
+        }
+    }
+    let native_origins = catalog
+        .sources
+        .iter()
+        .filter(|source| source.kind == "stdlib")
+        .map(|source| source.name.clone())
+        .collect();
+    let summary = check_modules(
+        &catalog.package,
+        &modules,
+        manifest_grade(&catalog.root)?,
+        &model_capabilities(Some(&catalog.root)),
+        Some(&native_origins),
+        &mut diagnostics,
+    );
+    let effects = modules
+        .iter()
+        .enumerate()
+        .map(|(index, (name, _, _, _))| (name.clone(), summary.proven(index)))
+        .collect();
+    Ok(StaticAnalysis {
+        diagnostics,
+        effects,
+    })
+}
+
+pub fn public_names(module: &Module) -> BTreeSet<String> {
+    crate::visibility::surface(module).public
+}
+
+/// Supplemental imports for a caller which has already established embedded origin.
+pub fn embedded_native_exports(
+    stem: &str,
+    module: &Module,
+) -> BTreeMap<String, &'static crate::native_registry::NativeSignature> {
+    crate::visibility::embedded_surface(stem, module).native
+}
+
+/// Completion over admitted static sources. Replaces only the edited syntax tree;
+/// embedded provenance and installed aliases still come from the loader catalog.
+pub fn native_completion<'a>(
+    package: &str,
+    aliases: &BTreeMap<String, String>,
+    sources: impl Iterator<Item = &'a crate::loader::StaticSource>,
+    current: &str,
+    syntax: &Module,
+    offset: u32,
+    name: &str,
+) -> Option<Vec<crate::MemberCompletion>> {
+    let sources: Vec<_> = sources.collect();
+    let mut owned = Vec::new();
+    for source in &sources {
+        if source.kind == "stdlib" || source.kind == "native" {
+            continue;
+        }
+        let mut ast = if source.name == current {
+            syntax.clone()
+        } else if let Some(ast) = source.module.as_deref() {
+            ast.clone()
+        } else {
+            // Omit the invalid AST, not its physical catalog entry: `sources`
+            // below still resolves shadowed imports to this unavailable provider.
+            continue;
+        };
+        for decl in &mut ast.decls {
+            if let DeclKind::Import {
+                module, membrane, ..
+            } = &mut decl.kind
+            {
+                if membrane.is_foreign() || module.first().is_some_and(|s| s == "std") {
+                    continue;
+                }
+                let identity = crate::loader::import_identity(module, package, aliases);
+                if let Some(provider) = sources.iter().find(|s| s.name == identity) {
+                    let path = identity.split('.').map(str::to_string);
+                    *module = if matches!(provider.kind, "project" | "test") {
+                        std::iter::once(package.to_string()).chain(path).collect()
+                    } else {
+                        path.collect()
+                    };
+                }
+            }
+        }
+        owned.push((source.name.as_str(), ast));
+    }
+    let view: Vec<_> = owned.iter().map(|(name, ast)| (*name, ast)).collect();
+    let embedded: Vec<_> = sources
+        .iter()
+        .filter(|s| s.kind == "stdlib")
+        .filter_map(|s| Some((s.name.as_str(), s.module.as_deref()?)))
+        .collect();
+    let imports = resolved_import_names(package, &view, &embedded, None);
+    let index = view.iter().position(|(name, _)| *name == current)?;
+    crate::typecheck::native_completion_members(view[index].1, &imports[index], offset, name)
+}
+
+/// Standalone completion has no evidence that an imported source is embedded.
+pub fn native_completion_standalone(
+    syntax: &Module,
+    offset: u32,
+    name: &str,
+) -> Option<Vec<crate::MemberCompletion>> {
+    crate::typecheck::native_completion_members(syntax, &Default::default(), offset, name)
+}
+
+pub fn builtin_type_names() -> &'static [&'static str] {
+    crate::builtin_types::BUILTIN_TYPES
+}
+
+pub fn with_shares_frame(head: &WithHead) -> bool {
+    crate::resolve::shares_frame(head)
+}
+
+pub fn symbolic_decorator(name: &[String]) -> bool {
+    name.len() == 1 && crate::decorator::SYMBOLIC_DECORATORS.contains(&name[0].as_str())
+}
+
+pub fn regex_capture_spans(source: &str) -> Vec<(String, Span)> {
+    let Ok(regex) = crate::rex::compile(source) else {
+        return Vec::new();
+    };
+    let offsets: Vec<_> = source
+        .char_indices()
+        .map(|(i, _)| i)
+        .chain(std::iter::once(source.len()))
+        .collect();
+    regex
+        .capture_spans()
+        .into_iter()
+        .filter_map(|(name, start, end)| {
+            Some((
+                name,
+                Span::new(*offsets.get(start)? as u32, *offsets.get(end)? as u32),
+            ))
+        })
+        .collect()
+}
+
+/// The one check pipeline. `modules` is everything in view — a whole project,
+/// or one file — and every pass sees exactly that view.
+fn check_modules(
+    package: &str,
+    modules: &CheckedModules,
+    manifest_grade: Grade,
+    capabilities: &BTreeSet<String>,
+    native_origins: Option<&BTreeSet<String>>,
+    diags: &mut Vec<Diagnostic>,
+) -> EffectSummary {
+    let mut grades: Vec<Grade> = Vec::new();
+    for (_, file, src, module) in modules {
+        duplicate_defs(file, src, module, diags);
+        let grade = module_grade(file, src, module, manifest_grade, diags);
+        grades.push(grade);
+        agentic_declarations(file, src, module, diags);
+        for (span, message) in crate::budget::validate_module(module) {
+            diags.push(Diagnostic::new(file, src, span, message));
+        }
+        contract_positions(file, src, module, diags);
+        decorator_contracts(file, src, module, diags);
+        policy_examples(file, src, module, diags);
+        theorem_elaboration(file, src, module, diags);
+        effect_row_typos(file, src, module, diags);
+        for (span, message) in crate::clauses::validate_module(module) {
+            diags.push(Diagnostic::new(file, src, span, message));
+        }
+        crate::totality::verify_module(file, src, module, diags);
+    }
+
+    // Trait/conformance checking has the full view (§3.9): a trait in one
+    // module can be implemented by a type in another. Stdlib modules the view
+    // imports join it too — otherwise `struct T (Monoid)` against a
+    // `std.algebra` trait reads as a conformance to an unknown trait and skips
+    // every obligation, laws included. A module importing a project module
+    // that is not in view (single-file mode) cannot know its traits, so an
+    // unknown trait name is only reported when nothing is out of view.
     let project_mods: Vec<&Module> = modules.iter().map(|(_, _, _, m)| m).collect();
-    let imported_stdlib = imported_stdlib_modules(&modules);
+    let named_view: Vec<(&str, &Module)> = modules
+        .iter()
+        .map(|(name, _, _, module)| (name.as_str(), module))
+        .collect();
+    let mut imported_stdlib = imported_stdlib_modules(&named_view);
+    let provenance_known = native_origins.is_some();
+    if let Some(admitted) = native_origins {
+        // Single-file checks may omit a sibling shadow from their checked view.
+        // The catalog's actual providers still govern which stdlib facts apply.
+        imported_stdlib.retain(|(stem, _)| admitted.contains(*stem));
+    }
+    let unknown_origins = BTreeSet::new();
+    let native_origins = native_origins.unwrap_or(&unknown_origins);
     let mut trait_mods = project_mods.clone();
     trait_mods.extend(imported_stdlib.iter().map(|(_, module)| module));
     let traits = gather_traits(&trait_mods);
     let provided = gather_provided(&trait_mods);
-    for (_, file, src, module) in &modules {
-        conformance(file, src, module, &traits, &provided, true, &mut diags);
+    let full_view = !imports_out_of_view(package, modules);
+    let mut monitor_view: Vec<(&str, &Module)> = modules
+        .iter()
+        .map(|(name, _, _, module)| (name.as_str(), module))
+        .collect();
+    monitor_view.extend(imported_stdlib.iter().map(|(name, module)| (*name, module)));
+    let equation_scopes = equation_scopes(package, &monitor_view);
+    for (module, span, message) in monitor_targets(package, &monitor_view, full_view).1 {
+        if let Some((_, file, src, _)) = modules.iter().find(|(name, _, _, _)| name == &module) {
+            diags.push(Diagnostic::new(file, src, span, message));
+        }
+    }
+    for (_, file, src, module) in modules {
+        conformance(file, src, module, &traits, &provided, full_view, diags);
     }
 
-    // Static type checking (§3.1): conservative, whole-project — call arity,
-    // struct fields, and literal/return base mismatches, only where certain.
-    // Findings come back per module (same order) so each maps to its own file;
-    // stdlib modules stay out of this pass, which reports against project files.
-    let (per_module, effects) = crate::typecheck::check_and_infer(&project_mods);
+    // Name resolution (§3.8, D-1): undefined names, unknown types, and
+    // immutable rebinding, per module against what that module can see.
+    for (name, file, src, module) in modules {
+        let math_names: BTreeSet<String> = equation_scopes
+            .get(name)
+            .into_iter()
+            .flat_map(|scope| scope.keys().cloned())
+            .collect();
+        for (span, message) in
+            crate::resolve::check_module(module, src, &trait_mods, full_view, &math_names)
+        {
+            diags.push(Diagnostic::new(file, src, span, message));
+        }
+    }
+
+    // Static type checking (§3.1): conservative, whole-view — call arity,
+    // struct fields, literal/return base mismatches, and quantity dimensions
+    // (§5.55), only where certain. Findings come back per module (same order)
+    // so each maps to its own file; stdlib modules stay out of this pass, which
+    // reports against view files, and only lend the types of what is imported.
+    let imports = imported_names(package, modules, &imported_stdlib, native_origins);
+    let (per_module, effects) = crate::typecheck::check_and_infer(&project_mods, &imports);
     for ((_, file, src, _), findings) in modules.iter().zip(per_module) {
         for (span, msg) in findings {
             diags.push(Diagnostic::new(file, src, span, msg));
@@ -176,15 +547,72 @@ pub fn check_project(root: &Path) -> Result<Vec<Diagnostic>, String> {
     }
 
     // §3.6: which callables still owe an explicit row is decided from the same
-    // whole-project inference, so it runs after the pass that produces it.
+    // whole-view inference, so it runs after the pass that produces it.
     for (index, ((_, file, src, module), grade)) in modules.iter().zip(&grades).enumerate() {
-        effect_rows(file, src, module, *grade, &effects, index, &mut diags);
+        effect_rows(file, src, module, *grade, &effects, index, diags);
+    }
+    budget_requirements(package, modules, &grades, &effects, diags);
+
+    // D-4: `by X` resolves in its module's scope to a declared `model` (its
+    // own or imported) or a known/configured `models.<capability>` seam.
+    for (_, file, src, module) in modules {
+        for (span, message) in
+            crate::budget::by_bindings(module, &named_view, package, full_view, capabilities)
+        {
+            diags.push(Diagnostic::new(file, src, span, message));
+        }
     }
 
-    provider_collisions(&modules, &mut diags);
+    provider_collisions(modules, diags);
 
-    import_visibility(root, &modules, &imported_stdlib, &mut diags);
-    Ok(diags)
+    // §5.28 "Native kernels": equations passed by name to a kernel-requiring
+    // API (`math.kernel`, registered native engines) must be kernel-able.
+    crate::kernel_check::check_modules(modules, diags);
+
+    // Without admitted provenance, an incomplete synthetic stdlib surface cannot
+    // prove that a named supplemental export is absent.
+    import_visibility(
+        package,
+        modules,
+        if provenance_known {
+            &imported_stdlib
+        } else {
+            &[]
+        },
+        native_origins,
+        diags,
+    );
+    effects
+}
+
+/// Whether some module imports a Sema module that is neither in view nor the
+/// stdlib — i.e. this is a partial (single-file) view of a larger project.
+fn imports_out_of_view(package: &str, modules: &CheckedModules) -> bool {
+    let names: BTreeSet<&str> = modules.iter().map(|(name, ..)| name.as_str()).collect();
+    modules.iter().any(|(_, _, _, module)| {
+        module.decls.iter().any(|decl| {
+            let DeclKind::Import {
+                module: path,
+                membrane,
+                ..
+            } = &decl.kind
+            else {
+                return false;
+            };
+            if membrane.is_foreign() || visibility::stdlib_stem(path).is_some() {
+                return false;
+            }
+            let qualified = match path.split_first() {
+                Some((head, rest)) if head == package => rest.join("."),
+                _ => path.join("."),
+            };
+            let leaf = path.last().map(String::as_str).unwrap_or("");
+            let ambient = path.len() == 1
+                && (crate::prelude::NAMESPACES.contains(&leaf)
+                    || crate::prelude::is_stdlib_module(leaf));
+            !ambient && !names.contains(qualified.as_str()) && !names.contains(leaf)
+        })
+    })
 }
 
 type CheckedModules = [(String, String, String, Module)];
@@ -192,16 +620,18 @@ type CheckedModules = [(String, String, String, Module)];
 /// Parse the stdlib modules the project imports, paired with the stem they are
 /// importable under.
 ///
-/// Two passes need them: trait/conformance checking, so a project implementing
-/// a `std.*` trait is held to its obligations, and import resolution, so a
-/// `std.*` import is held to the shipped module's public surface (§5.18) at
-/// check time instead of only at load time. Only imported stems are parsed:
+/// Three passes need them: trait/conformance checking, so a project
+/// implementing a `std.*` trait is held to its obligations; import resolution,
+/// so a `std.*` import is held to the shipped module's public surface (§5.18)
+/// at check time instead of only at load time; and type checking, which types
+/// imported quantities (`from std.units import k_B`, §5.55). Only imported
+/// stems are parsed:
 /// the stdlib is twenty-odd modules and `check` runs on every keystroke through
 /// the LSP. A stdlib module that fails to parse is skipped — that is a compiler
 /// bug, not a diagnostic to hang on a user's file.
-fn imported_stdlib_modules(modules: &CheckedModules) -> Vec<(&'static str, Module)> {
+pub(crate) fn imported_stdlib_modules(modules: &[(&str, &Module)]) -> Vec<(&'static str, Module)> {
     let mut stems = BTreeSet::new();
-    for (_, _, _, module) in modules {
+    for (_, module) in modules {
         for decl in &module.decls {
             let DeclKind::Import {
                 module: path,
@@ -214,7 +644,9 @@ fn imported_stdlib_modules(modules: &CheckedModules) -> Vec<(&'static str, Modul
             if membrane.is_foreign() {
                 continue; // native/ported leave the Sema package graph
             }
-            if let Some(stem) = visibility::stdlib_stem(path) {
+            if let Some(stem) = visibility::stdlib_stem(path)
+                .or_else(|| (path.len() == 1).then(|| path[0].as_str()))
+            {
                 stems.insert(stem.to_string());
             }
         }
@@ -222,11 +654,415 @@ fn imported_stdlib_modules(modules: &CheckedModules) -> Vec<(&'static str, Modul
     // §5.46: a project module of the same stem shadows the shipped one, so the
     // stdlib module is not the one that loads and must not be consulted by any
     // pass. Applying that here keeps one place deciding it for both consumers.
-    let project: BTreeSet<&str> = modules.iter().map(|(name, ..)| name.as_str()).collect();
+    let project: BTreeSet<&str> = modules.iter().map(|(name, _)| *name).collect();
     crate::stdlib::STDLIB
         .iter()
         .filter(|(stem, _)| stems.contains(*stem) && !project.contains(*stem))
         .filter_map(|(stem, source)| Some((*stem, parser::parse(source).ok()?)))
+        .collect()
+}
+
+/// What each module's `from M import N [as A]` binds, resolved the way the
+/// loader resolves it — a project module first, then an explicit `std.<stem>`
+/// path — to the module declaring `N`, so the type checker can type imported
+/// quantity values and callables (§5.55) from their declarations.
+/// Per-module equation aliases, resolved over the same physical import catalog.
+pub(crate) fn equation_scopes(
+    package: &str,
+    modules: &[(&str, &Module)],
+) -> BTreeMap<String, BTreeMap<String, (String, String)>> {
+    let catalog: BTreeMap<&str, &Module> = modules.iter().copied().collect();
+    let aliases = short_aliases(&catalog);
+    let mut scopes: BTreeMap<String, BTreeMap<String, (String, String)>> = modules
+        .iter()
+        .map(|(module, ast)| {
+            let own = ast
+                .decls
+                .iter()
+                .filter_map(|decl| match &decl.kind {
+                    DeclKind::Equation(def) => {
+                        Some((def.name.clone(), (module.to_string(), def.name.clone())))
+                    }
+                    _ => None,
+                })
+                .collect();
+            (module.to_string(), own)
+        })
+        .collect();
+    // An acyclic graph has no import chain longer than its module count.
+    for _ in 0..modules.len() {
+        let mut additions = Vec::new();
+        for (module, ast) in modules {
+            for decl in &ast.decls {
+                let DeclKind::Import {
+                    module: path,
+                    names,
+                    alias,
+                    membrane,
+                    ..
+                } = &decl.kind
+                else {
+                    continue;
+                };
+                if membrane.is_foreign() {
+                    continue;
+                }
+                let target = resolve_module(path, package, &catalog, &aliases).or_else(|| {
+                    visibility::stdlib_stem(path).filter(|stem| catalog.contains_key(*stem))
+                });
+                let Some(target) = target else { continue };
+                let exports = visibility::surface(catalog[target]);
+                let Some(provider) = scopes.get(target) else {
+                    continue;
+                };
+                match names {
+                    Some(names) => {
+                        for (name, alias) in names {
+                            if exports.public.contains(name) {
+                                if let Some(identity) = provider.get(name) {
+                                    additions.push((
+                                        module.to_string(),
+                                        alias.as_ref().unwrap_or(name).clone(),
+                                        identity.clone(),
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    None => {
+                        let Some(root) = alias.as_ref().or_else(|| path.last()) else {
+                            continue;
+                        };
+                        for (name, identity) in provider {
+                            if exports.public.contains(name) {
+                                additions.push((
+                                    module.to_string(),
+                                    format!("{root}.{name}"),
+                                    identity.clone(),
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut changed = false;
+        for (module, name, identity) in additions {
+            let scope = scopes.get_mut(&module).expect("module equation scope");
+            if !scope.contains_key(&name) {
+                scope.insert(name, identity);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    scopes
+}
+
+/// Resolve monitor heads through the same module catalog and visibility surface
+/// as imports. Callable identity is the defining module plus declaration span.
+pub(crate) fn monitor_targets(
+    package: &str,
+    modules: &[(&str, &Module)],
+    full_view: bool,
+) -> (
+    Vec<(String, String, String, u32)>,
+    Vec<(String, Span, String)>,
+) {
+    fn resolve(
+        package: &str,
+        catalog: &BTreeMap<&str, &Module>,
+        aliases: &BTreeMap<&str, &str>,
+        module: &str,
+        path: &[String],
+        exported: bool,
+        visiting: &mut BTreeSet<(String, Vec<String>)>,
+    ) -> Result<Option<(String, u32)>, String> {
+        if !visiting.insert((module.to_string(), path.to_vec())) {
+            return Err("cyclic monitor target".to_string());
+        }
+        let Some(ast) = catalog.get(module) else {
+            return Ok(None);
+        };
+        let Some(root) = path.first() else {
+            return Err("empty monitor target".to_string());
+        };
+        let surface = visibility::surface(ast);
+        if exported && surface.declared.contains(root) && !surface.public.contains(root) {
+            return Err(format!(
+                "`{module}.{root}` is private; add `pub` to export it"
+            ));
+        }
+        for decl in &ast.decls {
+            let callable = match &decl.kind {
+                DeclKind::Def(def) | DeclKind::Provide(def, _) => Some(def.as_ref()),
+                DeclKind::Agent(agent) => Some(&agent.callable),
+                DeclKind::Circuit(circuit) => Some(&circuit.callable),
+                _ => None,
+            };
+            if let Some(def) = callable {
+                if &def.name == root {
+                    return if path.len() == 1 {
+                        Ok(Some((module.to_string(), def.span.start)))
+                    } else {
+                        Err("a callable has no monitored member".to_string())
+                    };
+                }
+            }
+            let DeclKind::Import {
+                module: imported,
+                names,
+                alias,
+                membrane,
+                ..
+            } = &decl.kind
+            else {
+                continue;
+            };
+            if membrane.is_foreign() {
+                continue;
+            }
+            let target = resolve_module(imported, package, catalog, aliases).or_else(|| {
+                visibility::stdlib_stem(imported).filter(|stem| catalog.contains_key(*stem))
+            });
+            match names {
+                Some(names) => {
+                    if let Some((name, _)) = names
+                        .iter()
+                        .find(|(name, alias)| alias.as_ref().unwrap_or(name) == root)
+                    {
+                        let Some(target) = target else {
+                            return Ok(None);
+                        };
+                        let mut member = vec![name.clone()];
+                        member.extend_from_slice(&path[1..]);
+                        return resolve(package, catalog, aliases, target, &member, true, visiting);
+                    }
+                }
+                None if alias.as_ref().or_else(|| imported.last()) == Some(root) => {
+                    if path.len() == 1 {
+                        return Err("a module namespace is not a monitored callable".to_string());
+                    }
+                    let Some(target) = target else {
+                        return Ok(None);
+                    };
+                    return resolve(
+                        package,
+                        catalog,
+                        aliases,
+                        target,
+                        &path[1..],
+                        true,
+                        visiting,
+                    );
+                }
+                _ => {}
+            }
+        }
+        Err(format!(
+            "`{module}.{}` is missing or is not a supported Sema callable",
+            path.join(".")
+        ))
+    }
+    let catalog: BTreeMap<&str, &Module> = modules.iter().copied().collect();
+    let aliases = short_aliases(&catalog);
+    let mut bindings = Vec::new();
+    let mut findings = Vec::new();
+    for (module, ast) in modules {
+        for decl in &ast.decls {
+            let DeclKind::Suite(suite) = &decl.kind else {
+                continue;
+            };
+            if suite.kw != SuiteKind::Monitor {
+                continue;
+            }
+            let Some(path) = &suite.on else { continue };
+            let target = resolve(
+                package,
+                &catalog,
+                &aliases,
+                module,
+                path,
+                false,
+                &mut BTreeSet::new(),
+            );
+            match target {
+                Ok(Some((target_module, target_span))) => bindings.push((
+                    module.to_string(),
+                    suite.name.clone(),
+                    target_module,
+                    target_span,
+                )),
+                Ok(None) if !full_view => {}
+                result => {
+                    let reason = result
+                        .err()
+                        .unwrap_or_else(|| "target module is unavailable".to_string());
+                    findings.push((module.to_string(), decl.span,
+                        format!("monitor `{}` watches `{}`, which is no function declared or imported here — nothing would ever trigger it: {reason}", suite.name, path.join("."))));
+                }
+            }
+        }
+    }
+    (bindings, findings)
+}
+
+fn imported_names<'a>(
+    project_package: &str,
+    modules: &'a CheckedModules,
+    stdlib: &'a [(&'static str, Module)],
+    native_origins: &BTreeSet<String>,
+) -> Vec<crate::typecheck::ImportedNames<'a>> {
+    let view: Vec<(&str, &Module)> = modules
+        .iter()
+        .map(|(name, _, _, module)| (name.as_str(), module))
+        .collect();
+    let stdlib: Vec<(&str, &Module)> = stdlib
+        .iter()
+        .map(|(name, module)| (*name, module))
+        .collect();
+    resolved_import_names(project_package, &view, &stdlib, Some(native_origins))
+}
+
+pub(crate) fn resolved_import_names<'a>(
+    project_package: &str,
+    modules: &[(&str, &'a Module)],
+    stdlib: &[(&str, &'a Module)],
+    // None means this caller supplied only actually admitted embedded providers.
+    admitted_embedded: Option<&BTreeSet<String>>,
+) -> Vec<crate::typecheck::ImportedNames<'a>> {
+    use crate::typecheck::ImportedOrigin;
+    let project: BTreeMap<&str, &Module> = modules.iter().copied().collect();
+    let aliases = short_aliases(&project);
+    let resolve = |path: &[String]| {
+        resolve_module(path, project_package, &project, &aliases)
+            .map(|name| project[name])
+            .or_else(|| {
+                let stem = visibility::stdlib_stem(path)
+                    .or_else(|| (path.len() == 1).then(|| path[0].as_str()))?;
+                stdlib
+                    .iter()
+                    .find(|(candidate, _)| *candidate == stem)
+                    .map(|(_, module)| *module)
+            })
+    };
+    let surfaces: BTreeMap<usize, ModuleSurface> = modules
+        .iter()
+        .chain(stdlib)
+        .map(|(_, module)| {
+            // Pointer identity here denotes the admitted provider, never its spelling.
+            let surface = if let Some((stem, _)) = stdlib.iter().find(|(stem, ast)| {
+                std::ptr::eq(*ast, *module)
+                    && admitted_embedded.is_none_or(|names| names.contains(*stem))
+            }) {
+                visibility::embedded_surface(stem, module)
+            } else {
+                visibility::surface(module)
+            };
+            (*module as *const Module as usize, surface)
+        })
+        .collect();
+    let exports = |module: &Module| &surfaces[&(module as *const Module as usize)];
+    fn origin<'a, 's>(
+        mut provider: &'a Module,
+        mut name: String,
+        resolve: &impl Fn(&[String]) -> Option<&'a Module>,
+        exports: &impl Fn(&Module) -> &'s ModuleSurface,
+    ) -> Option<ImportedOrigin<'a>> {
+        let mut visited = BTreeSet::new();
+        loop {
+            if !visited.insert((provider as *const Module as usize, name.clone())) {
+                return None;
+            }
+            let surface = exports(provider);
+            if !surface.public.contains(&name) {
+                return None;
+            }
+            if let Some(row) = surface.native.get(&name) {
+                return Some(ImportedOrigin::Native(row));
+            }
+            let forwarded = provider.decls.iter().rev().find_map(|decl| {
+                let DeclKind::Import {
+                    pub_: true,
+                    module,
+                    names: Some(names),
+                    membrane,
+                    ..
+                } = &decl.kind
+                else {
+                    return None;
+                };
+                if membrane.is_foreign() {
+                    return None;
+                }
+                names
+                    .iter()
+                    .find(|(original, alias)| alias.as_ref().unwrap_or(original) == &name)
+                    .map(|(original, _)| (module, original.clone()))
+            });
+            let Some((path, original)) = forwarded else {
+                return Some(ImportedOrigin::Source(provider, name));
+            };
+            provider = resolve(path)?;
+            name = original;
+        }
+    }
+    modules
+        .iter()
+        .map(|(_, module)| {
+            let mut bound = crate::typecheck::ImportedNames::new();
+            for decl in &module.decls {
+                let DeclKind::Import {
+                    module: path,
+                    names,
+                    alias,
+                    membrane,
+                    ..
+                } = &decl.kind
+                else {
+                    continue;
+                };
+                if membrane.is_foreign() {
+                    continue;
+                }
+                let Some(provider) = resolve(path) else {
+                    continue;
+                };
+                match names {
+                    Some(names) => {
+                        for (name, alias) in names {
+                            if let Some(value) = origin(provider, name.clone(), &resolve, &exports)
+                            {
+                                bound.insert(alias.as_ref().unwrap_or(name).clone(), value);
+                            }
+                        }
+                    }
+                    None => {
+                        if let Some(root) = alias.as_ref().or_else(|| path.last()) {
+                            let surface = exports(provider);
+                            let mut members = BTreeMap::new();
+                            for name in surface.public.iter().cloned() {
+                                if let Some(value) =
+                                    origin(provider, name.clone(), &resolve, &exports)
+                                {
+                                    bound.insert(format!("{root}.{name}"), value.clone());
+                                    members.insert(name, value);
+                                }
+                            }
+                            if !surface.native.is_empty() {
+                                bound.insert(
+                                    root.clone(),
+                                    ImportedOrigin::Namespace(std::rc::Rc::new(members)),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            bound
+        })
         .collect()
 }
 
@@ -246,9 +1082,10 @@ fn imported_stdlib_modules(modules: &CheckedModules) -> Vec<(&'static str, Modul
 /// `native`/`ported` membranes — still resolve to no surface here and are
 /// checked at load time, where the full package graph is in view.
 fn import_visibility(
-    root: &Path,
+    project_package: &str,
     modules: &CheckedModules,
     stdlib: &[(&'static str, Module)],
+    native_origins: &BTreeSet<String>,
     diags: &mut Vec<Diagnostic>,
 ) {
     let surfaces: BTreeMap<&str, ModuleSurface> = modules
@@ -259,28 +1096,18 @@ fn import_visibility(
     // entry here is a module the loader would really bind.
     let stdlib: BTreeMap<&str, ModuleSurface> = stdlib
         .iter()
-        .map(|(stem, module)| (*stem, visibility::surface(module)))
-        .collect();
-    let project_package = root
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("app")
-        .replace('-', "_");
-    // A module grouped into a subfolder keeps its folder-qualified id but stays
-    // importable by its bare stem when that stem is unambiguous (D80).
-    let mut candidates = BTreeMap::<&str, Vec<&str>>::new();
-    for name in surfaces.keys().filter(|name| name.contains('.')) {
-        if let Some(stem) = name.rsplit('.').next() {
-            candidates.entry(stem).or_default().push(name);
-        }
-    }
-    let short_aliases: BTreeMap<&str, &str> = candidates
-        .into_iter()
-        .filter_map(|(stem, found)| match found.as_slice() {
-            [only] if !surfaces.contains_key(stem) => Some((stem, *only)),
-            _ => None,
+        .map(|(stem, module)| {
+            (
+                *stem,
+                if native_origins.contains(*stem) {
+                    visibility::embedded_surface(stem, module)
+                } else {
+                    visibility::surface(module)
+                },
+            )
         })
         .collect();
+    let short_aliases = short_aliases(&surfaces);
 
     let mut graph = visibility::ImportGraph::new();
     for (name, file, src, module) in modules {
@@ -364,41 +1191,50 @@ fn import_visibility(
     ));
 }
 
+/// A module grouped into a subfolder keeps its folder-qualified id but stays
+/// importable by its bare stem when that stem is unambiguous (D80).
+fn short_aliases<'a, V>(modules: &BTreeMap<&'a str, V>) -> BTreeMap<&'a str, &'a str> {
+    let mut candidates = BTreeMap::<&str, Vec<&str>>::new();
+    for name in modules.keys().filter(|name| name.contains('.')) {
+        if let Some(stem) = name.rsplit('.').next() {
+            candidates.entry(stem).or_default().push(name);
+        }
+    }
+    candidates
+        .into_iter()
+        .filter_map(|(stem, found)| match found.as_slice() {
+            [only] if !modules.contains_key(stem) => Some((stem, *only)),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Resolve an import path to a module of this project, or `None` when it names
 /// something outside it.
-fn resolve_module<'a>(
+fn resolve_module<'a, V>(
     path: &[String],
     project_package: &str,
-    surfaces: &BTreeMap<&'a str, ModuleSurface>,
+    surfaces: &BTreeMap<&'a str, V>,
     short_aliases: &BTreeMap<&'a str, &'a str>,
 ) -> Option<&'a str> {
-    // The package name is the import root, so `pkg.a.b` and `a.b` are the same
-    // module (§5.18).
-    let qualified = match path.split_first() {
-        Some((head, rest)) if head == project_package => rest.join("."),
-        _ => path.join("."),
-    };
+    let identity = crate::loader::import_key(path, project_package);
+    if crate::visibility::stdlib_stem(path).is_none() {
+        if let Some(target) = short_aliases.get(identity.as_ref()) {
+            return Some(*target);
+        }
+    }
     surfaces
-        .get_key_value(qualified.as_str())
+        .get_key_value(identity.as_ref())
         .map(|(name, _)| *name)
-        .or_else(|| short_aliases.get(qualified.as_str()).copied())
-        .or_else(|| {
-            let leaf = path.last()?.as_str();
-            surfaces.get_key_value(leaf).map(|(name, _)| *name)
-        })
 }
 
 /// The module an import path names, paired with the public surface `check`
-/// holds it to: a module of this project, or — for an explicit `std.<stem>`
-/// path — the embedded stdlib module the loader would bind.
+/// holds it to: a module of this project, or an admitted embedded stdlib module.
 ///
 /// Project modules are tried first, which is exactly §5.46's shadowing rule:
-/// `src/json.sema` wins over `std.json`. `std.…` is the only form that is
-/// unambiguous from here — `loader::import_source` resolves it before it
-/// consults the installed-package alias table, which `check` does not build.
-/// A *bare* stem is therefore left unresolved, as it always was: it may name
-/// an installed package that outranks the stdlib at load time, and guessing
-/// would trade this blind spot for a false positive.
+/// `src/json.sema` wins over `std.json`. Catalog entrypoints canonicalize installed
+/// aliases first and admit embedded-origin facts separately, so bare and qualified
+/// imports share the same provider without synthesizing native APIs for shadows.
 fn resolve_surface<'s>(
     path: &[String],
     project_package: &str,
@@ -410,7 +1246,10 @@ fn resolve_surface<'s>(
         return Some((name, &surfaces[name]));
     }
     stdlib
-        .get_key_value(visibility::stdlib_stem(path)?)
+        .get_key_value(
+            visibility::stdlib_stem(path)
+                .or_else(|| (path.len() == 1).then(|| path[0].as_str()))?,
+        )
         .map(|(stem, surface)| (*stem, surface))
 }
 
@@ -444,7 +1283,7 @@ fn namespace_members(
     };
     for decl in &module.decls {
         match &decl.kind {
-            DeclKind::Def(def) | DeclKind::Provide(def) => scan_fn(def, &live, &mut report),
+            DeclKind::Def(def) | DeclKind::Provide(def, _) => scan_fn(def, &live, &mut report),
             DeclKind::Agent(agent) => scan_fn(&agent.callable, &live, &mut report),
             DeclKind::Circuit(circuit) => scan_fn(&circuit.callable, &live, &mut report),
             DeclKind::Struct(decl) => {
@@ -964,10 +1803,7 @@ fn supervise_config(statement: &Stmt) -> bool {
     matches!(
         &statement.kind,
         StmtKind::Directive { name, .. }
-            if matches!(
-                name,
-                Directive::Restart | Directive::Fallback | Directive::Heal | Directive::OnError
-            )
+            if matches!(name, Directive::Restart | Directive::Fallback | Directive::Heal)
     )
 }
 
@@ -1011,8 +1847,8 @@ impl Grade {
 }
 
 fn manifest_grade(root: &Path) -> Result<Grade, String> {
-    let config = crate::config::Config::load(root)?;
-    let Some(value) = config.values.get("assurance.default") else {
+    let values = crate::config::static_values(root)?;
+    let Some(value) = values.get("assurance.default") else {
         return Ok(Grade::Bronze);
     };
     Grade::parse(value).ok_or_else(|| {
@@ -1063,183 +1899,6 @@ fn function_grade(def: &FnDef, floor: Grade) -> Grade {
             Grade::parse(value)
         })
         .fold(floor, Grade::max)
-}
-
-/// Warn on directive-shaped statements in an executable body that no runtime
-/// handler recognizes — surfacing the permissive parser's silent-no-op footgun
-/// (§5.9). Every body the interpreter actually executes is walked: `def`,
-/// `provide` (a `def` under another head), `agent`, `circuit`, and `test`.
-/// A `test` body is executed by `sema check`/`assure`, so an inert directive
-/// there is a *silently unverified claim* — `assert x == y` parses, journals a
-/// directive, and asserts nothing. Suite bodies (policy/container/collector/
-/// monitor/template/…) are declarative config, not executed statement streams,
-/// and stay out.
-fn unrecognized_directives(file: &str, src: &str, module: &Module, diags: &mut Vec<Diagnostic>) {
-    for decl in &module.decls {
-        match &decl.kind {
-            DeclKind::Def(def) | DeclKind::Provide(def) => {
-                check_dir_block(&def.body, file, src, DirCtx::Plain, diags)
-            }
-            DeclKind::Agent(agent) => {
-                check_dir_block(&agent.callable.body, file, src, DirCtx::Plain, diags)
-            }
-            DeclKind::Circuit(circuit) => {
-                check_dir_block(&circuit.callable.body, file, src, DirCtx::Plain, diags)
-            }
-            DeclKind::Test { body, .. } => check_dir_block(body, file, src, DirCtx::Plain, diags),
-            _ => {}
-        }
-    }
-}
-
-/// The enclosing directive while walking a body. A parent-consumed clause is
-/// only effective under the construct that reads it: `var`/`constraint` under
-/// `solve:`, the recovery clauses under `supervise:`/`heal:`. Standing alone in
-/// a def body they parse, check clean, and do nothing.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum DirCtx {
-    Plain,
-    Solve,
-    Supervise,
-    Heal,
-}
-
-impl DirCtx {
-    fn in_heal(self) -> bool {
-        self == DirCtx::Heal
-    }
-
-    /// The context a parent-consumed clause requires, when it has exactly one.
-    /// Clauses read by several constructs (`budget`, `use`, `repair`,
-    /// `differential`, `on`, `handle`) are deliberately absent.
-    fn required_for(name: &Directive) -> Option<&'static str> {
-        match name {
-            Directive::Var | Directive::Constraint => Some("solve:"),
-            Directive::Restart | Directive::Fallback => Some("supervise:"),
-            Directive::Heal => Some("supervise:"),
-            _ => None,
-        }
-    }
-
-    fn satisfies(self, requirement: &str) -> bool {
-        match requirement {
-            "solve:" => self == DirCtx::Solve,
-            "supervise:" => matches!(self, DirCtx::Supervise | DirCtx::Heal),
-            _ => true,
-        }
-    }
-}
-
-fn check_dir_block(
-    block: &[Stmt],
-    file: &str,
-    src: &str,
-    ctx: DirCtx,
-    diags: &mut Vec<Diagnostic>,
-) {
-    for stmt in block {
-        check_dir_stmt(stmt, file, src, ctx, diags);
-    }
-}
-
-fn check_dir_stmt(stmt: &Stmt, file: &str, src: &str, ctx: DirCtx, diags: &mut Vec<Diagnostic>) {
-    match &stmt.kind {
-        StmtKind::Directive {
-            name, kwargs, body, ..
-        } => {
-            // `Directive::in_def_body` is the one definition of what may legally
-            // appear here; anything else parses into an inert directive with no
-            // runtime effect, which is the §5.9 silent-no-op footgun.
-            if !name.in_def_body() {
-                diags.push(Diagnostic::warn(
-                    file,
-                    src,
-                    stmt.span,
-                    format!("unrecognized statement `{name}` — parsed but ignored at runtime (no effect); likely a typo or a misplaced clause"),
-                ));
-            } else if let Some(requirement) = DirCtx::required_for(name) {
-                // Classified `Clause`: effective only under the construct that
-                // reads it. Alone in a def body the runtime just journals it.
-                if !ctx.satisfies(requirement) {
-                    diags.push(Diagnostic::warn(
-                        file,
-                        src,
-                        stmt.span,
-                        format!("`{name}` is a `{requirement}` clause — outside that block it is parsed but ignored at runtime (no effect)"),
-                    ));
-                }
-            }
-            // Honesty warnings for accepted-but-partial clauses (§5.11):
-            // `rollout` has semantics (journaled stages) only inside `heal:`;
-            // `restart window=` and `heal window=`/`scope=` are recorded in
-            // the journal but not enforced yet. `heal budget=` IS enforced.
-            match name {
-                Directive::Rollout if !ctx.in_heal() => diags.push(Diagnostic::warn(
-                    file,
-                    src,
-                    stmt.span,
-                    "`rollout` stages are recorded only inside a `heal:` block; here it is parsed but ignored — move it under `heal:`".to_string(),
-                )),
-                Directive::Restart if kwargs.iter().any(|(k, _)| k == "window") => {
-                    diags.push(Diagnostic::warn(
-                        file,
-                        src,
-                        stmt.span,
-                        "`restart window=` is recorded in the journal but not enforced yet (§5.11 target); only `limit=` bounds the retries".to_string(),
-                    ))
-                }
-                Directive::Heal => {
-                    for key in ["window", "scope"] {
-                        if kwargs.iter().any(|(k, _)| k == key) {
-                            diags.push(Diagnostic::warn(
-                                file,
-                                src,
-                                stmt.span,
-                                format!("`heal {key}=` is recorded in the journal but not enforced yet (§5.11 target); `budget=` is enforced"),
-                            ));
-                        }
-                    }
-                }
-                _ => {}
-            }
-            if let Some(b) = body {
-                let inner = match name {
-                    Directive::Heal => DirCtx::Heal,
-                    Directive::Supervise => DirCtx::Supervise,
-                    Directive::Solve => DirCtx::Solve,
-                    _ => ctx,
-                };
-                check_dir_block(b, file, src, inner, diags);
-            }
-        }
-        StmtKind::If { arms, else_ } => {
-            for (_, b) in arms {
-                check_dir_block(b, file, src, ctx, diags);
-            }
-            if let Some(b) = else_ {
-                check_dir_block(b, file, src, ctx, diags);
-            }
-        }
-        StmtKind::While { body, .. }
-        | StmtKind::LoopUntil { body, .. }
-        | StmtKind::For { body, .. }
-        | StmtKind::With { body, .. } => check_dir_block(body, file, src, ctx, diags),
-        StmtKind::Match { arms, .. } => {
-            for arm in arms {
-                check_dir_block(&arm.body, file, src, ctx, diags);
-            }
-        }
-        StmtKind::Expect { body, excepts, .. } => {
-            check_dir_block(body, file, src, ctx, diags);
-            for ex in excepts {
-                check_dir_block(&ex.body, file, src, ctx, diags);
-            }
-        }
-        // A nested callable runs on its own, so it does not inherit the
-        // enclosing `solve:`/`supervise:` — a `var` in here is unowned.
-        StmtKind::Def(f) => check_dir_block(&f.body, file, src, DirCtx::Plain, diags),
-        _ => {}
-    }
 }
 
 /// §3.6: which callables still owe a human-written `!{...}` row.
@@ -1328,69 +1987,59 @@ fn effect_rows(
     }
 }
 
-/// §3.1: the return-type rules a single module can decide on its own.
+/// Effect-row entries that misname built-in capabilities, as judged by the one
+/// effect vocabulary (`effects::classify`).
 ///
-/// A `def` that omits `-> T` has its return type inferred from its body, which
-/// is a whole-project job and lives in `crate::typecheck`. Two of the rules
-/// need nothing but this module, though — an exported name has no body worth
-/// reading because the annotation is the contract, and a generator's return
-/// type is not what its body yields — so they are reported here for the
-/// single-file view, which runs no type checking at all. `check_project` takes
-/// every return-type diagnostic from the type checker instead, so nothing is
-/// reported twice.
-fn exported_return_types(file: &str, src: &str, module: &Module, diags: &mut Vec<Diagnostic>) {
-    use crate::return_inference::{classify, required_message, Inferability};
-
-    let surface = visibility::surface(module);
-    for decl in &module.decls {
-        let DeclKind::Def(def) = &decl.kind else {
-            continue;
-        };
-        if def.ret.is_some() {
-            continue;
-        }
-        if let Inferability::Required(reason) = classify(def, surface.public.contains(&def.name)) {
-            diags.push(Diagnostic::new(
-                file,
-                src,
-                def.span,
-                required_message(&def.name, reason),
-            ));
-        }
-    }
-}
-
-/// Warn on effect-row entries that look like typos of built-in capabilities, as
-/// judged by the one effect vocabulary (`effects::classify`): an unknown
-/// namespace one edit away from a built-in, an unknown operation on a built-in
-/// namespace, or an operation on a namespace that has none. Genuinely custom
-/// capabilities (distinct names, e.g. `mysql.query`) pass silently — the row
-/// vocabulary is open by design (§3.6 "Custom capabilities"), so this check only
-/// catches near-misses that would become silently-inert custom markers.
+/// An unknown operation on a built-in namespace (`fs.raed`) and an operation on
+/// a namespace that has none (`random.sample`) are errors: the built-in
+/// namespaces are closed, so such an entry is authority nothing will ever
+/// check. An unknown namespace one edit from a built-in (`fss.read`) stays a
+/// warning — custom namespaces are open by design (§3.6 "Custom capabilities",
+/// D71), so a near-miss may be deliberate; distinct custom names pass silently.
 fn effect_row_typos(file: &str, src: &str, module: &Module, diags: &mut Vec<Diagnostic>) {
     for (def, _) in crate::visibility::callables(module) {
         // Only a spelled-out row can carry a typo: an omitted row names nothing
         // and the wildcard names everything, neither by a misspellable path.
         for effect in def.effects.effects() {
             let path = effect.path.join(".");
-            let message = match effects::classify(&path) {
-                RowVerdict::Accepted => continue,
-                RowVerdict::UnknownOp { ns, canonical } => format!(
-                    "effect `{path}` in `{}()` names an unknown operation on the built-in namespace `{ns}` (canonical: {}) — nothing checks this authority; likely a typo",
-                    def.name,
-                    canonical.join(", ")
-                ),
-                RowVerdict::AtomicWithOp { ns } => format!(
-                    "effect `{path}` in `{}()` qualifies the built-in namespace `{ns}`, which authorises no operations — nothing checks this authority; write `!{{{ns}}}`",
-                    def.name
-                ),
-                RowVerdict::NamespaceTypo { builtin } => format!(
-                    "effect namespace `{}` in `{}()` is one edit away from the built-in `{builtin}` — likely a typo (custom capability names are allowed; pick a distinct name to silence this)",
-                    effect.path.first().map(String::as_str).unwrap_or(""),
-                    def.name
-                ),
-            };
-            diags.push(Diagnostic::warn(file, src, effect.span, message));
+            match effects::classify(&path) {
+                RowVerdict::Accepted => {}
+                RowVerdict::UnknownOp { ns, canonical } => {
+                    let op = effect.path.get(1).map(String::as_str).unwrap_or("");
+                    let hint = crate::resolve::did_you_mean(op, canonical.iter().copied())
+                        .map(|best| format!("; did you mean `{ns}.{best}`?"))
+                        .unwrap_or_default();
+                    diags.push(Diagnostic::new(
+                        file,
+                        src,
+                        effect.span,
+                        format!(
+                            "effect `{path}` in `{}()` names an unknown operation on the built-in namespace `{ns}` (canonical: {}){hint}",
+                            def.name,
+                            canonical.join(", ")
+                        ),
+                    ));
+                }
+                RowVerdict::AtomicWithOp { ns } => diags.push(Diagnostic::new(
+                    file,
+                    src,
+                    effect.span,
+                    format!(
+                        "effect `{path}` in `{}()` qualifies the built-in namespace `{ns}`, which authorises no operations; write `!{{{ns}}}`",
+                        def.name
+                    ),
+                )),
+                RowVerdict::NamespaceTypo { builtin } => diags.push(Diagnostic::warn(
+                    file,
+                    src,
+                    effect.span,
+                    format!(
+                        "effect namespace `{}` in `{}()` is one edit away from the built-in `{builtin}` — likely a typo (custom capability names are allowed; pick a distinct name to silence this)",
+                        effect.path.first().map(String::as_str).unwrap_or(""),
+                        def.name
+                    ),
+                )),
+            }
         }
     }
 }
@@ -1468,7 +2117,7 @@ fn decorator_contracts(file: &str, src: &str, module: &Module, diags: &mut Vec<D
                     );
                 }
             },
-            DeclKind::Def(def) | DeclKind::Provide(def) => {
+            DeclKind::Def(def) | DeclKind::Provide(def, _) => {
                 valid.insert(def.name.clone());
                 declared.insert(def.name.clone());
             }
@@ -1588,7 +2237,7 @@ fn decorator_contracts(file: &str, src: &str, module: &Module, diags: &mut Vec<D
 fn visit_decorated_defs(module: &Module, visit: &mut impl FnMut(&FnDef, bool)) {
     for decl in &module.decls {
         match &decl.kind {
-            DeclKind::Def(def) | DeclKind::Provide(def) => {
+            DeclKind::Def(def) | DeclKind::Provide(def, _) => {
                 visit(def, true);
                 visit_decorated_block(&def.body, visit);
             }
@@ -1755,7 +2404,7 @@ fn decl_name_span(decl: &Decl) -> Option<(String, Span)> {
         DeclKind::Def(d) => d.name.clone(),
         DeclKind::Agent(a) => a.callable.name.clone(),
         DeclKind::Circuit(c) => c.callable.name.clone(),
-        DeclKind::Provide(d) => d.name.clone(),
+        DeclKind::Provide(d, _) => d.name.clone(),
         DeclKind::Struct(s) => s.name.clone(),
         DeclKind::Enum(e) => e.name.clone(),
         DeclKind::Trait(t) => t.name.clone(),
@@ -2089,18 +2738,11 @@ fn bound_names(
 /// Agent/circuit-specific static guarantees. Authority is derived for agents,
 /// so author-written rows are rejected; bounded recursion is mandatory at
 /// silver/gold wherever a circuit can spawn dynamic children.
-fn agentic_declarations(
-    file: &str,
-    src: &str,
-    module: &Module,
-    base_grade: Grade,
-    diags: &mut Vec<Diagnostic>,
-) {
+fn agentic_declarations(file: &str, src: &str, module: &Module, diags: &mut Vec<Diagnostic>) {
     for decl in &module.decls {
         match &decl.kind {
             DeclKind::Agent(agent) => {
                 let def = &agent.callable;
-                let grade = function_grade(def, base_grade);
                 if def.params.iter().any(|p| p.ty.is_none()) || def.ret.is_none() {
                     diags.push(Diagnostic::new(
                         file,
@@ -2123,18 +2765,6 @@ fn agentic_declarations(
                 if def.effects.is_declared() {
                     diags.push(Diagnostic::new(file, src, def.span, format!("agent `{}` effects are derived from its model, tools, and delegation pool; remove the authored effect row", def.name)));
                 }
-                if grade.requires_explicit_rows() && !has_budget(def, "model_calls") {
-                    diags.push(Diagnostic::new(
-                        file,
-                        src,
-                        def.span,
-                        format!(
-                            "agent `{}` needs an explicit `budget model_calls=...` at assure {}",
-                            def.name,
-                            grade.label()
-                        ),
-                    ));
-                }
                 for stmt in &def.body {
                     match &stmt.kind {
                         StmtKind::Sem { .. }
@@ -2149,7 +2779,6 @@ fn agentic_declarations(
             }
             DeclKind::Circuit(circuit) => {
                 let def = &circuit.callable;
-                let grade = function_grade(def, base_grade);
                 if def.params.iter().any(|p| p.ty.is_none()) || def.ret.is_none() {
                     diags.push(Diagnostic::new(
                         file,
@@ -2161,45 +2790,24 @@ fn agentic_declarations(
                         ),
                     ));
                 }
-                if def.by.is_some() {
+                // Spawning is detected from the AST (a `spawn` expression in
+                // the body), never from source text — a comment cannot trip it.
+                let spawns = crate::budget::body_spawns(&def.body);
+                let declares_spawn = def
+                    .effects
+                    .effects()
+                    .iter()
+                    .any(|e| e.path.join(".") == "agent.spawn");
+                if spawns && !declares_spawn {
                     diags.push(Diagnostic::new(
                         file,
                         src,
                         def.span,
                         format!(
-                            "circuit `{}` cannot bind a model with `by`; call agents from its body",
+                            "circuit `{}` spawns agents but does not declare `agent.spawn`",
                             def.name
                         ),
                     ));
-                }
-                let text = src
-                    .get(def.span.start as usize..def.span.end as usize)
-                    .unwrap_or("");
-                let dynamic = text.contains("spawn ") || text.contains("Agent.build(");
-                if dynamic {
-                    let declares_spawn = def
-                        .effects
-                        .effects()
-                        .iter()
-                        .any(|e| e.path.join(".") == "agent.spawn");
-                    if !declares_spawn {
-                        diags.push(Diagnostic::new(
-                            file,
-                            src,
-                            def.span,
-                            format!(
-                                "circuit `{}` spawns agents but does not declare `agent.spawn`",
-                                def.name
-                            ),
-                        ));
-                    }
-                    if grade.requires_explicit_rows() {
-                        for key in ["agents", "spawn_depth"] {
-                            if !has_budget(def, key) {
-                                diags.push(Diagnostic::new(file, src, def.span, format!("dynamically spawning circuit `{}` needs `budget {key}=...` at assure {}", def.name, grade.label())));
-                            }
-                        }
-                    }
                 }
             }
             _ => {}
@@ -2207,13 +2815,84 @@ fn agentic_declarations(
     }
 }
 
-fn has_budget(def: &FnDef, key: &str) -> bool {
-    def.body.iter().any(|stmt| {
-        matches!(&stmt.kind,
-            StmtKind::Directive { name, kwargs, .. }
-                if name == &Directive::Budget && kwargs.iter().any(|(name, _)| name == key)
-        )
-    })
+/// §5.54: at `assure silver`+ an `agent`/`circuit` must cap every budget
+/// dimension its derived row can consume — `model_calls` when it can invoke a
+/// model, `agent_calls` when it (transitively) invokes agents, `spawn_depth`
+/// when it (transitively) spawns — and is never asked for a cap it cannot
+/// consume.
+fn budget_requirements(
+    package: &str,
+    modules: &CheckedModules,
+    grades: &[Grade],
+    effects: &crate::effect_infer::EffectSummary,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let view: Vec<(&str, &Module)> = modules
+        .iter()
+        .map(|(name, _, _, module)| (name.as_str(), module))
+        .collect();
+    let consumption = crate::budget::consumption(&view, package);
+    for (index, ((module_name, file, src, module), base_grade)) in
+        modules.iter().zip(grades).enumerate()
+    {
+        for decl in &module.decls {
+            let (def, kind) = match &decl.kind {
+                DeclKind::Agent(agent) => (&agent.callable, "agent"),
+                DeclKind::Circuit(circuit) => (&circuit.callable, "circuit"),
+                _ => continue,
+            };
+            let grade = function_grade(def, *base_grade);
+            if !grade.requires_explicit_rows() {
+                continue;
+            }
+            let mut consumes = consumption
+                .get(&(module_name.clone(), def.name.clone()))
+                .copied()
+                .unwrap_or_default();
+            consumes.spawns |= matches!(
+                effects.row(index, def.span),
+                Some(crate::effect_infer::InferredRow::Row(row)) if row.contains("agent.spawn")
+            );
+            let invokes_model = kind == "agent"
+                || def
+                    .effects
+                    .effects()
+                    .iter()
+                    .any(|e| e.path.join(".") == "model.invoke")
+                || matches!(
+                    effects.row(index, def.span),
+                    Some(crate::effect_infer::InferredRow::Row(row)) if row.contains("model.invoke")
+                )
+                || consumes.agents;
+            let declared: BTreeSet<String> = crate::budget::budget_clauses(&def.body)
+                .flat_map(|stmt| match &stmt.kind {
+                    StmtKind::Directive { kwargs, .. } => kwargs
+                        .iter()
+                        .map(|(key, _)| key.clone())
+                        .collect::<Vec<_>>(),
+                    _ => Vec::new(),
+                })
+                .collect();
+            for (needed, key, why) in [
+                (invokes_model, "model_calls", "it can invoke a model"),
+                (consumes.agents, "agent_calls", "it can invoke agents"),
+                (consumes.spawns, "spawn_depth", "it can spawn tasks"),
+            ] {
+                if needed && !declared.contains(key) {
+                    diags.push(Diagnostic::new(
+                        file,
+                        src,
+                        def.span,
+                        format!(
+                            "{kind} `{}` needs `budget {key}=...` at assure {} because {why} (§5.54 Budgets)",
+                            def.name,
+                            grade.label()
+                        ),
+                    ));
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2341,114 +3020,137 @@ mod tests {
             .any(|diagnostic| diagnostic.message.contains("example claims")));
     }
 
-    #[test]
-    fn solve_block_clauses_are_recognized_directives() {
-        // `var`/`constraint` execute inside `solve:` (tests/solver.rs); the
-        // silent-no-op lint must not flag proven-live solver syntax.
-        let source = "def pick() -> int !{}:\n    solve:\n        var x in 1..5\n        constraint x > 3\n    return x\n";
-        assert!(!diagnostics(source)
+    fn messages(source: &str) -> Vec<String> {
+        diagnostics(source)
             .iter()
-            .any(|diagnostic| diagnostic.message.contains("unrecognized")));
+            .filter(|d| d.severity == Severity::Error)
+            .map(|d| d.message.clone())
+            .collect()
     }
 
     #[test]
-    fn inert_supervise_vocabulary_is_flagged_loudly() {
-        // `lane`/`enter` have no runtime semantics inside def bodies (the
-        // runtime journals them as generic directives); accepting them
-        // silently was itself the no-op footgun. `lane` stays legal in
-        // `worker` profiles, whose suite bodies this lint never walks.
+    fn solve_block_clauses_are_read_inside_solve_only() {
+        // `var`/`constraint` execute inside `solve:` (tests/solver.rs): no
+        // clause error there; outside `solve:` nothing reads them.
+        let source = "def pick() -> int !{}:\n    solve:\n        var x in 1..5\n        constraint x > 3\n    return x\n";
+        let errors = messages(source);
+        assert!(
+            !errors.iter().any(|m| m.contains("`solve:` clause")),
+            "{errors:?}"
+        );
+        let stray = "def pick() -> int !{}:\n    constraint 1 > 0\n    return 1\n";
+        assert!(
+            messages(stray)
+                .iter()
+                .any(|m| m.contains("`constraint` is a `solve:` clause")),
+            "{:?}",
+            messages(stray)
+        );
+    }
+
+    #[test]
+    fn inert_supervise_vocabulary_is_an_error() {
+        // `lane`/`enter` have no runtime semantics in a supervise body
+        // (D128): they are unknown statements, rejected as errors (D152).
         let source = "def robust(x: int) -> int !{}:\n    supervise cycle:\n        restart limit=2\n        lane best_effort\n        enter recovery\n        fallback 0\n        return x\n    return 0\n";
-        let messages: Vec<String> = diagnostics(source)
-            .iter()
-            .map(|d| d.message.clone())
-            .collect();
+        let errors = messages(source);
         for inert in ["`lane`", "`enter`"] {
             assert!(
-                messages
+                errors
                     .iter()
-                    .any(|m| m.contains("unrecognized") && m.contains(inert)),
-                "{inert} must be flagged: {messages:?}"
+                    .any(|m| m.contains("unknown statement") && m.contains(inert)),
+                "{inert} must be an error: {errors:?}"
             );
         }
     }
 
     #[test]
-    fn inert_directives_inside_test_bodies_are_flagged() {
+    fn inert_directives_inside_test_bodies_are_errors() {
         // A `test` body is executed, so an inert directive there is a silently
-        // unverified claim: `assert x == y` parses as a generic directive,
-        // journals a name, and asserts nothing. `ensure` is the real construct.
+        // unverified claim: `verify x == y` would assert nothing. It is an
+        // error; `ensure` is the real construct.
         let source =
-            "def one() -> int !{}:\n    return 1\n\ntest \"one is one\":\n    assert one() == 1\n";
-        let messages: Vec<String> = diagnostics(source)
-            .iter()
-            .map(|d| d.message.clone())
-            .collect();
+            "def one() -> int !{}:\n    return 1\n\ntest \"one is one\":\n    verify one() == 1\n";
+        let errors = messages(source);
         assert!(
-            messages
+            errors
                 .iter()
-                .any(|m| m.contains("unrecognized") && m.contains("`assert`")),
-            "an inert `assert` in a test body must be flagged: {messages:?}"
+                .any(|m| m.contains("unknown statement `verify`")),
+            "an inert `verify` in a test body must be an error: {errors:?}"
         );
-        // The real construct stays clean.
         let fixed =
             "def one() -> int !{}:\n    return 1\n\ntest \"one is one\":\n    ensure one() == 1\n";
-        assert!(
-            !diagnostics(fixed)
-                .iter()
-                .any(|d| d.message.contains("unrecognized")),
-            "`ensure` in a test body must not warn"
-        );
+        assert!(messages(fixed).is_empty(), "{:?}", messages(fixed));
     }
 
     #[test]
-    fn partial_supervise_clauses_warn_recorded_not_enforced() {
-        let source = "def robust(x: int) -> int !{}:\n    supervise cycle:\n        restart limit=2, window=\"30s\"\n        rollout shadow -> canary -> full\n        heal budget=1, window=\"1h\", scope=patch:\n            require true\n            rollout shadow -> full\n        fallback 0\n        return x\n    return 0\n";
-        let messages: Vec<String> = diagnostics(source)
-            .iter()
-            .map(|d| d.message.clone())
-            .collect();
-        assert!(messages
-            .iter()
-            .any(|m| m.contains("`restart window=` is recorded")));
-        assert!(messages
-            .iter()
-            .any(|m| m.contains("`heal window=` is recorded")));
-        assert!(messages
-            .iter()
-            .any(|m| m.contains("`heal scope=` is recorded")));
-        // rollout OUTSIDE heal is ignored — flagged; INSIDE heal it is
-        // recorded semantics and stays clean.
-        assert_eq!(
-            messages
+    fn unenforced_supervise_clauses_are_errors() {
+        let source = "def robust(x: int) -> int !{}:\n    supervise cycle:\n        restart limit=2, window=30s\n        rollout shadow -> canary -> full\n        heal attempts=1, window=1h, scope=patch:\n            require true\n            rollout shadow -> full\n        fallback 0\n        return x\n    return 0\n";
+        let errors = messages(source);
+        // `window=` and `attempts=` are enforced — no error targets them.
+        assert!(
+            !errors.iter().any(|m| m.starts_with("`restart window=")
+                || m.starts_with("`heal window=")
+                || m.starts_with("`heal attempts=")),
+            "{errors:?}"
+        );
+        assert!(
+            errors
                 .iter()
-                .filter(|m| m.contains("`rollout` stages are recorded only inside"))
+                .any(|m| m.contains("`heal scope=` is not implemented")),
+            "{errors:?}"
+        );
+        // rollout OUTSIDE heal is unread — an error; INSIDE heal it is read.
+        assert_eq!(
+            errors
+                .iter()
+                .filter(|m| m.contains("`rollout` stages are read only inside"))
                 .count(),
             1,
-            "exactly the supervise-level rollout must warn: {messages:?}"
+            "exactly the supervise-level rollout is an error: {errors:?}"
         );
-        // budget= is enforced — no warning may target it.
-        assert!(!messages
-            .iter()
-            .any(|m| m.contains("`heal budget=` is recorded")));
     }
 
     #[test]
-    fn effect_row_typos_warn_but_custom_capabilities_pass() {
-        // Near-miss namespace: one edit from a built-in.
+    fn unknown_builtin_ops_are_errors_while_namespace_near_misses_warn() {
+        // Near-miss namespace: one edit from a built-in. Custom namespaces are
+        // open (D71), so this stays a warning.
         let typo_ns = "def f() -> int !{fss.read}:\n    return 1\n";
-        assert!(diagnostics(typo_ns)
+        let found = diagnostics(typo_ns);
+        let near_miss = found
             .iter()
-            .any(|d| d.message.contains("one edit away from the built-in `fs`")));
-        // Unknown op on a built-in namespace.
+            .find(|d| d.message.contains("one edit away from the built-in `fs`"))
+            .expect("namespace near-miss is reported");
+        assert_eq!(near_miss.severity, Severity::Warning);
+        // Unknown op on a built-in namespace: the built-in namespaces are
+        // closed, so this is authority nothing checks — an error, with a fix.
         let typo_op = "def f() -> int !{fs.raed}:\n    return 1\n";
-        assert!(diagnostics(typo_op).iter().any(|d| d
-            .message
-            .contains("unknown operation on the built-in namespace `fs`")));
-        // A genuinely custom capability is a feature — silent.
-        let custom = "def q() -> int !{mysql.query}:\n    return 7\n\ndef main() -> None !{mysql.query}:\n    print(q())\n";
-        assert!(!diagnostics(custom)
+        let found = diagnostics(typo_op);
+        let unknown = found
             .iter()
-            .any(|d| d.message.contains("typo") || d.message.contains("edit away")));
+            .find(|d| {
+                d.message
+                    .contains("unknown operation on the built-in namespace `fs`")
+            })
+            .expect("unknown built-in op is reported");
+        assert_eq!(unknown.severity, Severity::Error);
+        assert!(
+            unknown.message.contains("did you mean `fs.read`?"),
+            "{}",
+            unknown.message
+        );
+        let atomic = diagnostics("def f() -> int !{random.sample}:\n    return 1\n");
+        assert!(atomic.iter().any(
+            |d| d.severity == Severity::Error && d.message.contains("authorises no operations")
+        ));
+        // A genuinely custom capability is a feature — silent.
+        let custom = "def q() -> int !{mysql.query}:\n    return 7\n\ndef main() -> None !{mysql.query, observe.record}:\n    print(q())\n";
+        let found = diagnostics(custom);
+        assert!(
+            found.is_empty(),
+            "{:?}",
+            found.iter().map(|d| &d.message).collect::<Vec<_>>()
+        );
     }
 
     #[test]
@@ -2466,6 +3168,210 @@ mod tests {
         assert!(
             complaints.is_empty(),
             "built-in effect rows must be clean: {complaints:?}"
+        );
+    }
+
+    fn errors(source: &str) -> Vec<String> {
+        diagnostics(source)
+            .into_iter()
+            .filter(|d| d.severity == Severity::Error)
+            .map(|d| d.message)
+            .collect()
+    }
+
+    fn assert_error(source: &str, needle: &str) {
+        let found = errors(source);
+        assert!(
+            found.iter().any(|m| m.contains(needle)),
+            "expected an error containing {needle:?}, got {found:?}"
+        );
+    }
+
+    fn assert_clean(source: &str) {
+        let found = errors(source);
+        assert!(found.is_empty(), "expected no errors, got {found:?}");
+    }
+
+    #[test]
+    fn undefined_names_are_errors_with_a_suggestion() {
+        assert_error(
+            "def f(count: int) -> int !{}:\n    return cuont + 1\n",
+            "undefined name `cuont` — did you mean `count`?",
+        );
+        assert_error(
+            "def f() -> int !{}:\n    return helpr(1)\n\ndef helper(x: int) -> int !{}:\n    return x\n",
+            "undefined name `helpr` — did you mean `helper`?",
+        );
+        assert_error(
+            "def f() -> float !{}:\n    return math.sqrt(2.0)\n",
+            "module `math` used without import — add `import math`",
+        );
+        assert_error(
+            "def f(xs: list[int]) -> None !{}:\n    append(xs, 1)\n",
+            "`append` is a method, not a free function",
+        );
+    }
+
+    #[test]
+    fn every_binding_form_resolves() {
+        // Params, locals, `mut`, loop/comprehension/lambda/match/with/except
+        // bindings, imports, module declarations, constructors, prelude
+        // builtins, native modules after `import`, and nested defs.
+        let source = "\
+import math
+from std.cache import memoize
+
+LIMIT = 3
+
+struct Point:
+    x: int
+
+enum Shape:
+    circle(r: float)
+    square
+
+def total(xs: list[int], scale: int) -> int !{}:
+    mut acc = 0
+    for x in xs:
+        acc = acc + x * scale
+    doubled = [y * 2 for y in xs if y < LIMIT]
+    inc = lambda v: v + 1
+    def nested(z: int) -> int:
+        return z + acc
+    match Shape.square:
+        case Shape.circle(r):
+            acc = acc + int(r)
+        case _:
+            acc = acc + nested(len(doubled))
+    expect parsed = Point(x=inc(1)):
+        acc = acc + parsed.x
+    except Error as err:
+        acc = acc + len(err.message)
+    return acc + int(math.sqrt(4.0)) + len(str(memoize))
+";
+        assert_clean(source);
+    }
+
+    #[test]
+    fn names_bound_inside_a_child_frame_do_not_leak() {
+        // A `match` arm runs in a child frame (`Interp` binds into
+        // `env.child()`), so a name it binds is gone after the match.
+        assert_error(
+            "def f(n: int) -> int !{}:\n    match n:\n        case 1:\n            label = 10\n        case _:\n            label = 20\n    return label\n",
+            "undefined name `label`",
+        );
+    }
+
+    #[test]
+    fn unknown_types_are_errors_and_known_ones_are_not() {
+        assert_error(
+            "struct Point:\n    x: int\n\ndef f(p: Pointt) -> int !{}:\n    return 1\n",
+            "unknown type `Pointt` — did you mean `Point`?",
+        );
+        assert_error(
+            "def f() -> Frobnicator !{}:\n    return 1\n",
+            "unknown type `Frobnicator`",
+        );
+        assert_clean(
+            "trait Shape:\n    def area(self) -> float\n    def same(self, other: Self) -> bool:\n        return true\n\n\
+def first[T](xs: list[T]) -> Option[T] !{}:\n    return None\n\n\
+def parse(raw: str) -> Result[int, ValueError] !{}:\n    return Ok(1)\n",
+        );
+    }
+
+    #[test]
+    fn attribute_typos_on_known_receivers_are_errors() {
+        let source = "struct Point:\n    x: int\n    y: int\n\n    def norm(self) -> int:\n        return self.x + self.y\n\n\
+def f(p: Point) -> int !{}:\n    return p.z + p.norm()\n";
+        assert_error(source, "struct `Point` has no field or method `z`");
+        assert_error(
+            "struct Point:\n    x: int\n\ndef f(p: Point) -> int !{}:\n    return p.xx\n",
+            "did you mean `x`?",
+        );
+        // Unknown/erased receivers and type-level access are left alone.
+        assert_clean(
+            "enum Color:\n    red\n    blue\n\ndef f(p: any, q) -> Color !{}:\n    w = p.anything + q.whatever\n    return Color.red\n",
+        );
+    }
+
+    #[test]
+    fn immutable_rebinding_is_an_error_with_a_mut_fix() {
+        assert_error(
+            "def f() -> int !{}:\n    i = 0\n    i = i + 1\n    return i\n",
+            "cannot rebind `i`: it was bound immutably on line 2",
+        );
+        assert_error(
+            "def f() -> int !{}:\n    i = 0\n    i = i + 1\n    return i\n",
+            "declare it `mut i = ...` there",
+        );
+        // Alternating branches inside a loop rebind across iterations.
+        assert_error(
+            "def f(n: int) -> int !{}:\n    for k in range(n):\n        if k > 1:\n            label = 1\n        else:\n            label = 2\n    return n\n",
+            "cannot rebind `label`",
+        );
+        // A module-level constant cannot be rebound from a function.
+        assert_error(
+            "LIMIT = 3\n\ndef f() -> int !{}:\n    LIMIT = 4\n    return LIMIT\n",
+            "cannot rebind `LIMIT`",
+        );
+        // What the runtime allows stays clean: `mut`, parameters, loop
+        // variables, a loop body re-running one statement, branches that
+        // each bind once, and a returning branch.
+        assert_clean(
+            "def f(n: int, xs: list[int]) -> int !{}:\n    mut total = 0\n    n = n + 1\n    for x in xs:\n        row = x * 2\n        total = total + row\n    if n > 3:\n        kind = 1\n    else:\n        kind = 2\n    if n > 10:\n        early = 1\n        return early\n    early = 2\n    return total + kind + early\n",
+        );
+    }
+
+    #[test]
+    fn augmented_assignment_requires_a_mut_binding() {
+        assert_error(
+            "def f() -> int !{}:\n    x = 1\n    x += 1\n    return x\n",
+            "cannot rebind `x`",
+        );
+        assert_clean(
+            "def f(xs: list[int]) -> int !{}:\n    mut x = 1\n    x += 2\n    x *= 3\n    x //= 2\n    x %= 7\n    x -= 1\n    xs[0] += 1\n    return x\n",
+        );
+    }
+
+    #[test]
+    fn print_in_an_explicitly_pure_body_is_an_error_but_inferred_rows_stay_open() {
+        assert_error(
+            "def f() -> int !{}:\n    print(\"hi\")\n    return 1\n",
+            "call to `print` requires undeclared effect(s) `observe.record`",
+        );
+        assert_clean("def f() -> int !{observe.record}:\n    print(\"hi\")\n    return 1\n");
+        // An omitted row is inferred; the demand surfaces at a pure caller.
+        let inferred = "def helper() -> int:\n    print(\"hi\")\n    return 1\n\ndef main() -> None !{}:\n    x = helper()\n";
+        let found = errors(inferred);
+        assert!(
+            found
+                .iter()
+                .any(|m| m
+                    .contains("call to `helper` requires undeclared effect(s) `observe.record`")),
+            "{found:?}"
+        );
+        assert!(
+            !found.iter().any(|m| m.contains("call to `print`")),
+            "{found:?}"
+        );
+    }
+
+    #[test]
+    fn assert_is_a_hard_error() {
+        assert_error(
+            "def f() -> int !{}:\n    assert 1 == 1\n    return 1\n",
+            sema_core::parser::ASSERT_REJECTED,
+        );
+    }
+
+    #[test]
+    fn a_single_file_runs_the_whole_pipeline() {
+        // The type checker and the effect-containment check used to be
+        // project-only; a file now gets exactly the same passes.
+        assert_error("def f() -> int !{}:\n    return \"text\"\n", "return");
+        assert_error(
+            "def g() -> int !{fs.read}:\n    return 1\n\ndef f() -> int !{}:\n    return g()\n",
+            "requires undeclared effect(s) `fs.read`",
         );
     }
 }

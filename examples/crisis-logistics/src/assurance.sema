@@ -1,0 +1,497 @@
+from crisis_logistics.dispatch import build_dispatch_plan, fixture_briefing, publish_fixture_briefing, public_update_path
+from crisis_logistics.domain import DispatchStatus, PublicBriefing, Severity
+from crisis_logistics.inputs import read_incidents, read_normalized_reports, read_resources, read_routes
+from crisis_logistics.main import run_fixture
+from crisis_logistics.supervision import merge_normalized_reports, persist_quarantine, run_coordination_cycle
+
+assure silver
+
+test "actual synthetic input produces capacity-reserved nonempty cycle and persisted accepted briefing":
+    run_receipt = run_fixture()
+    ensure run_receipt.profile == "fixture-offline"
+    ensure run_receipt.input_provenance.reports_sha256 == file_sha256("inbound/reports.json")
+    ensure run_receipt.input_provenance.resources_sha256 == file_sha256("config/resources.json")
+    ensure run_receipt.input_provenance.incidents_sha256 == file_sha256("state/incidents.json")
+    ensure run_receipt.input_provenance.routes_sha256 == file_sha256("config/route-risks.json")
+    ensure run_receipt.cycle.snapshot.reports_seen == 3
+    ensure run_receipt.cycle.snapshot.incidents_open == 3
+    ensure run_receipt.cycle.snapshot.assignments_open == 1
+    ensure not run_receipt.cycle.snapshot.degraded
+    ensure run_receipt.cycle.plan.generated_epoch_s == 1760000000
+    ensure [a.incident_id for a in run_receipt.cycle.plan.assignments] == ["incident-a"]
+    ensure [a.resource_id for a in run_receipt.cycle.plan.assignments] == ["ambulance-1"]
+    ensure run_receipt.cycle.plan.assignments[0].status == DispatchStatus.proposed
+    ensure run_receipt.cycle.plan.unfilled_incident_ids == ["incident-c", "incident-b"]
+    ensure run_receipt.cycle.incidents[0].severity == Severity.life_safety
+    ensure run_receipt.cycle.incidents[0].evidence_report_ids == ["prior-a", "r1", "r2"]
+    ensure run_receipt.cycle.incidents[0].opened_epoch_s == 1759999900
+    ensure run_receipt.cycle.incidents[0].updated_epoch_s == 1760000000
+    ensure run_receipt.publication.status == "accepted"
+    persisted = json.read("state/last-cycle.json")
+    ensure persisted["profile"] == "fixture-offline"
+    ensure persisted["input_provenance"]["reports_sha256"] == run_receipt.input_provenance.reports_sha256
+    ensure persisted["input_provenance"]["resources_sha256"] == run_receipt.input_provenance.resources_sha256
+    ensure persisted["input_provenance"]["incidents_sha256"] == run_receipt.input_provenance.incidents_sha256
+    ensure persisted["input_provenance"]["routes_sha256"] == run_receipt.input_provenance.routes_sha256
+    ensure persisted["snapshot"]["reports_seen"] == 3
+    ensure len(persisted["incidents"]) == 3
+    ensure persisted["plan"]["unfilled_incident_ids"] == ["incident-c", "incident-b"]
+    ensure persisted["plan"]["assignments"][0]["resource_id"] == "ambulance-1"
+    ensure persisted["publication"]["status"] == "accepted"
+    briefing = json.read(run_receipt.publication.path)
+    ensure sorted(briefing["source_incident_ids"]) == ["incident-a", "incident-b", "incident-c"]
+    ensure briefing["safe_actions"] == ["Follow official local safety instructions; do not approach affected areas."]
+
+test "actual changed resource file changes admitted capacity and competing decisions":
+    rows = read_normalized_reports("inbound/reports.json", 1760000000)
+    prior = read_incidents("state/incidents.json")
+    incidents = merge_normalized_reports(rows, prior, 1760000000)
+    routes = read_routes("config/route-risks.json")
+    raw = json.read("config/resources.json")
+    fs.write_text("state/test-resources.json", json.stringify(raw))?
+    initial = read_resources("state/test-resources.json")
+    one = build_dispatch_plan(incidents, initial, 1760000000, routes)
+    raw[0]["capacity"] = 2
+    fs.write_text("state/test-resources.json", json.stringify(raw))?
+    changed = read_resources("state/test-resources.json")
+    two = build_dispatch_plan(incidents, changed, 1760000000, routes)
+    ensure initial[0].capacity == 1 and changed[0].capacity == 2
+    ensure len(one.assignments) == 1
+    ensure [a.incident_id for a in two.assignments] == ["incident-a", "incident-b"]
+    ensure two.unfilled_incident_ids == ["incident-c"]
+    ensure initial[0].capacity == 1
+    ensure prior[0].severity == Severity.critical
+    ensure prior[0].evidence_report_ids == ["prior-a"]
+
+test "missing malformed and invalid typed resource inputs cannot become an empty success":
+    mut missing = false
+    expect rows = read_resources("state/crisis-deliberately-absent-input.json"):
+        pass
+    except IoError:
+        missing = true
+    ensure missing
+    fs.write_text("state/test-malformed.json", "{not valid json")?
+    mut malformed = false
+    expect rows = read_resources("state/test-malformed.json"):
+        pass
+    except JsonError:
+        malformed = true
+    ensure malformed
+    raw = json.read("config/resources.json")
+    raw[0]["kind"] = "unauthorized-kind"
+    fs.write_text("state/test-invalid-enum.json", json.stringify(raw))?
+    mut invalid_enum = false
+    expect rows = read_resources("state/test-invalid-enum.json"):
+        pass
+    except ContractViolation:
+        invalid_enum = true
+    ensure invalid_enum
+    raw[0]["kind"] = "ambulance"
+    raw[0]["capacity"] = -1
+    fs.write_text("state/test-negative-capacity.json", json.stringify(raw))?
+    mut invalid_capacity = false
+    expect rows = read_resources("state/test-negative-capacity.json"):
+        pass
+    except ContractViolation:
+        invalid_capacity = true
+    ensure invalid_capacity
+    raw[0]["capacity"] = 1
+    raw[0]["base"]["lat"] = 91.0
+    fs.write_text("state/test-invalid-point.json", json.stringify(raw))?
+    mut invalid_point = false
+    expect rows = read_resources("state/test-invalid-point.json"):
+        pass
+    except ContractViolation:
+        invalid_point = true
+    ensure invalid_point
+
+test "changed report bodies and severity are read from actual files and never downgrade prior severity":
+    raw = json.read("inbound/reports.json")
+    raw[0]["report"]["body"] = "SYNTHETIC changed exercise narrative"
+    raw[0]["incident"]["severity"] = "watch"
+    fs.write_text("state/test-reports.json", json.stringify(raw))?
+    rows = read_normalized_reports("state/test-reports.json", 1760000000)
+    ensure rows[0].report.body == "SYNTHETIC changed exercise narrative"
+    ensure rows[0].incident.severity == Severity.watch
+    prior = read_incidents("state/incidents.json")
+    merged = merge_normalized_reports(rows, prior, 1760000000)
+    ensure merged[0].severity == Severity.critical
+    ensure merged[0].evidence_report_ids == ["prior-a", "r1", "r2"]
+
+test "changed routes block actual decisions and reject malformed hazards and unknown references":
+    incidents = merge_normalized_reports(read_normalized_reports("inbound/reports.json", 1760000000), read_incidents("state/incidents.json"), 1760000000)
+    resources = read_resources("config/resources.json")
+    raw = json.read("config/route-risks.json")
+    raw[0]["risk"]["blocked_segments"] = ["changed-closure"]
+    fs.write_text("state/test-routes.json", json.stringify(raw))?
+    mut routes = read_routes("state/test-routes.json")
+    plan = build_dispatch_plan(incidents, resources, 1760000000, routes)
+    ensure [a.incident_id for a in plan.assignments] == ["incident-b"]
+    ensure "incident-a" in plan.unfilled_incident_ids
+    raw[0]["risk"]["flood_risk"] = 1.1
+    fs.write_text("state/test-bad-risk.json", json.stringify(raw))?
+    mut invalid = false
+    expect rows = read_routes("state/test-bad-risk.json"):
+        pass
+    except ContractViolation:
+        invalid = true
+    ensure invalid
+    raw[0]["risk"]["flood_risk"] = 0.1
+    raw[0]["incident_id"] = "unknown-incident"
+    fs.write_text("state/test-unknown-route.json", json.stringify(raw))?
+    routes = read_routes("state/test-unknown-route.json")
+    mut unknown = false
+    expect rejected = build_dispatch_plan(incidents, resources, 1760000000, routes):
+        pass
+    except ContractViolation:
+        unknown = true
+    ensure unknown
+
+test "hard public safety gate withholds tampered text and persists actual quarantine":
+    incidents = read_incidents("state/incidents.json")
+    approved = fixture_briefing(incidents)
+    unsafe = PublicBriefing(headline="Call responder@example.invalid at tactical staging point", safe_actions=approved.safe_actions, avoid_areas=[], uncertainty_note=approved.uncertainty_note, source_incident_ids=approved.source_incident_ids)
+    # This incident set differs from fixture's published set; no overwrite or
+    # deletion of existing public output is needed to prove denial.
+    ensure not fs.exists(public_update_path(unsafe))
+    denied = publish_fixture_briefing(unsafe, incidents)
+    ensure denied.status == "quarantined"
+    ensure denied.path.startswith("state/quarantine/")
+    persist_quarantine(denied)
+    ensure not fs.exists(public_update_path(unsafe))
+    evidence = json.read(denied.path)
+    ensure evidence["status"] == "quarantined"
+    ensure denied.briefing.headline == "Withheld briefing"
+    ensure denied.briefing.safe_actions == []
+    ensure denied.briefing.source_incident_ids == []
+    ensure evidence["briefing"]["headline"] == "Withheld briefing"
+    ensure "responder@example.invalid" not in json.stringify(evidence)
+    ensure evidence["reason"] == "Hard fixture template/provenance gate denied publication"
+
+test "zero unavailable absent and overdue resources never create assignments":
+    incidents = merge_normalized_reports(read_normalized_reports("inbound/reports.json", 1760000000), read_incidents("state/incidents.json"), 1760000000)
+    routes = read_routes("config/route-risks.json")
+    raw = json.read("config/resources.json")
+    raw[0]["capacity"] = 0
+    fs.write_text("state/test-zero.json", json.stringify(raw))?
+    zero = build_dispatch_plan(incidents, read_resources("state/test-zero.json"), 1760000000, routes)
+    ensure len(zero.assignments) == 0
+    ensure len(zero.unfilled_incident_ids) == 3
+    raw[0]["capacity"] = 1
+    raw[0]["available_epoch_s"] = 1760000001
+    fs.write_text("state/test-unavailable.json", json.stringify(raw))?
+    unavailable = build_dispatch_plan(incidents, read_resources("state/test-unavailable.json"), 1760000000, routes)
+    ensure len(unavailable.assignments) == 0
+    resources = read_resources("config/resources.json")
+    absent = build_dispatch_plan(incidents, resources, 1760000000, [])
+    ensure len(absent.assignments) == 0
+    overdue = build_dispatch_plan(incidents, resources, 1760010000, routes)
+    ensure len(overdue.assignments) == 0
+
+test "duplicate reports resources and route keys are rejected rather than double counted":
+    raw_reports = json.read("inbound/reports.json")
+    raw_reports.append(raw_reports[0])
+    fs.write_text("state/test-duplicate-reports.json", json.stringify(raw_reports))?
+    mut reports_rejected = false
+    expect rows = read_normalized_reports("state/test-duplicate-reports.json", 1760000000):
+        pass
+    except ContractViolation:
+        reports_rejected = true
+    ensure reports_rejected
+    raw_resources = json.read("config/resources.json")
+    raw_resources.append(raw_resources[0])
+    fs.write_text("state/test-duplicate-resources.json", json.stringify(raw_resources))?
+    mut resources_rejected = false
+    expect rows = read_resources("state/test-duplicate-resources.json"):
+        pass
+    except ContractViolation:
+        resources_rejected = true
+    ensure resources_rejected
+    raw_routes = json.read("config/route-risks.json")
+    raw_routes.append(raw_routes[0])
+    fs.write_text("state/test-duplicate-routes.json", json.stringify(raw_routes))?
+    mut routes_rejected = false
+    expect rows = read_routes("state/test-duplicate-routes.json"):
+        pass
+    except ContractViolation:
+        routes_rejected = true
+    ensure routes_rejected
+
+test "invalid negative ETA and report provenance cannot enter a cycle":
+    raw_routes = json.read("config/route-risks.json")
+    raw_routes[0]["risk"]["eta_seconds"] = -1
+    fs.write_text("state/test-negative-eta.json", json.stringify(raw_routes))?
+    mut eta_rejected = false
+    expect rows = read_routes("state/test-negative-eta.json"):
+        pass
+    except ContractViolation:
+        eta_rejected = true
+    ensure eta_rejected
+    raw_reports = json.read("inbound/reports.json")
+    raw_reports[0]["incident"]["evidence_report_ids"] = ["unrelated-report"]
+    fs.write_text("state/test-bad-provenance.json", json.stringify(raw_reports))?
+    mut provenance_rejected = false
+    expect rows = read_normalized_reports("state/test-bad-provenance.json", 1760000000):
+        pass
+    except ContractViolation:
+        provenance_rejected = true
+    ensure provenance_rejected
+
+test "empty actions and unknown incident provenance are hard publication denials":
+    incidents = read_incidents("state/incidents.json")
+    approved = fixture_briefing(incidents)
+    no_actions = PublicBriefing(headline=approved.headline, safe_actions=[], avoid_areas=[], uncertainty_note=approved.uncertainty_note, source_incident_ids=approved.source_incident_ids)
+    no_actions_result = publish_fixture_briefing(no_actions, incidents)
+    ensure no_actions_result.status == "quarantined"
+    ensure no_actions_result.path.startswith("state/quarantine/")
+    persist_quarantine(no_actions_result)
+    ensure not fs.exists(public_update_path(no_actions))
+    ensure json.read(no_actions_result.path)["status"] == "quarantined"
+    unknown = PublicBriefing(headline=approved.headline, safe_actions=approved.safe_actions, avoid_areas=[], uncertainty_note=approved.uncertainty_note, source_incident_ids=["unknown-public-source"])
+    unknown_result = publish_fixture_briefing(unknown, incidents)
+    ensure unknown_result.status == "quarantined"
+    ensure unknown_result.path.startswith("state/quarantine/")
+    persist_quarantine(unknown_result)
+    ensure not fs.exists(public_update_path(unknown))
+    ensure json.read(unknown_result.path)["briefing"]["source_incident_ids"] == []
+
+test "raw resource capacity and availability require machine integers before conversion":
+    for field in ["capacity", "available_epoch_s"]:
+        for literal in ["-0.5", "1.5", "9223372036854775808", "-9223372036854775809", "true", "\"1\""]:
+            raw = json.read("config/resources.json")
+            raw[0][field] = json.decode(literal)
+            fs.write_text("state/test-resource-integer-admission.json", json.stringify(raw))?
+            mut rejected = false
+            expect rows = read_resources("state/test-resource-integer-admission.json"):
+                pass
+            except ContractViolation:
+                rejected = true
+            ensure rejected
+
+test "raw prior incident opening and update epochs reject fractions and out-of-i64 values":
+    for field in ["opened_epoch_s", "updated_epoch_s"]:
+        for literal in ["-0.5", "1.5", "9223372036854775808", "-9223372036854775809", "true", "\"1\""]:
+            raw = json.read("state/incidents.json")
+            raw[0][field] = json.decode(literal)
+            fs.write_text("state/test-prior-integer-admission.json", json.stringify(raw))?
+            mut rejected = false
+            expect rows = read_incidents("state/test-prior-integer-admission.json"):
+                pass
+            except ContractViolation:
+                rejected = true
+            ensure rejected
+
+test "raw report receive time and normalized incident epochs reject non-machine integers":
+    for literal in ["-0.5", "1.5", "9223372036854775808", "-9223372036854775809", "true", "\"1\""]:
+        raw = json.read("inbound/reports.json")
+        raw[0]["report"]["received_epoch_s"] = json.decode(literal)
+        fs.write_text("state/test-report-integer-admission.json", json.stringify(raw))?
+        mut rejected = false
+        expect rows = read_normalized_reports("state/test-report-integer-admission.json", 1760000000):
+            pass
+        except ContractViolation:
+            rejected = true
+        ensure rejected
+        for field in ["opened_epoch_s", "updated_epoch_s"]:
+            raw_normalized = json.read("inbound/reports.json")
+            raw_normalized[0]["incident"][field] = json.decode(literal)
+            fs.write_text("state/test-normalized-integer-admission.json", json.stringify(raw_normalized))?
+            mut normalized_rejected = false
+            expect rows = read_normalized_reports("state/test-normalized-integer-admission.json", 1760000000):
+                pass
+            except ContractViolation:
+                normalized_rejected = true
+            ensure normalized_rejected
+
+test "raw route ETA rejects fractions and beyond-machine integers rather than truncating":
+    for literal in ["-0.5", "1.5", "9223372036854775808", "-9223372036854775809", "true", "\"1\""]:
+        raw = json.read("config/route-risks.json")
+        raw[0]["risk"]["eta_seconds"] = json.decode(literal)
+        fs.write_text("state/test-route-integer-admission.json", json.stringify(raw))?
+        mut rejected = false
+        expect rows = read_routes("state/test-route-integer-admission.json"):
+            pass
+        except ContractViolation:
+            rejected = true
+        ensure rejected
+
+test "attachments require a string list and body requires real text":
+    for bad in ["\"not-a-list\"", "[7]", "[true]", "[null]"]:
+        mut raw = json.read("inbound/reports.json")
+        raw[0]["report"]["attachments"] = json.decode(bad)
+        fs.write_text("state/test-attachments-shape.json", json.stringify(raw))?
+        mut rejected = false
+        expect rows = read_normalized_reports("state/test-attachments-shape.json", 1760000000):
+            pass
+        except ContractViolation:
+            rejected = true
+        ensure rejected
+    raw = json.read("inbound/reports.json")
+    raw[0]["report"]["body"] = 7
+    fs.write_text("state/test-numeric-body.json", json.stringify(raw))?
+    mut body_rejected = false
+    expect rows = read_normalized_reports("state/test-numeric-body.json", 1760000000):
+        pass
+    except ContractViolation:
+        body_rejected = true
+    ensure body_rejected
+
+test "prior evidence provenance requires strings instead of scalar or numeric entries":
+    for bad in ["\"not-a-list\"", "[7]", "[false]"]:
+        raw = json.read("state/incidents.json")
+        raw[0]["evidence_report_ids"] = json.decode(bad)
+        fs.write_text("state/test-provenance-shape.json", json.stringify(raw))?
+        mut rejected = false
+        expect rows = read_incidents("state/test-provenance-shape.json"):
+            pass
+        except ContractViolation:
+            rejected = true
+        ensure rejected
+
+test "location labels require text and booleans are not coordinates":
+    raw = json.read("config/resources.json")
+    raw[0]["base"]["label"] = 9
+    fs.write_text("state/test-numeric-label.json", json.stringify(raw))?
+    mut label_rejected = false
+    expect rows = read_resources("state/test-numeric-label.json"):
+        pass
+    except ContractViolation:
+        label_rejected = true
+    ensure label_rejected
+    for axis in ["lat", "lon"]:
+        raw_point = json.read("config/resources.json")
+        raw_point[0]["base"][axis] = true
+        fs.write_text("state/test-bool-coordinate.json", json.stringify(raw_point))?
+        mut coordinate_rejected = false
+        expect rows = read_resources("state/test-bool-coordinate.json"):
+            pass
+        except ContractViolation:
+            coordinate_rejected = true
+        ensure coordinate_rejected
+
+test "route hazards require numeric values and blocked segments require text lists":
+    for hazard in ["flood_risk", "fire_risk"]:
+        raw = json.read("config/route-risks.json")
+        raw[0]["risk"][hazard] = false
+        fs.write_text("state/test-bool-risk.json", json.stringify(raw))?
+        mut rejected = false
+        expect rows = read_routes("state/test-bool-risk.json"):
+            pass
+        except ContractViolation:
+            rejected = true
+        ensure rejected
+    for bad in ["\"not-a-list\"", "[7]"]:
+        raw_segments = json.read("config/route-risks.json")
+        raw_segments[0]["risk"]["blocked_segments"] = json.decode(bad)
+        fs.write_text("state/test-segment-shape.json", json.stringify(raw_segments))?
+        mut segments_rejected = false
+        expect rows = read_routes("state/test-segment-shape.json"):
+            pass
+        except ContractViolation:
+            segments_rejected = true
+        ensure segments_rejected
+
+test "wrong top-level objects never become empty successful lists":
+    fs.write_text("state/test-object-not-list.json", "{}")?
+    mut rejected = false
+    expect rows = read_resources("state/test-object-not-list.json"):
+        pass
+    except ContractViolation:
+        rejected = true
+    ensure rejected
+
+test "changed same-path raw report text changes real byte provenance without claiming NLP":
+    raw = json.read("inbound/reports.json")
+    fs.write_text("state/test-provenance-reports.json", json.stringify(raw))?
+    before_hash = file_sha256("state/test-provenance-reports.json")
+    before = read_normalized_reports("state/test-provenance-reports.json", 1760000000)
+    raw[0]["report"]["body"] = "SYNTHETIC changed raw report body; normalized candidate unchanged"
+    raw[0]["report"]["attachments"] = ["synthetic-new-attachment-reference.txt"]
+    fs.write_text("state/test-provenance-reports.json", json.stringify(raw))?
+    after_hash = file_sha256("state/test-provenance-reports.json")
+    after = read_normalized_reports("state/test-provenance-reports.json", 1760000000)
+    ensure before_hash != after_hash
+    ensure before[0].report.body != after[0].report.body
+    ensure before[0].report.attachments != after[0].report.attachments
+    ensure before[0].incident.summary == after[0].incident.summary
+    ensure before[0].incident.severity == after[0].incident.severity
+
+# Additional regression appended to assurance.sema:
+test "required nested location field cannot silently default":
+    raw = json.read("config/resources.json")
+    raw[0]["base"] = {"lon": 16.4, "label": "Missing latitude"}
+    fs.write_text("state/test-missing-field.json", json.stringify(raw))?
+    mut rejected = false
+    expect rows = read_resources("state/test-missing-field.json"):
+        pass
+    except ContractViolation:
+        rejected = true
+    ensure rejected
+
+
+
+test "future prior opening or update cannot reach planning or artifact writes":
+    prior = read_incidents("state/future-incidents.json")
+    rows = read_normalized_reports("inbound/reports.json", 1760000000)
+    resources = read_resources("config/resources.json")
+    routes = read_routes("config/route-risks.json")
+    mut rejected = false
+    expect cycle = run_coordination_cycle(rows, resources, prior, 1760000000, routes):
+        pass
+    except ContractViolation:
+        rejected = true
+    ensure rejected
+    # Exercise the real entry after materializing a valid run, then prove that
+    # a rejected actual file does not replace either accepted artifact.
+    accepted_run = run_fixture()
+    state_before = file_sha256("state/last-cycle.json")
+    public_before = file_sha256(accepted_run.publication.path)
+    mut entry_rejected = false
+    expect failed_run = run_fixture(incidents_path="state/future-incidents.json"):
+        pass
+    except ContractViolation:
+        entry_rejected = true
+    ensure entry_rejected
+    ensure file_sha256("state/last-cycle.json") == state_before
+    ensure file_sha256(accepted_run.publication.path) == public_before
+    raw = json.read("state/incidents.json")
+    raw[0]["opened_epoch_s"] = 1760000001
+    raw[0]["updated_epoch_s"] = 1760000001
+    fs.write_text("state/test-future-opening.json", json.stringify(raw))?
+    mut opening_rejected = false
+    expect failed_run = run_fixture(incidents_path="state/test-future-opening.json"):
+        pass
+    except ContractViolation:
+        opening_rejected = true
+    ensure opening_rejected
+    ensure file_sha256("state/last-cycle.json") == state_before
+    ensure file_sha256(accepted_run.publication.path) == public_before
+
+test "missing malformed and changed files are exercised through the actual entry":
+    accepted_run = run_fixture()
+    state_before = file_sha256("state/last-cycle.json")
+    public_before = file_sha256(accepted_run.publication.path)
+    mut missing = false
+    expect failed_run = run_fixture(reports_path="state/crisis-absent-reports.json"):
+        pass
+    except IoError:
+        missing = true
+    ensure missing
+    fs.write_text("state/test-entry-malformed.json", "{broken")?
+    mut malformed = false
+    expect failed_run = run_fixture(resources_path="state/test-entry-malformed.json"):
+        pass
+    except JsonError:
+        malformed = true
+    ensure malformed
+    ensure file_sha256("state/last-cycle.json") == state_before
+    ensure file_sha256(accepted_run.publication.path) == public_before
+    raw = json.read("config/resources.json")
+    raw[0]["capacity"] = 2
+    fs.write_text("state/test-entry-capacity.json", json.stringify(raw))?
+    changed_run = run_fixture(resources_path="state/test-entry-capacity.json")
+    ensure len(changed_run.cycle.plan.assignments) == 2
+    ensure changed_run.input_provenance.resources_sha256 == file_sha256("state/test-entry-capacity.json")
+    persisted = json.read("state/last-cycle.json")
+    ensure len(persisted["plan"]["assignments"]) == 2
+    ensure persisted["input_provenance"]["resources_sha256"] == changed_run.input_provenance.resources_sha256

@@ -1,0 +1,64 @@
+# Security-owned thin adapter; local phases are canonical.
+name: Sema local security analysis
+'on':
+  workflow_call: {}
+  pull_request: {}
+  push:
+    branches:
+    - main
+  schedule:
+  - cron: 17 3 * * 2
+  workflow_dispatch: {}
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: qualification/source
+env:
+  RUSTUP_HOME: ${{ runner.temp }}/sema-rustup
+  RUSTUP_TOOLCHAIN: 1.98.0
+  CARGO_HOME: ${{ runner.temp }}/sema-cargo
+  GIT_CONFIG_COUNT: '2'
+  GIT_CONFIG_KEY_0: core.longpaths
+  GIT_CONFIG_VALUE_0: 'true'
+  GIT_CONFIG_KEY_1: core.autocrlf
+  GIT_CONFIG_VALUE_1: 'false'
+jobs:
+  analyze:
+    name: analyze (${{ matrix.language }})
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+      with:
+        persist-credentials: false
+        submodules: recursive
+        path: qualification/source
+    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      with:
+        python-version: 3.12.12
+        architecture: x64
+    - name: Canonical security-analysis
+      shell: bash
+      run: python scripts/workflow_gate.py security-analysis --source "$GITHUB_WORKSPACE/qualification/source" --work "$GITHUB_WORKSPACE/qualification"
+        --language "$ANALYSIS_LANGUAGE" --allow-tool-download
+      env:
+        ANALYSIS_LANGUAGE: ${{ matrix.language }}
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      if: always()
+      with:
+        name: qualification-security-analysis-${{ matrix.language }}-${{ github.run_attempt }}
+        path: qualification/evidence/security-analysis-${{ matrix.language }}/
+        if-no-files-found: error
+        include-hidden-files: true
+        retention-days: 7
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        language:
+        - rust
+        - javascript-typescript
+        - python
+        - actions

@@ -1,13 +1,15 @@
 from trial_safety.domain import AdverseEvent, Expectedness, LabObservation, ReportSource, SafetyReport, Seriousness, SubjectRef, same_subject
 from trial_safety.models import duplicate_embedder, event_extractor, medical_grounder
 from trial_safety.policies import TrialSafetyOps
+from trial_safety.templates import report_fixture_input
+from trial_safety.inputs import admit_events, admit_reports, require_unique_event_ids
 
 native import python.isolated.pdf as pdf
 
 assure gold
 
 struct ParsedSafetyFile:
-    sem "Safety file parsed in an isolated worker because attachments are untrusted"
+    sem "Declared external attachment result; local narrative fixtures do not exercise a PDF parser"
     report_id: str
     extracted_text: str
     sha256: str
@@ -16,21 +18,14 @@ struct ParsedSafetyFile:
 simulate def extract_adverse_event(report: SafetyReport) -> AdverseEvent by event_extractor:
     sem "Extract a candidate adverse event from a trial safety report"
     sem "Do not diagnose, recommend treatment, or infer causality beyond reported evidence"
-    budget tokens=768, time="3s"
-    ensure report.id in result.source_report_ids
-    ensure same_subject(report.subject, result.subject)
-    check semantics(
-        "event fields are supported by the safety report narrative",
-        report.narrative,
-        result,
-        judge=medical_grounder,
-        alpha=0.01,
-    )
+    use template report_fixture_input(report)
+    budget tokens=768, time=3s
 
 @TrialSafetyOps
 def parse_attachment(path: str, report_id: str) -> ParsedSafetyFile !{fs.read, ffi.call}:
-    # The parser is isolated because PDFs and office documents are an adversarial
-    # input class. The returned text re-enters Sema as untrusted.
+    # This foreign declaration alone supplies neither isolation nor a working
+    # PDF dispatch. A genuine admitted adapter is an external prerequisite.
+    # This function is not called by the synthetic narrative intake profile.
     text = pdf.extract_text(path)
     return ParsedSafetyFile(report_id=report_id, extracted_text=text, sha256=file_sha256(path))
 
@@ -40,14 +35,7 @@ def possible_duplicate(a: AdverseEvent, b: AdverseEvent) !{model.invoke, model.e
     event_match = a.narrative_summary ~= b.narrative_summary with judge=duplicate_embedder
     if event_match.score < 0.72:
         return false
-    # calibrated coercion (LANGUAGE §3.3); region types statistical(α)
-    return semantics(
-        "adverse-event candidates are duplicate reports of the same clinical event",
-        a,
-        b,
-        judge=medical_grounder,
-        alpha=0.01,
-    )
+    return semantics("adverse-event candidates are duplicate reports of the same clinical event", a, b, judge=medical_grounder, alpha=0.01)
 
 def seriousness_rank(value: Seriousness):
     if value == Seriousness.death:
@@ -91,24 +79,26 @@ def unique_report_ids(values: list[str]):
 def merge_events(existing: AdverseEvent, incoming: AdverseEvent) !{model.invoke, model.embed}:
     require same_subject(existing.subject, incoming.subject)
     if possible_duplicate(existing, incoming):
-        return AdverseEvent(
-            id=existing.id,
-            subject=existing.subject,
-            term=existing.term,
-            seriousness=max_seriousness(existing.seriousness, incoming.seriousness),
-            expectedness=merge_expectedness(existing.expectedness, incoming.expectedness),
-            onset_epoch_s=earliest(existing.onset_epoch_s, incoming.onset_epoch_s),
-            narrative_summary=existing.narrative_summary,
-            source_report_ids=unique_report_ids(existing.source_report_ids + incoming.source_report_ids),
-        )
+        return AdverseEvent(id=existing.id, subject=existing.subject, term=existing.term, seriousness=max_seriousness(existing.seriousness, incoming.seriousness), expectedness=merge_expectedness(existing.expectedness, incoming.expectedness), onset_epoch_s=earliest(existing.onset_epoch_s, incoming.onset_epoch_s), narrative_summary=existing.narrative_summary, source_report_ids=unique_report_ids(existing.source_report_ids + incoming.source_report_ids))
     return incoming
 
 @TrialSafetyOps
 pub def intake_reports(reports: list[SafetyReport], prior: list[AdverseEvent]) -> list[AdverseEvent] !{model.invoke, model.embed, fs.read, ffi.call, observe.record}:
-    # parallel is fail_fast by default (LANGUAGE §5.17): one failed extraction aborts
-    # the batch as a typed ParallelError handled by the supervising scope.
-    extracted = parallel [extract_adverse_event(report) for report in reports]
-    mut events = prior
+    admitted_reports = admit_reports(reports)
+    admitted_prior = admit_events(prior)
+    # Validate the entire extracted batch before merging or publishing anything.
+    extracted = admit_events(parallel [extract_adverse_event(report) for report in admitted_reports])
+    for i in range(len(extracted)):
+        event = extracted[i]
+        report = admitted_reports[i]
+        ensure event.source_report_ids == [report.id]
+        ensure same_subject(report.subject, event.subject)
+        ensure semantics("event fields are supported by the safety report narrative", report.narrative, event, judge=medical_grounder, alpha=0.01)
+        for previous in admitted_prior:
+            if previous.id == event.id:
+                ensure same_subject(previous.subject, event.subject)
+                ensure previous.term == event.term and previous.narrative_summary == event.narrative_summary
+    mut events = [event for event in admitted_prior]
     for event in extracted:
         mut merged = false
         for i in range(len(events)):
@@ -118,6 +108,7 @@ pub def intake_reports(reports: list[SafetyReport], prior: list[AdverseEvent]) -
                 break
         if not merged:
             events.append(event)
+    require_unique_event_ids(events)
     return events
 
 test "deduplication gates identity and merges every regulated field":
@@ -138,7 +129,7 @@ test "deduplication gates identity and merges every regulated field":
     ensure merged.source_report_ids == ["report-1", "report-2"]
     ensure merge_events(existing, unrelated) == unrelated
 
-test "merge primitives cover ordering, missing onset, and stable uniqueness":
+test "merge primitives cover ordering missing onset and stable uniqueness":
     ensure seriousness_rank(Seriousness.non_serious) == 0
     ensure seriousness_rank(Seriousness.serious) == 1
     ensure seriousness_rank(Seriousness.life_threatening) == 2
@@ -157,7 +148,8 @@ test "merge primitives cover ordering, missing onset, and stable uniqueness":
 test "intake preserves prior events and appends one extracted report":
     subject = SubjectRef(study_id="study", subject_id="subject-1", site_id="site")
     prior = AdverseEvent(id="prior", subject=subject, term="rash", seriousness=Seriousness.serious, expectedness=Expectedness.expected, onset_epoch_s=None, narrative_summary="prior rash", source_report_ids=["prior-report"])
-    report = SafetyReport(id="new-report", source=ReportSource.site, subject=subject, received_epoch_s=1, narrative="new unrelated headache", attachments=[])
+    narrative = json.stringify({"fixture": "synthetic-v1", "term": "headache", "seriousness": "non_serious", "expectedness": "expected", "onset_epoch_s": None, "summary": "new unrelated headache"})
+    report = SafetyReport(id="new-report", source=ReportSource.site, subject=subject, received_epoch_s=1, narrative=narrative, attachments=[])
     ensure intake_reports([], [prior]) == [prior]
     appended = intake_reports([report], [])
     ensure len(appended) == 1
@@ -167,15 +159,14 @@ test "intake preserves prior events and appends one extracted report":
     ensure repeated[0].source_report_ids == ["new-report"]
 
 monitor adverse_event_extraction_drift on extract_adverse_event:
-    capture term.embedding, seriousness, expectedness, narrative_summary.embedding
-    baseline from assure
+    # One boolean channel per category, not an invented ordinal severity score.
+    capture term.embedding, seriousness == Seriousness.non_serious, seriousness == Seriousness.serious, seriousness == Seriousness.life_threatening, seriousness == Seriousness.death, expectedness == Expectedness.expected, expectedness == Expectedness.unexpected, expectedness == Expectedness.insufficient_evidence, narrative_summary.embedding
     test conformal_martingale(alpha=0.01)
     on drifted: alert("adverse-event extraction distribution drifted")
     on undecided: log.debug("adverse-event extraction monitor undecided")
 
 monitor adverse_event_dedupe_drift on possible_duplicate:
     capture a.narrative_summary.embedding, b.narrative_summary.embedding, result
-    baseline "calsets/ae-duplicate@v3"
     test conformal_martingale(alpha=0.01)
     on drifted: alert("adverse-event dedupe calibration drifted")
     on undecided: log.debug("adverse-event dedupe monitor undecided")

@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import platform as host_platform
+import re
 import stat
 import subprocess
 import sys
@@ -26,10 +27,10 @@ import validate_scientific_conformance as conformance
 
 OPERATION_ID = "domain_ops.construct_modular"
 EXTRACTION_SCHEMA = "sema.scientific-archive-extraction/v1"
-SHARD_SCHEMA = "sema.scientific-platform-evidence-shard/v2"
-REPORT_SCHEMA = "sema.scientific-machine-evidence-report/v2"
-FINAL_SCHEMA = "sema.scientific-machine-evidence/v2"
-PROTOCOL_SCHEMA = "sema.scientific-machine-evidence-protocol/v1"
+SHARD_SCHEMA = "sema.scientific-platform-evidence-shard/v3"
+REPORT_SCHEMA = "sema.scientific-machine-evidence-report/v3"
+FINAL_SCHEMA = "sema.scientific-machine-evidence/v3"
+PROTOCOL_SCHEMA = "sema.scientific-machine-evidence-protocol/v2"
 MAX_JSON_BYTES = 256 * 1024
 MAX_REPORT_BYTES = 1024 * 1024
 MAX_OUTPUT_BYTES = 1024 * 1024
@@ -46,7 +47,6 @@ DIST_VERSION = "0.32.0"
 
 
 class PlatformSpec(NamedTuple):
-    runner: str
     target_triple: str
     system: str
     machines: tuple[str, ...]
@@ -56,7 +56,6 @@ class PlatformSpec(NamedTuple):
 
 PLATFORMS = {
     "macos-arm64": PlatformSpec(
-        "macos-14",
         "aarch64-apple-darwin",
         "darwin",
         ("arm64", "aarch64"),
@@ -64,7 +63,6 @@ PLATFORMS = {
         "macho-arm64",
     ),
     "linux-x86_64": PlatformSpec(
-        "ubuntu-22.04",
         "x86_64-unknown-linux-gnu",
         "linux",
         ("x86_64", "amd64"),
@@ -72,7 +70,6 @@ PLATFORMS = {
         "elf-x86_64",
     ),
     "windows-x86_64": PlatformSpec(
-        "windows-2025",
         "x86_64-pc-windows-msvc",
         "windows",
         ("amd64", "x86_64"),
@@ -121,7 +118,6 @@ PROTOCOL = {
     },
     "platforms": {
         name: {
-            "runner": spec.runner,
             "target_triple": spec.target_triple,
             "system": spec.system,
             "machines": list(spec.machines),
@@ -132,22 +128,11 @@ PROTOCOL = {
     },
     "success": {"engines": ["tree", "vm"], "stdout": "4\n7\n2\n4\n"},
     "rejections": {
-        "tensor": {
-            "kind": "TypeError",
-            "message": "modint value must be an exact integer",
-            "output": "stderr",
-        },
-        "matrix": {
-            "kind": "TypeError",
-            "message": "modint value must be an exact integer",
-            "output": "stderr",
-        },
-        "bridge": {
-            "kind": "JsonError",
-            "message": "Python bridge does not understand modint values; convert explicitly to a tagged record or str",
-            "output": "stderr",
-        },
+        name: {"kind": kind, "stage": "runtime-self-repair"}
+        for name, kind in (("tensor", "TypeError"), ("matrix", "TypeError"), ("bridge", "BridgeArgumentError"))
     },
+    "toolchain": {"rustc": "1.98.0", "cargo": "1.98.0"},
+    "native_scope": "Same-ISA physical or native VM only; administrator provenance is required. OS probes alone cannot disprove hidden emulation. No Wine, translation, ARM substitute, or performance qualification.",
 }
 SHARD_FIELDS = {
     "schema",
@@ -159,7 +144,7 @@ SHARD_FIELDS = {
     "protocol_sha256",
     "test_sha256",
     "platform",
-    "runner",
+    "executor",
     "target_triple",
     "binary_sha256",
     "archive",
@@ -172,7 +157,7 @@ REPORT_FIELDS = {
     "result",
     "commit_sha",
     "platform",
-    "runner",
+    "executor",
     "target_triple",
     "binary_sha256",
     "archive",
@@ -194,7 +179,7 @@ FINAL_FIELDS = {
 }
 FINAL_PLATFORM_FIELDS = {
     "platform",
-    "runner",
+    "executor",
     "target_triple",
     "binary_sha256",
     "archive",
@@ -766,13 +751,13 @@ def _default_host_probe() -> tuple[str, str]:
     return host_platform.system().lower(), host_platform.machine().lower()
 
 
-def _assert_native(platform_name: str, runner: str, target_triple: str, probe: HostProbe) -> PlatformSpec:
+def _assert_native(platform_name: str, target_triple: str, probe: HostProbe) -> PlatformSpec:
     if platform_name not in PLATFORMS:
         raise EvidenceError(f"unknown platform {platform_name!r}")
     spec = PLATFORMS[platform_name]
-    if runner != spec.runner or target_triple != spec.target_triple:
+    if target_triple != spec.target_triple:
         raise EvidenceError(
-            f"{platform_name}: expected runner/target {spec.runner}/{spec.target_triple}"
+            f"{platform_name}: expected target {spec.target_triple}"
         )
     system, machine = probe()
     if not isinstance(system, str) or not isinstance(machine, str):
@@ -783,6 +768,128 @@ def _assert_native(platform_name: str, runner: str, target_triple: str, probe: H
             f"{platform_name}: native host required, got {system}/{machine}"
         )
     return spec
+
+
+def _validate_executor(value: Any, spec: PlatformSpec) -> dict[str, Any]:
+    executor = _exact_fields(value, {"provenance", "host", "tools", "github"}, "executor")
+    provenance = _exact_fields(executor["provenance"], {"kind", "id", "environment", "physical_architecture", "basis"}, "executor provenance")
+    if any(not isinstance(item, str) or not item.strip() or len(item) > 8192 for item in provenance.values()):
+        raise EvidenceError("executor provenance requires bounded nonempty strings")
+    if provenance["kind"] not in {"local", "github-actions"}:
+        raise EvidenceError("executor kind must be local or github-actions")
+    if provenance["environment"] not in {"physical", "native-vm"}:
+        raise EvidenceError("native physical or same-ISA VM evidence required; unknown/emulated execution is incomplete")
+    architecture = "arm64" if spec.system == "darwin" else "x86_64"
+    if provenance["physical_architecture"] != architecture:
+        raise EvidenceError("physical architecture does not match native qualification platform")
+    host = _exact_fields(executor["host"], {"system", "release", "version", "machine", "os_version", "libc"}, "executor host")
+    if any(not isinstance(item, str) or len(item) > 8192 for item in host.values()):
+        raise EvidenceError("executor host fields must be bounded strings")
+    if not host["release"] or not host["version"] or not host["os_version"]:
+        raise EvidenceError("actual OS release/version are required")
+    if host["system"] != spec.system or host["machine"] not in spec.machines:
+        raise EvidenceError("executor native host mismatch")
+    if spec.system == "linux" and host["libc"] != "glibc":
+        raise EvidenceError("Linux qualification requires native GNU/glibc")
+    tools = _exact_fields(executor["tools"], {"rustc", "cargo"}, "executor tools")
+    for name, tool in tools.items():
+        _exact_fields(tool, {"path", "binary_sha256", "version_stdout", "version_stderr"}, f"executor {name}")
+        if any(not isinstance(item, str) for item in tool.values()) or not tool["path"]:
+            raise EvidenceError(f"executor {name}: invalid tool identity")
+        if not re.fullmatch(r"[0-9a-f]{64}", tool["binary_sha256"]):
+            raise EvidenceError(f"executor {name}: invalid binary digest")
+        if not tool["version_stdout"].startswith(f"{name} {PROTOCOL['toolchain'][name]} "):
+            raise EvidenceError(f"executor {name}: wrong pinned version")
+    if f"host: {spec.target_triple}" not in tools["rustc"]["version_stdout"].splitlines():
+        raise EvidenceError("native rustc host target mismatch")
+    github = executor["github"]
+    if provenance["kind"] == "local":
+        if github is not None:
+            raise EvidenceError("local executor must not claim GitHub execution")
+    else:
+        _exact_fields(github, {"server_url", "repository", "run_id", "run_attempt", "job", "runner_name", "runner_os", "runner_arch"}, "GitHub executor")
+        if any(not isinstance(item, str) or not item.strip() for item in github.values()):
+            raise EvidenceError("GitHub executor context must be complete")
+        if github["runner_os"] != {"darwin": "macOS", "linux": "Linux", "windows": "Windows"}[spec.system] or github["runner_arch"] != {"arm64": "ARM64", "x86_64": "X64"}[architecture]:
+            raise EvidenceError("GitHub executor context contradicts native host")
+    return executor
+
+
+def _resolve_rust_tool(path: Path, name: str, timeout_seconds: float) -> Path:
+    """Resolve normal rustup symlink, hardlink, and copied proxies to tool bytes."""
+    invocation = path.absolute()
+    executable = invocation.resolve(strict=True)
+    suffix = ".exe" if invocation.suffix.lower() == ".exe" else ""
+    sibling = invocation.with_name(f"rustup{suffix}")
+    launcher = executable if executable.stem.lower() == "rustup" else None
+    if launcher is None and sibling.is_file():
+        if os.path.samefile(executable, sibling) or _sha256(
+            _bounded_file(executable, MAX_BINARY_BYTES, f"{name} executable")
+        ) == _sha256(_bounded_file(sibling.resolve(), MAX_BINARY_BYTES, "rustup launcher")):
+            launcher = sibling.resolve(strict=True)
+    if launcher is None:
+        return executable
+    code, stdout, stderr, _ = _run_bytes(
+        [str(launcher), "which", name], cwd=invocation.parent,
+        env=os.environ.copy(), timeout_seconds=timeout_seconds,
+        label=f"{name} rustup toolchain resolution",
+    )
+    lines = stdout.splitlines()
+    if code != 0 or len(lines) != 1 or not lines[0].strip():
+        raise EvidenceError(f"{name}: cannot resolve rustup toolchain executable: {stderr.strip()}")
+    selected = Path(lines[0].strip())
+    if not selected.is_absolute():
+        raise EvidenceError(f"{name}: rustup selected executable must be an absolute path")
+    selected = selected.resolve(strict=True)
+    if selected.stem.lower() == "rustup" or os.path.samefile(selected, launcher) or _sha256(
+        _bounded_file(selected, MAX_BINARY_BYTES, f"selected {name} executable")
+    ) == _sha256(_bounded_file(launcher, MAX_BINARY_BYTES, "rustup launcher")):
+        raise EvidenceError(f"{name}: rustup resolution returned a launcher, not a toolchain executable")
+    return selected
+
+
+def _executor_identity(provenance_path: Path, rustc: Path, cargo: Path, spec: PlatformSpec, timeout_seconds: float) -> dict[str, Any]:
+    provenance = _json_file(provenance_path, MAX_JSON_BYTES, "executor provenance")
+    # This explicit administrator declaration supplies backing-host provenance;
+    # user-space architecture probes cannot certify the absence of a hidden emulator.
+    system, machine = _default_host_probe()
+    if any(os.environ.get(key) for key in ("WINEPREFIX", "WINELOADERNOEXEC", "QEMU_CPU", "QEMU_LD_PREFIX")):
+        raise EvidenceError("known emulation/Wine environment cannot qualify natively")
+    if system == "darwin":
+        code, stdout, _stderr, _ = _run_bytes(["/usr/sbin/sysctl", "-n", "sysctl.proc_translated"], cwd=provenance_path.resolve().parent, env=os.environ.copy(), timeout_seconds=timeout_seconds, label="translation probe")
+        if code == 0 and stdout.strip() != "0":
+            raise EvidenceError("translated macOS process cannot qualify natively")
+    if system == "windows":
+        import ctypes
+        if hasattr(ctypes.WinDLL("ntdll"), "wine_get_version"):
+            raise EvidenceError("Wine cannot qualify as native Windows")
+        native_arch = os.environ.get("PROCESSOR_ARCHITEW6432", os.environ.get("PROCESSOR_ARCHITECTURE", "")).lower()
+        if native_arch != "amd64":
+            raise EvidenceError("Windows requires a native x86_64 backing host")
+    host = {
+        "system": system, "release": host_platform.release(), "version": host_platform.version(),
+        "machine": machine, "os_version": host_platform.mac_ver()[0] if system == "darwin" else host_platform.version(),
+        "libc": host_platform.libc_ver()[0] if system == "linux" else "",
+    }
+    tools = {}
+    for name, path in (("rustc", rustc), ("cargo", cargo)):
+        executable = _resolve_rust_tool(path, name, timeout_seconds)
+        before = _sha256(_bounded_file(executable, MAX_BINARY_BYTES, f"{name} executable"))
+        code, stdout, stderr, _ = _run_bytes([str(executable), "--version", "--verbose"], cwd=executable.parent, env=os.environ.copy(), timeout_seconds=timeout_seconds, label=f"{name} identity")
+        after = _sha256(_bounded_file(executable, MAX_BINARY_BYTES, f"{name} executable"))
+        if code != 0 or before != after:
+            raise EvidenceError(f"{name} identity failed or executable changed")
+        tools[name] = {"path": str(executable), "binary_sha256": before, "version_stdout": stdout, "version_stderr": stderr}
+    github = None
+    if provenance.get("kind") == "github-actions":
+        if os.environ.get("GITHUB_ACTIONS") != "true":
+            raise EvidenceError("GitHub executor provenance requires actual Actions context")
+        github = {key: os.environ.get(variable, "") for key, variable in (
+            ("server_url", "GITHUB_SERVER_URL"), ("repository", "GITHUB_REPOSITORY"),
+            ("run_id", "GITHUB_RUN_ID"), ("run_attempt", "GITHUB_RUN_ATTEMPT"), ("job", "GITHUB_JOB"),
+            ("runner_name", "RUNNER_NAME"), ("runner_os", "RUNNER_OS"), ("runner_arch", "RUNNER_ARCH"),
+        )}
+    return _validate_executor({"provenance": provenance, "host": host, "tools": tools, "github": github}, spec)
 
 
 def _default_binary_probe(path: Path, spec: PlatformSpec) -> None:
@@ -896,7 +1003,60 @@ def _binary_identity(path: Path, spec: PlatformSpec, probe: BinaryProbe) -> str:
         return digest
 
 
+def _python_binary_probe(path: Path, spec: PlatformSpec) -> None:
+    """Python may be universal2; packaged Sema must still be a strict thin binary."""
+    if spec.binary_format != "macho-arm64":
+        _default_binary_probe(path, spec)
+        return
+    with path.open("rb") as handle:
+        size = os.fstat(handle.fileno()).st_size
+        header = handle.read(8)
+        formats = {
+            b"\xca\xfe\xba\xbe": ("big", 20, 4),
+            b"\xbe\xba\xfe\xca": ("little", 20, 4),
+            b"\xca\xfe\xba\xbf": ("big", 32, 8),
+            b"\xbf\xba\xfe\xca": ("little", 32, 8),
+        }
+        encoding = formats.get(header[:4])
+        if encoding is None:
+            _default_binary_probe(path, spec)
+            return
+        endian, stride, width = encoding
+        count = int.from_bytes(header[4:8], endian)
+        if len(header) != 8 or not 1 <= count <= 64 or not 0 < size <= MAX_BINARY_BYTES:
+            raise EvidenceError("CPython universal Mach-O has invalid architecture table bounds")
+        table = handle.read(count * stride)
+        table_end = 8 + count * stride
+        if len(table) != count * stride:
+            raise EvidenceError("CPython universal Mach-O architecture table is truncated")
+        ranges = []
+        arm64 = False
+        for index in range(count):
+            entry = table[index * stride : (index + 1) * stride]
+            cpu = int.from_bytes(entry[:4], endian)
+            offset = int.from_bytes(entry[8 : 8 + width], endian)
+            length = int.from_bytes(entry[8 + width : 8 + 2 * width], endian)
+            alignment = int.from_bytes(entry[8 + 2 * width : 12 + 2 * width], endian)
+            if (
+                offset < table_end or length < 8 or offset + length > size
+                or alignment > 63 or offset % (1 << alignment)
+                or any(offset < end and start < offset + length for start, end in ranges)
+                or (width == 8 and entry[28:32] != b"\0" * 4)
+            ):
+                raise EvidenceError("CPython universal Mach-O has invalid or overlapping slice bounds")
+            ranges.append((offset, offset + length))
+            if cpu == 0x0100000C:
+                handle.seek(offset)
+                slice_header = handle.read(8)
+                if length < 32 or slice_header[:4] != b"\xcf\xfa\xed\xfe" or int.from_bytes(slice_header[4:8], "little") != cpu:
+                    raise EvidenceError("CPython universal Mach-O ARM64 slice header is invalid")
+                arm64 = True
+        if not arm64:
+            raise EvidenceError("CPython universal Mach-O has no native ARM64 slice")
+
+
 def _default_python_probe(path: Path, spec: PlatformSpec, timeout_seconds: float) -> dict[str, str]:
+    _python_binary_probe(path.resolve(), spec)
     script = (
         "import json,platform,sys;"
         "print(json.dumps({'implementation':sys.implementation.name,"
@@ -958,28 +1118,23 @@ def _rejection_identity(
     stderr: str,
     rejection: dict[str, str],
 ) -> dict[str, str]:
-    lower_output = (stdout + stderr).lower()
-    forbidden = ("panicked at", "stack backtrace", "rust_backtrace", "thread '")
+    forbidden = ("panicked at", "stack backtrace", "rust_backtrace", "thread '", "panic:")
     terminal = [line for line in stderr.splitlines() if line.startswith("[sema] run failed: ")]
-    expected_prefix = f"[sema] run failed: {rejection['kind']}: {rejection['message']} [main.sema:"
-    packet_marker = f"**{rejection['kind']}** — {rejection['message']} [main.sema:"
+    packet = re.findall(r"## Error\n\n\*\*([A-Za-z][A-Za-z0-9_]*)\*\* — (.+?) \[main\.sema:[^\n]+\]", stderr)
     if (
-        code != 1
-        or stdout != ""
-        or rejection["output"] != "stderr"
-        or len(terminal) != 1
-        or not terminal[0].startswith(expected_prefix)
-        or packet_marker not in stderr
-        or any(marker in lower_output for marker in forbidden)
+        type(code) is not int or code != 1 or stdout != ""
+        or set(rejection) != {"kind", "stage"}
+        or "[sema] uncaught error — self-repair packet:" not in stderr
+        or len(terminal) != 1 or len(packet) != 1
+        or any(marker in (stdout + stderr).lower() for marker in forbidden)
     ):
         raise EvidenceError(f"{case_id}: rejection output is not the exact safe structure")
-    return {
-        "kind": rejection["kind"],
-        "stage": f"runtime.{case_id.rsplit('.', 1)[1]}",
-        "message": rejection["message"],
-        "output": rejection["output"],
-    }
-
+    kind, message = packet[0]
+    identity = {"kind": kind, "stage": "runtime-self-repair", "message": message, "output": "stderr"}
+    if (identity["kind"] != rejection["kind"] or identity["stage"] != rejection["stage"]
+            or not terminal[0].startswith(f"[sema] run failed: {kind}: {message} [main.sema:")):
+        raise EvidenceError(f"{case_id}: rejection typed kind/stage mismatch")
+    return identity
 
 def _case(
     case_id: str,
@@ -1095,7 +1250,9 @@ def create_shard(
     binary: Path,
     python: Path,
     platform_name: str,
-    runner: str,
+    executor_provenance: Path,
+    rustc: Path,
+    cargo: Path,
     target_triple: str,
     output: Path,
     report_path: Path,
@@ -1103,6 +1260,7 @@ def create_shard(
     host_probe: HostProbe = _default_host_probe,
     binary_probe: BinaryProbe = _default_binary_probe,
     python_probe: PythonProbe = _default_python_probe,
+    executor_probe: Callable[..., dict[str, Any]] | None = None,
     timeout_seconds: float = SUBPROCESS_TIMEOUT_SECONDS,
 ) -> dict[str, Any]:
     _unlink_output(output)
@@ -1113,7 +1271,9 @@ def create_shard(
             raise EvidenceError("shard and report must share one directory")
         if PurePath(report_path.name).name != report_path.name:
             raise EvidenceError("report must have a basename-only path")
-        spec = _assert_native(platform_name, runner, target_triple, host_probe)
+        spec = _assert_native(platform_name, target_triple, host_probe)
+        executor = (executor_probe or _executor_identity)(executor_provenance, rustc, cargo, spec, timeout_seconds)
+        _validate_executor(executor, spec)
         checkout = _checkout_identity(root)
         workspace_version = _workspace_version(root)
         binary = binary.absolute()
@@ -1131,7 +1291,7 @@ def create_shard(
             "result": "PASS",
             "commit_sha": checkout["commit_sha"],
             "platform": platform_name,
-            "runner": runner,
+            "executor": executor,
             "target_triple": target_triple,
             "binary_sha256": binary_sha256,
             "archive": extraction["archive"],
@@ -1146,7 +1306,7 @@ def create_shard(
             "result": "PASS",
             **checkout,
             "platform": platform_name,
-            "runner": runner,
+            "executor": executor,
             "target_triple": target_triple,
             "binary_sha256": binary_sha256,
             "archive": extraction["archive"],
@@ -1175,6 +1335,10 @@ def _validate_report(
     raw = _bounded_file(report_path, MAX_REPORT_BYTES, "raw report")
     if _sha256(raw) != shard["report_sha256"]:
         raise EvidenceError(f"{shard_path}: raw report digest mismatch")
+    return _validate_report_bytes(raw, expected, workspace_version, str(shard_path))
+
+
+def _validate_report_bytes(raw: bytes, expected: dict[str, Any], workspace_version: str, shard_path: str) -> tuple[dict[str, Any], bytes]:
     try:
         report = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -1187,7 +1351,7 @@ def _validate_report(
         "result",
         "commit_sha",
         "platform",
-        "runner",
+        "executor",
         "target_triple",
         "binary_sha256",
         "archive",
@@ -1198,6 +1362,7 @@ def _validate_report(
     if report["python"]["implementation"] != "cpython" or report["python"]["version"] != "3.12.12":
         raise EvidenceError(f"{shard_path}: raw report does not prove CPython 3.12.12")
     spec = PLATFORMS[expected["platform"]]
+    _validate_executor(report["executor"], spec)
     machine = report["python"]["machine"]
     if not isinstance(machine, str) or machine.lower() not in spec.machines:
         raise EvidenceError(f"{shard_path}: raw report CPython architecture mismatch")
@@ -1216,6 +1381,7 @@ def _validate_report(
         case_id = case["id"]
         if (
             case["result"] != "PASS"
+            or type(case["exit_code"]) is not int
             or not isinstance(case["stdout"], str)
             or not isinstance(case["stderr"], str)
             or not isinstance(case["elapsed_ms"], int)
@@ -1290,8 +1456,9 @@ def merge_shards(
             if not isinstance(platform_name, str) or platform_name not in PLATFORMS:
                 raise EvidenceError(f"{path}: unexpected platform {platform_name!r}")
             spec = PLATFORMS[platform_name]
-            if shard["runner"] != spec.runner or shard["target_triple"] != spec.target_triple:
-                raise EvidenceError(f"{path}: runner/target does not match platform policy")
+            if shard["target_triple"] != spec.target_triple:
+                raise EvidenceError(f"{path}: target does not match platform policy")
+            _validate_executor(shard["executor"], spec)
             archive = _validate_archive_identity(shard["archive"], f"{path}: archive")
             for field, expected in checkout.items():
                 if shard[field] != expected:
@@ -1306,7 +1473,7 @@ def merge_shards(
                 "result": "PASS",
                 "commit_sha": checkout["commit_sha"],
                 "platform": platform_name,
-                "runner": spec.runner,
+                "executor": shard["executor"],
                 "target_triple": spec.target_triple,
                 "binary_sha256": binary_sha256,
                 "archive": archive,
@@ -1327,7 +1494,7 @@ def merge_shards(
             "platforms": [
                 {
                     "platform": platform_name,
-                    "runner": PLATFORMS[platform_name].runner,
+                    "executor": next(shard["executor"] for shard in shards if shard["platform"] == platform_name),
                     "target_triple": PLATFORMS[platform_name].target_triple,
                     "binary_sha256": next(
                         shard["binary_sha256"]
@@ -1361,7 +1528,7 @@ def merge_shards(
                 workspace_root=root,
             )
             if errors or identity is None:
-                raise EvidenceError(f"canonical scientific validator rejected final v2: {errors}")
+                raise EvidenceError(f"canonical scientific validator rejected final v3: {errors}")
             os.replace(candidate, output)
         finally:
             _unlink_output(candidate)
@@ -1412,11 +1579,11 @@ def _release_document(path: Path, root: Path) -> dict[str, Any]:
             raise EvidenceError(f"final machine evidence has unknown platform {platform_name!r}")
         spec = PLATFORMS[platform_name]
         if (
-            platform["runner"] != spec.runner
-            or platform["target_triple"] != spec.target_triple
+            platform["target_triple"] != spec.target_triple
             or platform["result"] != "PASS"
         ):
             raise EvidenceError(f"final machine evidence platform policy mismatch: {platform_name}")
+        _validate_executor(platform["executor"], spec)
         binary_sha256 = platform["binary_sha256"]
         if not isinstance(binary_sha256, str) or len(binary_sha256) != 64 or any(
             character not in "0123456789abcdef" for character in binary_sha256
@@ -1440,7 +1607,7 @@ def _release_document(path: Path, root: Path) -> dict[str, Any]:
             "result": "PASS",
             "commit_sha": checkout["commit_sha"],
             "platform": platform_name,
-            "runner": spec.runner,
+            "executor": platform["executor"],
             "target_triple": spec.target_triple,
             "binary_sha256": binary_sha256,
             "archive": archive,
@@ -1517,7 +1684,9 @@ def _parser() -> argparse.ArgumentParser:
     shard.add_argument("--binary", type=Path, required=True)
     shard.add_argument("--python", type=Path, required=True)
     shard.add_argument("--platform", choices=REQUIRED_PLATFORMS, required=True)
-    shard.add_argument("--runner", required=True)
+    shard.add_argument("--executor-provenance", type=Path, required=True)
+    shard.add_argument("--rustc", type=Path, required=True)
+    shard.add_argument("--cargo", type=Path, required=True)
     shard.add_argument("--target-triple", required=True)
     shard.add_argument("--out", type=Path, required=True)
     shard.add_argument("--report", type=Path, required=True)
@@ -1550,7 +1719,9 @@ def main() -> int:
                 binary=args.binary,
                 python=args.python,
                 platform_name=args.platform,
-                runner=args.runner,
+                executor_provenance=args.executor_provenance,
+                rustc=args.rustc,
+                cargo=args.cargo,
                 target_triple=args.target_triple,
                 output=args.out,
                 report_path=args.report,

@@ -1,19 +1,21 @@
-//! Minimal LSP server over stdio: diagnostics (lex/parse), hover (`sem`
-//! descriptors + signatures), completion (keywords + document symbols),
-//! and documentSymbol. Spawned by editors as `sema-lsp` or `sema lsp --stdio`.
+//! Static project intelligence over stdio, shared with the read-only index CLI.
+//! Native/unit/budget completions and semantic tokens retain compiler ownership.
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
 
 use serde_json::{json, Value};
 
-use sema_core::ast::{
-    Decl, DeclKind, Directive, ExprKind, Lit, Module, StmtKind, SuiteKind, TypeKind,
-};
+use sema_core::ast::{Decl, DeclKind, Directive, ExprKind, Lit, Module, Stmt, StmtKind, TypeKind};
+use sema_core::budget::BudgetKey;
 use sema_core::lexer;
 use sema_core::parser;
 use sema_core::span::{SourceMap, Span};
 use sema_core::token::{Kw, Tok, Token};
+use sema_core::units;
+
+mod project;
+pub use project::{index_project, lint_project, lint_rules, source_project};
 
 /// Run the stdio LSP server loop until the client sends `exit`.
 pub fn run() {
@@ -24,6 +26,9 @@ pub fn run() {
 #[derive(Default)]
 struct Server {
     docs: HashMap<String, String>,
+    project: project::Workspace,
+    published: std::collections::BTreeSet<String>,
+    lint_disabled: bool,
 }
 
 impl Server {
@@ -37,8 +42,19 @@ impl Server {
             };
             let method = msg["method"].as_str().unwrap_or("").to_string();
             let id = msg.get("id").cloned();
+            if id.is_some() && method != "initialize" && method != "shutdown" {
+                self.project.ensure(
+                    &msg["params"],
+                    &self.docs,
+                    matches!(method.as_str(), "sema/projectGraph" | "workspace/symbol"),
+                );
+            }
             match method.as_str() {
                 "initialize" => {
+                    self.lint_disabled = !msg["params"]["initializationOptions"]["lint"]["enabled"]
+                        .as_bool()
+                        .unwrap_or(true);
+                    self.project.initialize(&msg["params"]);
                     self.reply(id, initialize_result());
                 }
                 "initialized" => {}
@@ -54,6 +70,13 @@ impl Server {
                         .unwrap_or("")
                         .to_string();
                     self.docs.insert(uri.clone(), text);
+                    if !self.buffers_within_limits() {
+                        break;
+                    }
+                    if let Some(version) = msg["params"]["textDocument"]["version"].as_i64() {
+                        self.project.versions.insert(uri.clone(), version);
+                    }
+                    self.project.invalidate(Some(&uri));
                     self.publish_diagnostics(&uri);
                 }
                 "textDocument/didChange" => {
@@ -69,6 +92,13 @@ impl Server {
                             }
                         }
                     }
+                    if !self.buffers_within_limits() {
+                        break;
+                    }
+                    if let Some(version) = msg["params"]["textDocument"]["version"].as_i64() {
+                        self.project.versions.insert(uri.clone(), version);
+                    }
+                    self.project.invalidate(Some(&uri));
                     self.publish_diagnostics(&uri);
                 }
                 "textDocument/didClose" => {
@@ -77,6 +107,9 @@ impl Server {
                         .unwrap_or("")
                         .to_string();
                     self.docs.remove(&uri);
+                    self.project.versions.remove(&uri);
+                    self.project.invalidate(Some(&uri));
+                    self.publish_diagnostics(&uri);
                 }
                 "textDocument/hover" => {
                     let r = self.hover(&msg["params"]);
@@ -94,9 +127,94 @@ impl Server {
                     let r = self.semantic_tokens(&msg["params"]);
                     self.reply(id, r);
                 }
+                "textDocument/didSave" | "workspace/didChangeWatchedFiles" => {
+                    let uri = msg["params"]["textDocument"]["uri"].as_str().unwrap_or("");
+                    self.project.invalidate(Some(uri));
+                    if let Some(changes) = msg["params"]["changes"].as_array() {
+                        for change in changes {
+                            self.project.invalidate(change["uri"].as_str());
+                        }
+                    }
+                    self.publish_diagnostics(uri);
+                }
+                "workspace/didChangeWorkspaceFolders" => {
+                    self.project.folders(&msg["params"]);
+                    self.publish_diagnostics("");
+                }
+                "workspace/didChangeConfiguration" => {
+                    self.lint_disabled = !msg["params"]["settings"]["sema"]["lint"]["enabled"]
+                        .as_bool()
+                        .unwrap_or(true);
+                    self.publish_diagnostics("");
+                }
+                "textDocument/codeAction" => {
+                    self.reply(
+                        id,
+                        self.project
+                            .code_actions(&msg["params"], &self.docs, !self.lint_disabled),
+                    );
+                }
+                "sema/projectGraph" => self.reply(id, self.project.graph(&msg["params"])),
+                "sema/source" => {
+                    let text = msg["params"]["uri"]
+                        .as_str()
+                        .and_then(|uri| self.project.source(uri));
+                    if let Some(text) = text {
+                        self.reply(id, json!({"text":text,"languageId":"sema"}));
+                    } else {
+                        self.error(id, -32602, "Unknown source URI");
+                    }
+                }
+                "workspace/symbol" => self.reply(
+                    id,
+                    self.project
+                        .symbols(msg["params"]["query"].as_str().unwrap_or("")),
+                ),
+                "textDocument/definition"
+                | "textDocument/references"
+                | "textDocument/typeDefinition"
+                | "textDocument/implementation"
+                | "textDocument/documentHighlight"
+                | "textDocument/prepareCallHierarchy"
+                | "callHierarchy/incomingCalls"
+                | "callHierarchy/outgoingCalls"
+                | "textDocument/signatureHelp"
+                | "textDocument/prepareRename"
+                | "textDocument/rename" => {
+                    let params = &msg["params"];
+                    let Some(snapshot) = self.project.snapshot(params) else {
+                        if method.ends_with("Rename") || method.ends_with("/rename") {
+                            self.error(id, -32602, "No complete project snapshot");
+                        } else if method == "textDocument/signatureHelp" {
+                            self.reply(id, Value::Null);
+                        } else {
+                            self.reply(id, json!([]));
+                        }
+                        continue;
+                    };
+                    let result = match method.as_str() {
+                        "textDocument/definition" => Ok(snapshot.definition(params)),
+                        "textDocument/references" => Ok(snapshot.references(params, false)),
+                        "textDocument/typeDefinition" => Ok(snapshot.type_definition(params)),
+                        "textDocument/implementation" => Ok(snapshot.implementation(params)),
+                        "textDocument/documentHighlight" => Ok(snapshot.references(params, true)),
+                        "textDocument/prepareCallHierarchy" => {
+                            Ok(snapshot.prepare_hierarchy(params))
+                        }
+                        "callHierarchy/incomingCalls" => Ok(snapshot.hierarchy(params, true)),
+                        "callHierarchy/outgoingCalls" => Ok(snapshot.hierarchy(params, false)),
+                        "textDocument/signatureHelp" => Ok(snapshot.signature_help(params)),
+                        "textDocument/prepareRename" => snapshot.prepare_rename(params),
+                        _ => snapshot.rename(params, &self.project.versions),
+                    };
+                    match result {
+                        Ok(value) => self.reply(id, value),
+                        Err(message) => self.error(id, -32602, &message),
+                    }
+                }
                 _ => {
                     if id.is_some() {
-                        self.reply(id, Value::Null);
+                        self.error(id, -32601, "Method not found");
                     }
                 }
             }
@@ -108,23 +226,67 @@ impl Server {
         send(&json!({"jsonrpc": "2.0", "id": id, "result": result}));
     }
 
+    fn error(&self, id: Option<Value>, code: i32, message: &str) {
+        if let Some(id) = id {
+            send(&json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}}));
+        }
+    }
+
     fn notify(&self, method: &str, params: Value) {
         send(&json!({"jsonrpc": "2.0", "method": method, "params": params}));
     }
 
-    fn publish_diagnostics(&self, uri: &str) {
-        let Some(src) = self.docs.get(uri) else {
-            return;
-        };
-        let map = SourceMap::new(src);
-        let diagnostics = match parser::parse(src) {
-            Ok(_) => Vec::new(),
-            Err(e) => vec![diagnostic(&map, e.span, &e.message)],
-        };
-        self.notify(
-            "textDocument/publishDiagnostics",
-            json!({"uri": uri, "diagnostics": diagnostics}),
-        );
+    fn buffers_within_limits(&self) -> bool {
+        let bytes: usize = self.docs.values().map(String::len).sum();
+        if self.docs.len() <= sema_runtime::loader::LOADER_MAX_MODULES
+            && bytes as u64 <= sema_runtime::loader::LOADER_MAX_AGGREGATE_SOURCE_BYTES
+        {
+            return true;
+        }
+        let message="Open buffers exceed the bounded source catalog; language server stopped without serving stale navigation.";
+        self.notify("window/logMessage", json!({"type":1,"message":message}));
+        eprintln!("sema-lsp: {message}");
+        false
+    }
+
+    fn publish_diagnostics(&mut self, uri: &str) {
+        self.project
+            .ensure(&json!({"textDocument":{"uri":uri}}), &self.docs, false);
+        let mut grouped = std::collections::BTreeMap::<String, Vec<Value>>::new();
+        for mut diagnostic in self.project.diagnostics(!self.lint_disabled) {
+            if let Some(uri) = diagnostic["uri"].as_str().map(str::to_owned) {
+                diagnostic.as_object_mut().unwrap().remove("uri");
+                grouped.entry(uri).or_default().push(diagnostic);
+            }
+        }
+        // Catalog diagnostics already cover indexed files. Reflected sema:
+        // declarations are read-only API text, not executable module bodies.
+        if let Some(src) = self
+            .docs
+            .get(uri)
+            .filter(|_| !uri.starts_with("sema:") && self.project.source(uri).is_none())
+        {
+            if let Err(error) = parser::parse(src) {
+                grouped
+                    .entry(uri.into())
+                    .or_insert_with(|| vec![diagnostic(src, error.span, &error.message)]);
+            }
+        }
+        let mut uris = std::mem::take(&mut self.published);
+        uris.extend(grouped.keys().cloned());
+        if !uri.is_empty() {
+            uris.insert(uri.into());
+        }
+        for uri in uris {
+            let diagnostics = grouped.remove(&uri).unwrap_or_default();
+            if !diagnostics.is_empty() {
+                self.published.insert(uri.clone());
+            }
+            self.notify(
+                "textDocument/publishDiagnostics",
+                json!({"uri":uri,"diagnostics":diagnostics}),
+            );
+        }
     }
 
     fn doc_and_module(&self, params: &Value) -> Option<(&String, Module)> {
@@ -135,22 +297,37 @@ impl Server {
     }
 
     fn hover(&self, params: &Value) -> Value {
+        // Unit hovers (§5.55) need only the token stream, so they also work
+        // while the document does not parse.
+        if let Some(src) = params["textDocument"]["uri"]
+            .as_str()
+            .and_then(|uri| self.docs.get(uri))
+        {
+            let offset = position_to_offset(src, params["position"].clone());
+            if let Some((text, span)) = unit_hover(src, offset) {
+                return hover_json(src, &text, span);
+            }
+        }
         let Some((src, module)) = self.doc_and_module(params) else {
-            return Value::Null;
+            return self
+                .project
+                .snapshot(params)
+                .map(|s| s.hover(params))
+                .unwrap_or(Value::Null);
         };
-        let map = SourceMap::new(src);
         let offset = position_to_offset(src, params["position"].clone());
+        if let Some((text, span)) = budget_key_hover(src, &module, offset) {
+            return hover_json(src, &text, span);
+        }
+        if let Some(snapshot) = self.project.snapshot(params) {
+            return snapshot.hover(params);
+        }
         for decl in &module.decls {
             if !span_contains(decl.span, offset) {
                 continue;
             }
             if let Some(text) = hover_text(decl) {
-                let (sl, sc) = map.locate(decl.span.start);
-                let (el, ec) = map.locate(decl.span.end);
-                return json!({
-                    "contents": {"kind": "markdown", "value": text},
-                    "range": range_json(sl, sc, el, ec),
-                });
+                return hover_json(src, &text, decl.span);
             }
         }
         Value::Null
@@ -204,7 +381,6 @@ impl Server {
             "ensure",
             "check",
             "invariant",
-            "repair",
             "where",
             "use",
             "sem",
@@ -220,11 +396,11 @@ impl Server {
             "examples",
             "justification",
             "monitor",
+            "capture",
             "supervise",
             "heal",
             "restart",
             "fallback",
-            "lane",
             "rollout",
             "on",
             "event",
@@ -234,15 +410,19 @@ impl Server {
             "role",
             "text",
             "context",
+            "state",
+            "slot",
             "model",
             "equation",
             "theorem",
             "assure",
             "test",
             "service",
-            "worker",
             "collector",
+            "export",
             "container",
+            "bind",
+            "lifetime",
             "component",
             "provide",
             "inject",
@@ -254,13 +434,13 @@ impl Server {
             "protocol",
             "law",
             "bridge",
+            "timeout",
             "parallel",
             "spawn",
             "scope",
             "validate",
             "when",
             "solve",
-            "differential",
             "symbol",
             "breakpoint",
             "operator",
@@ -271,10 +451,26 @@ impl Server {
             "until",
             "max_iters",
         ];
+        let resolved = self
+            .project
+            .snapshot(params)
+            .map(|s| s.completion(params))
+            .unwrap_or_default();
         let mut items: Vec<Value> = KEYWORDS
             .iter()
             .map(|k| json!({"label": k, "kind": 14}))
             .collect();
+        items.extend(resolved);
+        // The budget vocabulary (§5.54): the same five keys everywhere a
+        // budget is written, documented from the one schema the checker reads.
+        for key in BudgetKey::ALL {
+            items.push(json!({
+                "label": key.as_str(),
+                "kind": 5, // Field
+                "detail": "budget key",
+                "documentation": {"kind": "markdown", "value": key.hover()},
+            }));
+        }
         if let Some((_, module)) = self.doc_and_module(params) {
             for decl in &module.decls {
                 if let Some((name, kind)) = symbol_of(decl) {
@@ -292,7 +488,7 @@ impl Server {
         }) {
             items.push(json!({
                 "label": signature.name,
-                "kind": 4, // Constructor
+                "kind": if signature.shape == sema_runtime::native_registry::ShapeBehavior::Constructor { 4 } else { 3 },
                 "detail": signature.signature(),
                 "documentation": signature.doc,
             }));
@@ -313,40 +509,34 @@ impl Server {
         json!(items)
     }
 
-    /// Native-module member completion comes from the authoritative signature
-    /// registry when the document imports the namespace unaliased and the
-    /// cursor follows its top-level member prefix.
+    /// Native namespace and receiver completion reuses checker facts, so
+    /// imports/aliases work while parameters and local shadows remain honest.
     fn native_member_completion(&self, params: &Value) -> Option<Vec<Value>> {
-        use sema_runtime::native_registry::{self, MemberKind, NativeModule};
         let uri = params["textDocument"]["uri"].as_str()?;
         let src = self.docs.get(uri)?;
         let offset = position_to_offset(src, params["position"].clone()) as usize;
         let (head, segs) = member_chain_before(src, offset)?;
-        let module = match head.as_str() {
-            "math" => NativeModule::Math,
-            "lean" => NativeModule::Lean,
-            "smt" => NativeModule::Smt,
-            "cas" => NativeModule::Cas,
-            "latex" => NativeModule::Latex,
-            _ => return None,
-        };
         if !segs.is_empty() {
             return None;
         }
-        // Same bar as the static checker: an explicit unaliased import.
-        if !src
-            .lines()
-            .any(|line| line.trim() == format!("import {head}"))
-        {
-            return None;
-        }
-        let items: Vec<Value> = native_registry::members(module)
-            .map(|signature| {
+        // Make an incomplete member expression parseable without changing its
+        // receiver or any lexical binding before the cursor.
+        let mut parse_source = src.clone();
+        parse_source.insert_str(offset, "__completion");
+        let syntax = sema_core::parser::parse(&parse_source).ok()?;
+        let members = if let Some(snapshot) = self.project.snapshot(params) {
+            snapshot.native_completion(uri, &parse_source, &syntax, offset as u32, &head)
+        } else {
+            sema_runtime::check::native_completion_standalone(&syntax, offset as u32, &head)
+        }?;
+        let items: Vec<Value> = members
+            .into_iter()
+            .map(|member| {
                 json!({
-                    "label": signature.name,
-                    "kind": if signature.kind == MemberKind::Constant { 21 } else { 3 },
-                    "detail": signature.signature(),
-                    "documentation": signature.doc,
+                    "label": member.name,
+                    "kind": if member.constant { 21 } else { 3 },
+                    "detail": member.detail,
+                    "documentation": member.documentation,
                 })
             })
             .collect();
@@ -354,20 +544,20 @@ impl Server {
     }
 
     fn document_symbols(&self, params: &Value) -> Value {
+        if let Some(snapshot) = self.project.snapshot(params) {
+            return snapshot.document_symbols(params);
+        }
         let Some((src, module)) = self.doc_and_module(params) else {
             return json!([]);
         };
-        let map = SourceMap::new(src);
         let mut out = Vec::new();
         for decl in &module.decls {
             if let Some((name, kind)) = symbol_of(decl) {
-                let (sl, sc) = map.locate(decl.span.start);
-                let (el, ec) = map.locate(decl.span.end);
                 out.push(json!({
                     "name": name,
                     "kind": symbol_kind(kind),
-                    "range": range_json(sl, sc, el, ec),
-                    "selectionRange": range_json(sl, sc, sl, sc),
+                    "range": project::range(src,decl.span),
+                    "selectionRange": project::range(src,Span {start:decl.span.start,end:decl.span.start}),
                 }));
             }
         }
@@ -383,8 +573,7 @@ impl Server {
         let src = self.docs.get(uri)?;
         let offset = position_to_offset(src, params["position"].clone()) as usize;
         let (head, segs) = member_chain_before(src, offset)?;
-        let root = project_root(uri)?;
-        let configs = scan_config_sources(&root);
+        let configs = self.project.snapshot(params)?.config_sources();
         if configs.is_empty() {
             return None;
         }
@@ -415,7 +604,12 @@ impl Server {
                     None
                 }
             })?;
-        let text = std::fs::read_to_string(configs.get(&cfg_name)?).ok()?;
+        let path = configs.get(&cfg_name)?;
+        let metadata = std::fs::symlink_metadata(path).ok()?;
+        if !metadata.is_file() || metadata.len() > sema_runtime::loader::LOADER_MAX_SOURCE_BYTES {
+            return None;
+        }
+        let text = std::fs::read_to_string(path).ok()?;
         let tree = parse_config_keys(&text);
         let node = walk_keys(&tree, &segs)?;
         let items: Vec<Value> = node
@@ -433,11 +627,14 @@ impl Server {
     /// `textDocument/semanticTokens/full` — a bounded, layout-aware pass over
     /// the REAL lexer's token stream. Emits only what the TextMate grammar
     /// cannot resolve exactly (declaration names, signature parameters,
-    /// effect-row capabilities, decorators); strings, keywords, and numbers
-    /// are deliberately left to the grammar so its finer escape/interpolation
-    /// scopes are never overridden by a flat semantic token. Positions and
-    /// lengths are UTF-16 code units (the LSP default encoding) — Sema
-    /// sources legitimately carry Unicode math, so byte columns would drift.
+    /// effect-row capabilities, decorators, quantity literals); strings,
+    /// keywords, and plain numbers are deliberately left to the grammar so its
+    /// finer escape/interpolation scopes are never overridden by a flat
+    /// semantic token. Quantity literals (`250ms`, §5.55) are the exception:
+    /// which suffixes are units is decided by the lexer's unit table, not a
+    /// regex. Positions and lengths are UTF-16 code units (the LSP default
+    /// encoding) — Sema sources legitimately carry Unicode math, so byte
+    /// columns would drift.
     fn semantic_tokens(&self, params: &Value) -> Value {
         let Some(uri) = params["textDocument"]["uri"].as_str() else {
             return Value::Null;
@@ -492,56 +689,6 @@ fn member_chain_before(src: &str, offset: usize) -> Option<(String, Vec<String>)
         .map(|s| s.to_string())
         .collect();
     Some((head.to_string(), segs))
-}
-
-/// Walk up from the edited file to the project root (the dir with `sema.toml`).
-fn project_root(uri: &str) -> Option<std::path::PathBuf> {
-    let path = uri.strip_prefix("file://").unwrap_or(uri);
-    let mut dir = std::path::Path::new(path).parent();
-    while let Some(d) = dir {
-        if d.join("sema.toml").is_file() {
-            return Some(d.to_path_buf());
-        }
-        dir = d.parent();
-    }
-    None
-}
-
-/// Scan `root/src` (recursively) for `config` declarations, mapping each config
-/// type name to its first declared YAML/JSON file source (resolved under root).
-fn scan_config_sources(
-    root: &std::path::Path,
-) -> std::collections::HashMap<String, std::path::PathBuf> {
-    let mut out = std::collections::HashMap::new();
-    let mut stack = vec![root.join("src")];
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for e in entries.flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                stack.push(p);
-            } else if p.extension().map(|x| x == "sema").unwrap_or(false) {
-                let Ok(text) = std::fs::read_to_string(&p) else {
-                    continue;
-                };
-                let Ok(module) = parser::parse(&text) else {
-                    continue;
-                };
-                for decl in &module.decls {
-                    if let DeclKind::Suite(s) = &decl.kind {
-                        if s.kw == SuiteKind::Config {
-                            if let Some(rel) = config_source_path(&s.body) {
-                                out.insert(s.name.clone(), root.join(rel));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    out
 }
 
 /// The first `source yaml|json "<path>"` literal in a config body.
@@ -741,7 +888,7 @@ fn symbol_of(decl: &Decl) -> Option<(String, u32)> {
         DeclKind::Trait(t) => (t.name.clone(), 8),   // Interface
         DeclKind::Model { name, .. } => (name.clone(), 6), // Variable-ish
         DeclKind::Suite(s) => (s.name.clone(), 7),   // Class-ish
-        DeclKind::Provide(d) => (d.name.clone(), 3),
+        DeclKind::Provide(d, _) => (d.name.clone(), 3),
         DeclKind::Operator(o) => (format!("operator {}", o.op), 24),
         DeclKind::Bridge(b) => (b.name.clone(), 9), // Module
         DeclKind::Test { name, .. } => (format!("test {name}"), 3),
@@ -817,36 +964,168 @@ fn hover_text(decl: &Decl) -> Option<String> {
     }
 }
 
-fn diagnostic(map: &SourceMap, span: Span, message: &str) -> Value {
-    let (sl, sc) = map.locate(span.start);
-    let (el, ec) = map.locate(span.end.max(span.start + 1));
-    json!({
-        "range": range_json(sl, sc, el, ec),
-        "severity": 1,
-        "source": "sema",
-        "message": message,
-    })
+/// The body statements of a callable declaration that can carry a `budget`
+/// clause (agent, circuit, `simulate def` / `def ... by`, operator).
+fn callable_body(decl: &Decl) -> Option<&[Stmt]> {
+    match &decl.kind {
+        DeclKind::Def(def) => Some(&def.body),
+        DeclKind::Agent(agent) => Some(&agent.callable.body),
+        DeclKind::Circuit(circuit) => Some(&circuit.callable.body),
+        DeclKind::Operator(operator) => Some(&operator.body),
+        _ => None,
+    }
 }
 
-fn range_json(sl: u32, sc: u32, el: u32, ec: u32) -> Value {
-    // LSP is 0-based; SourceMap is 1-based.
-    json!({
-        "start": {"line": sl - 1, "character": sc - 1},
-        "end": {"line": el - 1, "character": ec - 1},
-    })
+/// Hover for a key of a `budget` clause (LANGUAGE §5.54 Budgets): the text is
+/// `BudgetKey::hover`, the same schema the checker and the runtime read.
+fn budget_key_hover(src: &str, module: &Module, offset: u32) -> Option<(String, Span)> {
+    let clause = module
+        .decls
+        .iter()
+        .filter(|decl| span_contains(decl.span, offset))
+        .filter_map(callable_body)
+        .flatten()
+        .find(|stmt| {
+            span_contains(stmt.span, offset)
+                && matches!(
+                    &stmt.kind,
+                    StmtKind::Directive {
+                        name: Directive::Budget,
+                        ..
+                    }
+                )
+        })?;
+    let base = clause.span.start;
+    let text = src.get(base as usize..clause.span.end as usize)?;
+    let tokens = lexer::lex(text).ok()?;
+    tokens
+        .windows(2)
+        .find_map(|pair| match (&pair[0].tok, &pair[1].tok) {
+            (Tok::Ident(name), Tok::Assign) => {
+                let span = Span {
+                    start: base + pair[0].span.start,
+                    end: base + pair[0].span.end,
+                };
+                if !span_contains(span, offset) {
+                    return None;
+                }
+                BudgetKey::parse(name).map(|key| (key.hover(), span))
+            }
+            _ => None,
+        })
+}
+
+/// Hover for units of measure (LANGUAGE §5.55), from the real lexer's token
+/// stream: a quantity literal (`2.5nm` → `2.5 nm — nanometre = 1e-9 m
+/// (length)`), the unit string of `Quantity(x, "m^2/s")` / `.to("…")` /
+/// `.value_in("…")`, and a `Quantity[…]` dimension annotation. All text
+/// comes from `sema_core::units`, the table the lexer, checker and runtime
+/// share.
+fn unit_hover(src: &str, offset: u32) -> Option<(String, Span)> {
+    let tokens = lexer::lex(src).ok()?;
+    let index = tokens
+        .iter()
+        .position(|token| span_contains(token.span, offset))?;
+    match &tokens[index].tok {
+        Tok::Quantity(value, suffix) => {
+            let description = units::describe(suffix)?;
+            Some((
+                format!("{} {description}", units::format_magnitude(*value)),
+                tokens[index].span,
+            ))
+        }
+        Tok::Str(text) if is_unit_argument(&tokens, index) => {
+            Some((units::describe(text)?, tokens[index].span))
+        }
+        _ => quantity_annotation_hover(src, &tokens, index),
+    }
+}
+
+/// Whether the string token at `index` is the unit argument of
+/// `Quantity(value, "u")` or of
+/// a `.to("u")` / `.value_in("u")` call.
+fn is_unit_argument(tokens: &[Token], index: usize) -> bool {
+    let ident = |i: Option<usize>| match i.and_then(|i| tokens.get(i)) {
+        Some(Token {
+            tok: Tok::Ident(name),
+            ..
+        }) => Some(name.as_str()),
+        _ => None,
+    };
+    match index.checked_sub(1).map(|i| &tokens[i].tok) {
+        Some(Tok::LParen) => {
+            matches!(ident(index.checked_sub(2)), Some("to" | "value_in"))
+                && index >= 3
+                && matches!(tokens[index - 3].tok, Tok::Dot)
+        }
+        Some(Tok::Comma) => {
+            // Walk back over the first argument to the call's `(`; the
+            // string must be the second argument.
+            let mut depth = 0usize;
+            for open in (0..index - 1).rev() {
+                match tokens[open].tok {
+                    Tok::RParen | Tok::RBracket | Tok::RBrace => depth += 1,
+                    Tok::LParen | Tok::LBracket | Tok::LBrace if depth > 0 => depth -= 1,
+                    Tok::LParen => {
+                        return matches!(ident(open.checked_sub(1)), Some("Quantity"));
+                    }
+                    Tok::Comma if depth == 0 => return false,
+                    Tok::LBracket | Tok::LBrace | Tok::Newline => return false,
+                    _ => {}
+                }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+/// Hover anywhere on a `Quantity[<unit expr>]` annotation: its dimension.
+fn quantity_annotation_hover(src: &str, tokens: &[Token], index: usize) -> Option<(String, Span)> {
+    // Find the annotation's `Quantity` `[` opener at or before `index`.
+    let start = (0..=index).rev().find(|&i| {
+        matches!(&tokens[i].tok, Tok::Ident(name) if name == "Quantity")
+            && matches!(tokens.get(i + 1).map(|t| &t.tok), Some(Tok::LBracket))
+    })?;
+    let mut depth = 0usize;
+    let close = (start + 1..tokens.len()).find(|&i| match tokens[i].tok {
+        Tok::LBracket => {
+            depth += 1;
+            false
+        }
+        Tok::RBracket => {
+            depth -= 1;
+            depth == 0
+        }
+        _ => false,
+    })?;
+    if index > close {
+        return None;
+    }
+    let text = src
+        .get(tokens[start + 1].span.end as usize..tokens[close].span.start as usize)?
+        .trim();
+    let dims = units::dims_of(text).ok()?;
+    let span = Span {
+        start: tokens[start].span.start,
+        end: tokens[close].span.end,
+    };
+    Some((
+        format!("`Quantity[{text}]` — {}", units::describe_dims(dims)),
+        span,
+    ))
+}
+
+fn hover_json(src: &str, text: &str, span: Span) -> Value {
+    json!({"contents":{"kind":"markdown","value":text},"range":project::range(src,span)})
+}
+
+fn diagnostic(src: &str, span: Span, message: &str) -> Value {
+    json!({"range":project::range(src,span),"severity":1,"source":"sema","message":message})
 }
 
 fn position_to_offset(src: &str, pos: Value) -> u32 {
-    let line = pos["line"].as_u64().unwrap_or(0) as usize;
-    let character = pos["character"].as_u64().unwrap_or(0) as usize;
-    let mut offset = 0usize;
-    for (i, l) in src.split('\n').enumerate() {
-        if i == line {
-            return (offset + character.min(l.len())) as u32;
-        }
-        offset += l.len() + 1;
-    }
-    offset as u32
+    project::offset(src, &pos)
 }
 
 fn span_contains(span: Span, offset: u32) -> bool {
@@ -864,6 +1143,7 @@ const SEMANTIC_TOKEN_TYPES: &[&str] = &[
     "parameter", // 5 — signature parameter names
     "namespace", // 6 — effect-row capability segments (!{fs.read, …})
     "decorator", // 7 — @name decorators
+    "number",    // 8 — quantity literals (`250ms`, `1.5s`)
 ];
 
 const SEM_FUNCTION: u32 = 0;
@@ -874,6 +1154,7 @@ const SEM_TYPE: u32 = 4;
 const SEM_PARAMETER: u32 = 5;
 const SEM_NAMESPACE: u32 = 6;
 const SEM_DECORATOR: u32 = 7;
+const SEM_NUMBER: u32 = 8;
 
 /// Soft suite keywords whose following identifier names a type-like
 /// declaration (`policy Gate:`); gated on line-start position so ordinary
@@ -889,7 +1170,6 @@ const SEM_SUITE_WORDS: &[&str] = &[
     "container",
     "component",
     "service",
-    "worker",
     "event",
     "subscriber",
     "model",
@@ -908,6 +1188,7 @@ fn semantic_spans(tokens: &[Token]) -> Vec<(Span, u32)> {
         let at_line_start = line_start;
         let is_layout = matches!(token.tok, Tok::Newline | Tok::Indent | Tok::Dedent);
         match &token.tok {
+            Tok::Quantity(..) => spans.push((token.span, SEM_NUMBER)),
             Tok::At => {
                 if let Some(next) = tokens.get(i + 1) {
                     if matches!(next.tok, Tok::Ident(_)) {
@@ -1071,7 +1352,19 @@ fn encode_semantic_tokens(src: &str, mut spans: Vec<(Span, u32)>) -> Vec<u32> {
 fn initialize_result() -> Value {
     json!({
         "capabilities": {
-            "textDocumentSync": 1, // full
+            "textDocumentSync": {"openClose":true,"change":1,"save":{"includeText":false}},
+            "positionEncoding":"utf-16",
+            "definitionProvider":true,
+            "referencesProvider":true,
+            "typeDefinitionProvider":true,
+            "implementationProvider":true,
+            "documentHighlightProvider":true,
+            "codeActionProvider":{"codeActionKinds":["quickfix"]},
+            "workspaceSymbolProvider":true,
+            "callHierarchyProvider":true,
+            "signatureHelpProvider":{"triggerCharacters":["(",","]},
+            "renameProvider":{"prepareProvider":true},
+            "workspace":{"workspaceFolders":{"supported":true,"changeNotifications":true}},
             "hoverProvider": true,
             "completionProvider": {"triggerCharacters": ["."]},
             "documentSymbolProvider": true,
@@ -1112,6 +1405,9 @@ fn read_message<R: Read>(reader: &mut R) -> Option<Value> {
         .lines()
         .find_map(|l| l.strip_prefix("Content-Length:"))
         .and_then(|v| v.trim().parse().ok())?;
+    if len > 8 * 1024 * 1024 {
+        return None;
+    }
     let mut body = vec![0u8; len];
     reader.read_exact(&mut body).ok()?;
     serde_json::from_slice(&body).ok()

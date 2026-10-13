@@ -1,28 +1,89 @@
-from finops_ledger.config import LedgerApp, LedgerRuntime
+from finops_ledger.config import LedgerApp, LedgerRuntime, discover_statement_files
+from finops_ledger.offline import OfflineBatchRecord, compute_offline_batch, persist_offline_batch
 from finops_ledger.policies import LedgerOps
-from finops_ledger.supervision import run_reconciliation_batch
-from finops_ledger.totals import escalation_threshold, fee_estimate, mean_amount_floor, net_position
+from std.json import encode as encode_json
 
 assure gold
 
+pub struct LedgerRunRecord:
+    profile: str
+    tenant: str
+    dry_run: bool
+    files: list[str]
+    batches: list[OfflineBatchRecord]
+
+pub def run_inputs(files: list[str], ledger_path: str, tenant: str, dry_run: bool) -> LedgerRunRecord !{fs.read, fs.write, ffi.call}:
+    require len(files) > 0
+    ordered_files = sorted(files)
+    # Complete admission/computation before any domain output is written.
+    batches = [compute_offline_batch(input_path, ledger_path, tenant) for input_path in ordered_files]
+    record = LedgerRunRecord(profile="offline-typed-reconciliation", tenant=tenant, dry_run=dry_run, files=ordered_files, batches=batches)
+    if not dry_run:
+        for batch in batches:
+            persist_offline_batch(batch)
+        fs.write_text("state/last-run.json", encode_json(record))?
+    return record
+
 @LedgerApp
 @LedgerOps
-def main() -> None !{fs.read, fs.write, ffi.call, model.invoke, model.embed, net.connect, code.patch, observe.record}:
+pub def main() -> LedgerRunRecord !{fs.read, fs.write, ffi.call}:
     runtime = inject LedgerRuntime
-    # Pre-flight over the certified-total control kernels (§3.6, D129): the
-    # claims were verified at load, so these run on every batch invocation.
-    control_totals = [125000, -30450, 4750]
-    ensure net_position(control_totals) == 99300
-    ensure mean_amount_floor(control_totals) == 33100
-    ensure fee_estimate(net_position(control_totals), 25) == 248
-    ensure escalation_threshold({"high": 250000, "severe": 50000}, "severe") == 50000
-    batches = runtime.statement_files()
-    for statement_path in batches:
-        if runtime.cfg.dry_run:
-            log.info("dry run: reconciliation batch would execute", path=statement_path)
-            continue
-        summary = run_reconciliation_batch(statement_path, runtime.cfg.paths.ledger_snapshot)
-        log.info("reconciliation batch complete", lines=summary.statement_lines, drafts=summary.drafts)
+    return run_inputs(runtime.statement_files(), runtime.cfg.paths.ledger_snapshot, runtime.cfg.tenant, runtime.cfg.dry_run)
 
-test "entrypoint preflight validates certified control totals":
-    main()
+pub def domain_fingerprints(input_dir: str) -> list[str] !{fs.read}:
+    mut fingerprints: list[str] = []
+    if not fs.is_dir(input_dir):
+        return fingerprints
+    fingerprints.append(f"directory:{input_dir}")
+    for name in sorted(fs.list(input_dir)):
+        input_path = f"{input_dir}/{name}"
+        if fs.is_dir(input_path):
+            for fingerprint in domain_fingerprints(input_path):
+                fingerprints.append(fingerprint)
+        else:
+            ensure fs.is_file(input_path)
+            fingerprints.append(f"{input_path}:{file_sha256(input_path)}")
+    return fingerprints
+
+pub def output_fingerprints() -> list[str] !{fs.read}:
+    # Audit every write prefix admitted by LedgerOps, not unrelated exports.
+    return domain_fingerprints("state") + domain_fingerprints("out/metrics")
+
+test "dry run computes actual discovered decisions without domain writes":
+    before = output_fingerprints()
+    record = run_inputs(discover_statement_files("inbound/statements"), "state/ledger/current.json", "dry-tenant", true)
+    ensure record.dry_run and record.tenant == "dry-tenant"
+    ensure record.files == ["inbound/statements/01-primary.csv", "inbound/statements/02-review.csv"]
+    ensure len(record.batches) == 2
+    ensure record.batches[0].decisions[0].ledger_entry_id == Some("entry-primary")
+    ensure len(record.batches[1].drafts) == 1
+    ensure all(batch.tenant == "dry-tenant" for batch in record.batches)
+    ensure output_fingerprints() == before
+
+test "degraded dry run also writes no domain records":
+    before = output_fingerprints()
+    record = run_inputs(["inbound/statements/01-primary.csv"], "state/invalid-ledger.json", "dry-tenant", true)
+    ensure record.batches[0].degraded
+    ensure len(record.batches[0].decisions) == 0
+    ensure output_fingerprints() == before
+
+test "all statements admit before any batch publication":
+    before = output_fingerprints()
+    mut rejected = false
+    expect admitted_run = run_inputs(["inbound/statements/01-primary.csv", "inbound/zz-mixed-accounts.csv"], "state/ledger/current.json", "no-write", false):
+        pass
+    except Error:
+        rejected = true
+    ensure rejected
+    ensure output_fingerprints() == before
+
+test "tenant binds actual discovered alternate-file computation":
+    files = discover_statement_files("inbound/alternate")
+    first = run_inputs(files, "state/ledger/current.json", "tenant-one", true)
+    second = run_inputs(files, "state/ledger/current.json", "tenant-two", true)
+    ensure first.tenant == "tenant-one" and second.tenant == "tenant-two"
+    ensure first.files == ["inbound/alternate/03-changed.csv"]
+    ensure first.batches[0].tenant == "tenant-one"
+    ensure second.batches[0].tenant == "tenant-two"
+    ensure first.batches[0].lines[0].amount.minor_units == 125001
+    ensure first.batches[0].decisions == second.batches[0].decisions

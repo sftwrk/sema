@@ -44,6 +44,47 @@ fn module_gold_cannot_silently_run_as_cli_silver() {
 }
 
 #[test]
+fn falsified_mutant_does_not_require_refuzzing_its_impossible_domain() {
+    let root = project(&[(
+        "main.sema",
+        r#"
+assure gold
+
+@assure(gold)
+def admitted(x: int) -> bool !{}:
+    return x == 0 or x == 1
+
+def identity(x: int) -> int !{}:
+    require admitted(x)
+    ensure result == x
+    return x
+
+test "accepted inputs and their immediate neighbors":
+    ensure admitted(0)
+    ensure admitted(1)
+    ensure not admitted(-1)
+    ensure not admitted(2)
+
+def main() -> None !{}:
+    pass
+"#,
+    )]);
+    let report = run_assure(&root, None).unwrap();
+    assert!(report.pass, "{:?}", report.inadequacies);
+    assert_eq!(property(&report, "identity").1, 64);
+    let target = report
+        .mutation_targets
+        .iter()
+        .find(|(name, _, _, _)| name.contains("admitted@"))
+        .unwrap();
+    assert!(target.2 > 0);
+    assert_eq!(
+        target.1, target.2,
+        "every changed admission rule has a real counterexample"
+    );
+}
+
+#[test]
 fn manifest_and_function_gold_cannot_silently_run_as_cli_silver() {
     let manifest_root = project(&[(
         "main.sema",
@@ -118,7 +159,7 @@ fn nested_statement_ensure_does_not_launder_property_coverage() {
 fn agent_and_circuit_contracts_are_discovered_and_fuzzed() {
     let root = project(&[(
         "main.sema",
-        "agent broken_agent(value: int) -> str by fixture_model:\n    budget model_calls=1, tokens=16\n    ensure false\n\ncircuit broken_circuit(value: int) -> int !{}:\n    ensure false\n    return value\n\ndef main() -> None !{}:\n    pass\n",
+        "model fixture_model = model(\"fixture_model\")\nagent broken_agent(value: int) -> str by fixture_model:\n    budget model_calls=1, tokens=16\n    ensure false\n\ncircuit broken_circuit(value: int) -> int !{}:\n    ensure false\n    return value\n\ndef main() -> None !{}:\n    pass\n",
     )]);
     fs::write(root.join("sema.toml"), "[engine]\ndeterministic = true\n").unwrap();
 
@@ -223,7 +264,7 @@ fn struct_enum_and_impl_method_contracts_are_discovered() {
 fn simulate_function_contract_is_executed_when_a_backend_is_configured() {
     let root = project(&[(
         "main.sema",
-        "simulate def broken(value: int) -> int by fixture_model:\n    sem \"return an integer\"\n    ensure false\n\ndef main() -> None !{}:\n    pass\n",
+        "model fixture_model = model(\"fixture_model\")\nsimulate def broken(value: int) -> int by fixture_model:\n    sem \"return an integer\"\n    ensure false\n\ndef main() -> None !{}:\n    pass\n",
     )]);
     fs::write(root.join("sema.toml"), "[engine]\ndeterministic = true\n").unwrap();
 
@@ -261,7 +302,7 @@ fn operator_and_template_contracts_are_discovered() {
 fn simulate_operator_direct_preconditions_filter_generated_inputs() {
     let root = project(&[(
         "main.sema",
-        "simulate operator +(left: int, right: int) -> int by fixture_model:\n    require left >= 0\n    ensure true\n\ndef main() -> None !{}:\n    pass\n",
+        "model fixture_model = model(\"fixture_model\")\nsimulate operator +(left: int, right: int) -> int by fixture_model:\n    require left >= 0\n    ensure true\n\ndef main() -> None !{}:\n    pass\n",
     )]);
     fs::write(root.join("sema.toml"), "[engine]\ndeterministic = true\n").unwrap();
 
@@ -278,11 +319,10 @@ fn property_fuzzed_context_transition_supplies_contract_evidence() {
         "main.sema",
         concat!(
             "context WorkflowContext:\n",
-            "    model fixture_model\n",
             "    state idle | done\n",
             "    transition idle -> done on advance(value: int):\n",
             "        ensure true\n\n",
-            "simulate operator +(left: int, right: int) -> int by fixture_model:\n",
+            "model fixture_model = model(\"fixture_model\")\nsimulate operator +(left: int, right: int) -> int by fixture_model:\n",
             "    use context WorkflowContext.advance(left)\n",
             "    ensure true\n\n",
             "def main() -> None !{}:\n",
@@ -304,8 +344,7 @@ fn context_coverage_is_independent_of_module_discovery_order() {
             "alpha.sema",
             concat!(
                 "pub context WorkflowContext:\n",
-                "    model fixture_model\n",
-                "    state idle | done\n",
+                    "    state idle | done\n",
                 "    transition idle -> done on advance(value: int):\n",
                 "        ensure true\n",
             ),
@@ -314,7 +353,7 @@ fn context_coverage_is_independent_of_module_discovery_order() {
             "zeta.sema",
             concat!(
                 "from alpha import WorkflowContext\n\n",
-                "simulate operator +(left: int, right: int) -> int by fixture_model:\n",
+                "model fixture_model = model(\"fixture_model\")\nsimulate operator +(left: int, right: int) -> int by fixture_model:\n",
                 "    use context WorkflowContext.advance(left)\n",
                 "    ensure true\n",
             ),
@@ -335,7 +374,6 @@ fn unreferenced_context_transition_remains_inadequate() {
         "main.sema",
         concat!(
             "context WorkflowContext:\n",
-            "    model fixture_model\n",
             "    state idle | done\n",
             "    transition idle -> done on advance(value: int):\n",
             "        ensure true\n\n",
@@ -362,13 +400,12 @@ fn duplicate_context_events_remain_ambiguous_after_property_fuzzing() {
         "main.sema",
         concat!(
             "context WorkflowContext:\n",
-            "    model fixture_model\n",
             "    state idle | active | done\n",
             "    transition idle -> active on advance(value: int):\n",
             "        ensure true\n",
             "    transition active -> done on advance(value: int):\n",
             "        ensure true\n\n",
-            "simulate operator +(left: int, right: int) -> int by fixture_model:\n",
+            "model fixture_model = model(\"fixture_model\")\nsimulate operator +(left: int, right: int) -> int by fixture_model:\n",
             "    use context WorkflowContext.advance(left)\n",
             "    ensure true\n\n",
             "def main() -> None !{}:\n",
@@ -677,7 +714,7 @@ fn decorator_public_result_must_satisfy_the_declared_postcondition() {
 fn plain_ported_output_is_not_accepted_as_property_evidence() {
     let root = project(&[(
         "main.sema",
-        "ported def imported(value: int) -> int from \"missing.py\":\n    ensure result == value\n    differential against source\n\ndef main() -> None !{}:\n    pass\n",
+        "ported def imported(value: int) -> int from \"missing.py\":\n    ensure result == value\n\ndef main() -> None !{}:\n    pass\n",
     )]);
 
     let report = run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();

@@ -44,7 +44,7 @@ def main() -> bool !{}:
         is_nan(math.nan) and is_infinite(math.inf),
         is_exact(QQ(1, 3)) and is_exact(interval(1.0)),
         is_symbolic(symbolic_probe) and is_tensor(dense) and is_tensor(sparse_value),
-        is_quantity(Quantity(1.0, "m")) and is_quantity(to_quantity(1.0, "m")),
+        is_quantity(Quantity(1.0, "m")) and is_quantity(1m),
     ])
 "#;
 

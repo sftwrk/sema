@@ -8,16 +8,16 @@ carry a concrete checked counterexample.
 
 assure silver
 
-equation binomial_cube() -> Proof:
+equation binomial_cube() -> ProofResult:
     return prove_identity(
         ("x" + "y")^3,
         "x"^3 + 3*"x"^2*"y" + 3*"x"*"y"^2 + "y"^3,
     )
 
-equation false_square() -> Proof:
+equation false_square() -> ProofResult:
     return prove_identity("x"^2, "x")
 
-equation domain_sensitive() -> Proof:
+equation domain_sensitive() -> ProofResult:
     return prove_identity("x" / "x", 1)
 
 test "checked polynomial proof outcomes remain distinct":

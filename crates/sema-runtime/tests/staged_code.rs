@@ -71,10 +71,10 @@ fn admission_rejects_untyped_and_wildcard_functions() {
 #[test]
 fn staged_agent_runs_only_inside_its_envelope() {
     let output = run(concat!(
-        "from std.agents import AgentEnvelope\n",
+        "from std.agents import AgentEnvelope, Budget\n",
         "def main() -> str !{code.exec(\"agent-sandbox\"), agent.spawn, model.invoke}:\n",
-        "    source = \"agent specialist(input: str) -> str by bounded:\\n    sem \\\"Return bounded work\\\"\\n    budget model_calls=1, tokens=64\\n\"\n",
-        "    mut envelope = AgentEnvelope(input_type=\"str\", output_type=\"str\", allowed_models=[\"bounded\"], tools=[], max_model_calls=1, max_tokens=64, max_children=0, max_spawn_depth=0)\n",
+        "    source = \"agent specialist(input: str) -> str by bounded:\\n    sem \\\"Return bounded work\\\"\\n    budget model_calls=1, tokens=64, agent_calls=0, spawn_depth=0\\n\"\n",
+        "    mut envelope = AgentEnvelope(input_type=\"str\", output_type=\"str\", allowed_models=[\"bounded\"], tools=[], budget=Budget(model_calls=1, tokens=64, agent_calls=0, spawn_depth=0))\n",
         "    staged = compile(source, under=envelope)?\n",
         "    return staged.run(\"proof\")\n",
     ))
@@ -96,10 +96,10 @@ fn staged_agent_admission_requires_an_envelope() {
 #[test]
 fn staged_agent_execution_also_requires_spawn_authority() {
     let error = run(concat!(
-        "from std.agents import AgentEnvelope\n",
+        "from std.agents import AgentEnvelope, Budget\n",
         "def main() -> str !{code.exec(\"agent-sandbox\"), model.invoke}:\n",
-        "    source = \"agent specialist(input: str) -> str by bounded:\\n    sem \\\"Return bounded work\\\"\\n    budget model_calls=1\\n\"\n",
-        "    envelope = AgentEnvelope(input_type=\"str\", output_type=\"str\", allowed_models=[\"bounded\"], tools=[], max_model_calls=1, max_tokens=64, max_children=0, max_spawn_depth=0)\n",
+        "    source = \"agent specialist(input: str) -> str by bounded:\\n    sem \\\"Return bounded work\\\"\\n    budget model_calls=1, tokens=64, agent_calls=0, spawn_depth=0\\n\"\n",
+        "    envelope = AgentEnvelope(input_type=\"str\", output_type=\"str\", allowed_models=[\"bounded\"], tools=[], budget=Budget(model_calls=1, tokens=64, agent_calls=0, spawn_depth=0))\n",
         "    staged = compile(source, under=envelope)?\n",
         "    return staged.run(\"proof\")\n",
     ))

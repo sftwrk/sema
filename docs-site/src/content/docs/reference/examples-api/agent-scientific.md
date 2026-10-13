@@ -1,30 +1,48 @@
 ---
 title: "agent-scientific"
-description: "The agent-scientific worked example."
+description: "Scripted scientific consumer. Explicit consumer/numerical evidence, not external production qualification."
 sidebar:
   order: 11
 ---
 
-> The agent-scientific worked example.
+> Scripted scientific consumer. Explicit consumer/numerical evidence, not external production qualification.
 
-Run it from `sema/`:
+Classification: **example**. Required assurance: **silver**. These are requirements, not a claim of passing evidence.
 
-```bash
-sema check examples/agent-scientific
-SEMA_STRICT=1 sema run examples/agent-scientific
-sema assure examples/agent-scientific --grade silver
-```
+The [canonical release manifest](https://github.com/Xpitfire/sema/blob/main/scripts/examples-manifest.json) owns admitted source/data, profile environment, package bootstrap and behavioral validators. Portable consumer evidence does not certify real models, clinical decisions, hardware or qualified performance.
 
-## Source
+This project has no separate README; the profile prerequisites below and canonical manifest are authoritative.
 
-### `src/main.sema`
+## Profiles and prerequisites
 
-```sema
-"""A failed experiment triggers a bounded dynamically admitted proof auditor."""
+- **scripted-scientific-consumer**: lane `portable`, expected `success`; program arguments `[]`.
+  Explicit profile environment: `{}`.
 
-from std.agents import AgentSpec, AgentEnvelope
+## Source preview
+
+Named real-context fragment: [`examples/agent-scientific/src/main.sema`](https://github.com/Xpitfire/sema/blob/main/examples/agent-scientific/src/main.sema), lines 1–80 of 212. This bounded preview is not a standalone runnable program. Run the admitted whole project; do not paste an excerpt as a demo.
+
+```text
+"""Bounded scientific-agent orchestration under an explicit synthetic provider.
+
+This finite deterministic consumer profile admits two concrete arithmetic
+claims and named observations. A mismatch triggers an envelope-admitted proof
+auditor and guarded revision; an agreeing observation takes the unchanged
+branch. Input-sensitive @provides("agent.execute") outputs are synthetic
+protocol fixtures, not ML inference, experiment validation or proof accuracy.
+The verifier checks exact admitted fixture provenance. Its false outcome is
+a hard failure, never rewritten into approval. Real model/scientific validity
+requires separate configured producers and evidence not supplied here.
+"""
+
+from std.agents import AgentSpec, AgentEnvelope, Budget
 
 assure silver
+
+model monitor_model = model("monitor-model")
+model writer_model = model("writer-model")
+model verifier_model = model("verifier-model")
+model proof_model = model("proof-model")
 
 struct ExperimentState:
     theorem: str
@@ -48,173 +66,98 @@ struct Verification:
 agent monitor(state: ExperimentState) -> ScientificIssue by monitor_model:
     sem "Detect theorem/experiment mismatch and request intervention only on failure"
     budget model_calls=1, tokens=512
-    ensure result.failed == true
 
 agent writer(finding: ProofFinding) -> Paper by writer_model:
     sem "Revise the paper from the proof finding and preserve the correction provenance"
     budget model_calls=2, tokens=1024
-    ensure len(result.body) >= 1
 
 agent verifier(paper: Paper) -> Verification by verifier_model:
     sem "Apply deterministic verification first; never overrule a failed hard gate"
     budget model_calls=1, tokens=512
-    ensure result.passed == true
 
-def proof_auditor(issue: ScientificIssue) !{}:
-    return AgentSpec(name="proof_auditor", input_type="ScientificIssue", output_type="ProofFinding",
-                     sem="Redo the derivation, isolate the failed premise, and return a sound correction",
-                     model="proof_model", tools=[], completion="contract", model_calls=2, tokens=1024)
+# Finite adapter admission is exercised by authored tests. These executable
+# gates are not impossible all-string signature properties over fixture names.
+def write_paper(finding: ProofFinding) -> Paper !{model.invoke}:
+    require finding.sound
+    draft = writer(finding)
+    ensure len(draft.body) >= 1
+    return draft
 
-circuit publish(state: ExperimentState) -> Paper !{agent.spawn, model.invoke}:
-    budget agents=8, spawn_depth=2, model_calls=16, tokens=12000
-    issue = monitor(state)
-    envelope = AgentEnvelope(input_type="ScientificIssue", output_type="ProofFinding",
-                             allowed_models=["proof_model"], tools=[], max_model_calls=2,
-                             max_tokens=1024, max_children=0, max_spawn_depth=0)
-    if issue.failed:
-        spec = proof_auditor(issue)
-        specialist = Agent.build(spec, under=envelope)?
-        finding = (spawn specialist(issue)).join()?
-        draft = writer(finding)
-        verification = verifier(draft)
-        ensure verification.passed
-        return draft
-    return Paper(title="No correction required", body=state.observation)
+def verify_paper(paper: Paper) -> Verification !{model.invoke}:
+    verification = verifier(paper)
+    # A statement-position bare boolean guard cannot synthesize approval.
+    ensure verification.passed
+    return verification
 
-def main() !{agent.spawn, model.invoke}:
-    result = publish(ExperimentState(theorem="H", observation="counterexample"))
-    print(result.title)
-    return result
+
+def fixture_detail(theorem: str, observation: str) -> str !{}:
+    ensure result == "Synthetic mismatch: " + theorem + "; " + observation
+    return "Synthetic mismatch: " + theorem + "; " + observation
+
+
+def fixture_correction(detail: str) -> str !{}:
+    ensure result == "Synthetic correction: " + detail
+    return "Synthetic correction: " + detail
+
+
+@provides("agent.execute")
+def scientific_fixture(packet: dict[str, any]) -> any !{}:
+    """Finite declared adapter; unknown agents/inputs fail without fallback."""
 ```
 
-## Reflected API
+The complete [source tree](https://github.com/Xpitfire/sema/tree/main/examples/agent-scientific) contains 1 admitted source files and 0 admitted data files. No source or data is silently treated as optional.
 
-# `main`
+## Reflected module inventory
 
-A failed experiment triggers a bounded dynamically admitted proof auditor.
+Generation reflects every admitted project with the current compiler and fails if reflection fails. The gallery is deliberately bounded; read complete declarations in the linked source, and native signatures in the shared [native API](/reference/native-api/native-builtins/).
 
-# `struct ExperimentState`
-
-**Fields**
-
-| field | type | descriptor |
-|---|---|---|
-| `theorem` | `str` |  |
-| `observation` | `str` |  |
-
-# `struct ScientificIssue`
-
-**Fields**
-
-| field | type | descriptor |
-|---|---|---|
-| `failed` | `bool` |  |
-| `detail` | `str` |  |
-
-# `struct ProofFinding`
-
-**Fields**
-
-| field | type | descriptor |
-|---|---|---|
-| `correction` | `str` |  |
-| `sound` | `bool` |  |
-
-# `struct Paper`
-
-**Fields**
-
-| field | type | descriptor |
-|---|---|---|
-| `title` | `str` |  |
-| `body` | `str` |  |
-
-# `struct Verification`
-
-**Fields**
-
-| field | type | descriptor |
-|---|---|---|
-| `passed` | `bool` |  |
-
-# `agent monitor`
-
-```sema
-agent monitor(state: ExperimentState) -> ScientificIssue
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `state` | `ExperimentState` |
-
-**Returns** `ScientificIssue`
-
-# `agent writer`
-
-```sema
-agent writer(finding: ProofFinding) -> Paper
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `finding` | `ProofFinding` |
-
-**Returns** `Paper`
-
-# `agent verifier`
-
-```sema
-agent verifier(paper: Paper) -> Verification
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `paper` | `Paper` |
-
-**Returns** `Verification`
-
-# `def proof_auditor`
-
-```sema
-def proof_auditor(issue: ScientificIssue) !{}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `issue` | `ScientificIssue` |
-
-**Effects** `!{}`
-
-# `circuit publish`
-
-```sema
-circuit publish(state: ExperimentState) -> Paper !{agent.spawn, model.invoke}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `state` | `ExperimentState` |
-
-**Returns** `Paper`
-
-**Effects** `!{agent.spawn, model.invoke}`
-
-# `def main`
-
-```sema
-def main() !{agent.spawn, model.invoke}
-```
-
-**Effects** `!{agent.spawn, model.invoke}`
-
-
+- `main`
+- `native-agent`
+- `native-binary`
+- `native-clock`
+- `native-code`
+- `native-config`
+- `native-crypto`
+- `native-csv`
+- `native-db`
+- `native-env`
+- `native-event`
+- `native-fs`
+- `native-http`
+- `native-io`
+- `native-json`
+- `native-log`
+- `native-mcp`
+- `native-memory`
+- `native-net`
+- `native-observe`
+- `native-package`
+- `native-path`
+- `native-physics`
+- `native-proc`
+- `native-protocol`
+- `native-receiver-bytes`
+- `native-receiver-code`
+- `native-receiver-dict`
+- `native-receiver-list`
+- `native-receiver-model`
+- `native-receiver-physics-field`
+- `native-receiver-physics-group`
+- `native-receiver-physics-network`
+- `native-receiver-physics-particles`
+- `native-receiver-quantity`
+- `native-receiver-signal`
+- `native-receiver-str`
+- `native-receiver-structtype`
+- `native-receiver-task`
+- `native-receiver-tensor`
+- `native-semantic`
+- `native-simulation`
+- `native-skills`
+- `native-sql`
+- `native-stream`
+- `native-toml`
+- `native-tools`
+- `native-truth`
+- `native-ui`
+- `native-yaml`

@@ -1,7 +1,7 @@
 """Bounded native TOML decoder."""
 
-pub def read(pathname: str) -> Any !{fs.read}:
+pub def read(pathname: str) -> any !{fs.read}:
     return toml_read(pathname)
 
-pub def decode(text: str) -> Any !{}:
+pub def decode(text: str) -> any !{}:
     return toml_decode(text)

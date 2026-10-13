@@ -347,13 +347,13 @@ fn equation_latex(
     interp: &Interp,
     def: &Rc<sema_core::math_ast::EquationDef>,
 ) -> Result<String, LatexFail> {
-    let mut mctx = interp.math_ctx();
+    let mut mctx = interp.math_ctx_for_equation(def);
     let args: Vec<MathValue> = def
         .params
         .iter()
         .map(|param| MathValue::Sym(Rc::new(Sym::var(&param.name))))
         .collect();
-    match mctx.call(&def.name, args) {
+    match mctx.call_def(def, args) {
         Ok(result) => math_value_to_latex(&def.name, &result),
         Err(error) => Err(LatexFail::latex(format!(
             "latex.of: equation '{}' cannot be serialized symbolically: {error}",

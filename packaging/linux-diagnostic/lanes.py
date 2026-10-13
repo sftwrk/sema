@@ -60,6 +60,6 @@ EXAMPLES = (
     ("prime-sequence", "prime_sequence"),
 )
 
-RUSTC_SEMVER = "1.92.0"
+RUSTC_SEMVER = "1.98.0"
 PYTHON_PREFIX = "Python 3.12."
 OS_PRETTY_SUBSTRING = "Ubuntu 22.04"

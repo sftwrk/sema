@@ -22,9 +22,13 @@ ROOT = Path(__file__).resolve().parents[1]
 INVENTORY = ROOT / "security/non-rust-licenses.tsv"
 ADVISORY_EXCEPTIONS = ROOT / "security/advisory-exceptions.tsv"
 PYTHON_EVIDENCE = ROOT / "security/python-license-evidence.tsv"
+PYTHON_RECOVERY = ROOT / "security/python-license-recovery.json"
+NPM_PRIMARY_EVIDENCE = ROOT / "security/npm-license-review.json"
 RELEASE_SURFACES = ROOT / "security/license-release-surfaces.toml"
 COPYLEFT_OBLIGATIONS = ROOT / "security/copyleft-obligations.tsv"
 UV_LOCKS = (
+    ".github/framework-oracles/uv.lock",
+    ".github/quarks-oracle/uv.lock",
     ".github/science-oracles/uv.lock",
     "crates/sema-py/uv.lock",
     "packaging/pypi/uv.lock",
@@ -36,9 +40,12 @@ NPM_LOCKS = (
     "docs-site/package-lock.json",
     "editors/vscode/package-lock.json",
     "grammar/tree-sitter-sema/package-lock.json",
+    "tools/intelligence/package-lock.json",
 )
 ALL_LOCKS = frozenset(UV_LOCKS + NPM_LOCKS)
 SCOPES = {
+    ".github/framework-oracles/uv.lock": "oracle-not-bundled",
+    ".github/quarks-oracle/uv.lock": "oracle-not-bundled",
     ".github/science-oracles/uv.lock": "oracle-not-bundled",
     "crates/sema-py/uv.lock": "build-not-bundled",
     "packaging/pypi/uv.lock": "build-not-bundled",
@@ -46,6 +53,8 @@ SCOPES = {
     "sdk/python/uv.lock": "optional-model-not-bundled",
 }
 FIRST_PARTY_ROOTS = {
+    ".github/framework-oracles/uv.lock": ("sema-framework-oracles", "virtual"),
+    ".github/quarks-oracle/uv.lock": ("sema-quarks-oracle", "virtual"),
     ".github/science-oracles/uv.lock": ("sema-science-oracles", "virtual"),
     "crates/sema-py/uv.lock": ("sema-lang-native", "editable"),
     "packaging/pypi/uv.lock": ("sema-lang", "editable"),
@@ -60,6 +69,7 @@ ALLOWED_EXPRESSIONS = {
     "0BSD",
     "Apache-2.0",
     "Apache-2.0 AND CNRI-Python",
+    "Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND BSL-1.0 AND MIT",
     "Apache-2.0 AND MIT",
     "Apache-2.0 OR BSD-2-Clause",
     "Apache-2.0 OR BSD-3-Clause",
@@ -155,6 +165,9 @@ MAX_MANIFEST_BYTES = 1024 * 1024
 MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 MAX_BINARY_BYTES = 256 * 1024 * 1024
 MAX_README_BYTES = 2 * 1024 * 1024
+MAX_LEGAL_BYTES = 8 * 1024 * 1024
+# The full native corpus is admitted only after exact linked-payload review.
+NATIVE_LEGAL_SOURCES = {'LICENSE': 'LICENSE', 'TERMS.txt': 'TERMS.txt', 'NOTICE': 'NOTICE', 'sema-math-NOTICES.txt': 'security/native-notices/sema-math-NOTICES.txt', 'THIRD-PARTY-NOTICES.txt': 'security/native-notices/THIRD-PARTY-NOTICES.txt'}
 MAX_INSTALLER_BYTES = 2 * 1024 * 1024
 MAX_SBOM_BYTES = 16 * 1024 * 1024
 MAX_ATTESTATION_BYTES = 16 * 1024 * 1024
@@ -184,13 +197,17 @@ def digest(value: object) -> str:
 
 
 def _review_window(reviewer: str, reviewed: str, expires: str, label: str) -> None:
-    if not reviewer or reviewer == "-":
+    if not reviewer.strip() or reviewer.strip().lower() in {"-", "unknown", "todo", "placeholder"}:
         raise ValueError(f"{label} lacks a reviewer")
+    if not all(re.fullmatch(r"\d{4}-\d{2}-\d{2}", value) for value in (reviewed, expires)):
+        raise ValueError(f"{label} has noncanonical review dates")
     try:
         reviewed_on = datetime.strptime(reviewed, "%Y-%m-%d").date()
         expires_on = datetime.strptime(expires, "%Y-%m-%d").date()
     except ValueError:
         raise ValueError(f"{label} has invalid review dates") from None
+    if expires_on < reviewed_on:
+        raise ValueError(f"{label} deadline precedes review")
     today = datetime.now(timezone.utc).date()
     if reviewed_on > today:
         raise ValueError(f"{label} is reviewed in the future")
@@ -213,6 +230,53 @@ def direct_uv_names(data: dict) -> set[str]:
         for items in package.get("optional-dependencies", {}).values():
             direct.update(item["name"] for item in items)
     return direct
+
+
+RECOVERY_MARKER = "; recovery-v1: "
+
+
+def recovery_binding(row: dict[str, str], prior_rows: dict) -> dict | None:
+    """Bind historical cache provenance to a resolvable, complete prior row."""
+    note = row["review_note"]
+    if "recovery-v1:" not in note:
+        return None
+    if note.count(RECOVERY_MARKER) != 1:
+        raise ValueError("malformed recovery attestation")
+    original_note, encoded = note.split(RECOVERY_MARKER)
+    binding = json.loads(encoded)
+    if (
+        not isinstance(binding, dict)
+        or set(binding) != {"source", "prior_row", "provenance"}
+        or not all(isinstance(value, str) for value in binding.values())
+        or encoded != json.dumps(binding, sort_keys=True, separators=(",", ":"))
+        or binding["provenance"] != "historical-uv-binding-retained"
+        or row["evidence_kind"] not in UV_CACHE_EVIDENCE_KINDS
+    ):
+        raise ValueError("invalid recovery attestation")
+    bound = FETCH_EVIDENCE_SOURCE.fullmatch(binding["source"])
+    if bound is None or not bound["artifact"].endswith(".whl"):
+        raise ValueError("recovery requires an exact locked wheel")
+    if row["evidence_source"] != f"uv-cache:{bound['artifact']}!{bound['member']}":
+        raise ValueError("recovery substituted the historical wheel or member")
+    prior = prior_rows.get(binding["prior_row"])
+    if (
+        not isinstance(prior, list) or len(prior) != len(EVIDENCE_HEADER)
+        or not all(isinstance(value, str) for value in prior)
+        or digest(prior) != binding["prior_row"]
+        or prior[:8] != [row[column] for column in EVIDENCE_HEADER[:8]]
+        or prior[11] != original_note or "recovery-v1:" in prior[11]
+    ):
+        raise ValueError("recovery prior-row audit binding does not resolve")
+    return binding
+
+
+def read_recovery_rows(path: Path) -> dict:
+    if not path.exists():
+        return {}
+    data = json.loads(path.read_text())
+    if not isinstance(data, dict) or set(data) != {"schema", "rows"} or data["schema"] != 1 or not isinstance(data["rows"], dict):
+        raise ValueError("invalid Python recovery evidence sidecar")
+    return data["rows"]
 
 
 def python_evidence() -> dict[tuple[str, ...], tuple[str, str, str, str | None, str | None]]:
@@ -265,6 +329,9 @@ def python_evidence() -> dict[tuple[str, ...], tuple[str, str, str, str | None, 
             _review_window(reviewer, reviewed, expires, label)
         elif (reviewed, expires) != ("-", "-") or not reviewer:
             raise ValueError(f"{label} curated claim must carry placeholder review dates")
+        binding = recovery_binding(dict(zip(EVIDENCE_HEADER, fields)), read_recovery_rows(PYTHON_RECOVERY))
+        if binding is not None:
+            artifact_sha = f"sha256:{FETCH_EVIDENCE_SOURCE.fullmatch(binding['source'])['sha256']}"
         key = tuple(fields[:4])
         if key in evidence:
             raise ValueError(f"duplicate Python evidence identity: {key}")
@@ -353,8 +420,37 @@ def npm_name(package_key: str) -> str:
     return package_key.rsplit("node_modules/", 1)[-1]
 
 
+def npm_primary_evidence() -> dict[tuple[str, str], dict]:
+    """Authenticate retained notice bytes, not registry signatures or payload closure."""
+    document = json.loads(NPM_PRIMARY_EVIDENCE.read_text())
+    if document.get("schema") != 1 or document.get("kind") != "technical-candidate-evidence-not-approval" or not isinstance(document.get("rows"), list):
+        raise ValueError("invalid primary npm evidence document")
+    records = {}
+    for row in document["rows"]:
+        if not isinstance(row, dict) or not all(isinstance(row.get(field), str) and row[field] for field in
+                ("lock", "package_key", "name", "version", "source", "sri", "declared_license", "tarball_sha256")):
+            raise ValueError("malformed primary npm identity")
+        key = (row["lock"], row["package_key"])
+        if key in records or row["lock"] not in NPM_LOCKS or not SHA256.fullmatch("sha256:" + row["tarball_sha256"]):
+            raise ValueError("duplicate, unmapped, or unbound primary npm evidence")
+        if not isinstance(row.get("notices"), list):
+            raise ValueError("primary npm evidence lacks an explicit notice inventory")
+        names = set()
+        for notice in row["notices"]:
+            if not isinstance(notice, dict) or not isinstance(notice.get("text"), str) or not isinstance(notice.get("path"), str):
+                raise ValueError("malformed primary npm notice")
+            encoded = notice["text"].encode("utf-8")
+            if notice["path"] in names or len(encoded) != notice.get("size") or hashlib.sha256(encoded).hexdigest() != notice.get("sha256"):
+                raise ValueError("primary npm notice bytes differ from retained evidence")
+            names.add(notice["path"])
+        records[key] = row
+    return records
+
+
 def npm_rows() -> list[tuple[tuple[str, ...], str, str, None]]:
     rows = []
+    primary = npm_primary_evidence()
+    used_primary = set()
     for lock in NPM_LOCKS:
         data = json.loads((ROOT / lock).read_text())
         root = data["packages"][""]
@@ -372,6 +468,14 @@ def npm_rows() -> list[tuple[tuple[str, ...], str, str, None]]:
             name = npm_name(package_key)
             flags = [flag for flag in ("dev", "optional") if package.get(flag, False)]
             scope = "+".join(flags) if flags else "runtime"
+            distribution = f"{scope}-dependency"
+            if lock == "docs-site/package-lock.json":
+                # The website is a distinct distribution surface from cargo-dist.
+                # validate-site.py binds this source decision to actual public assets.
+                if name == "minisearch":
+                    distribution = "browser-runtime-website-artifact"
+                elif name in ("parse5", "entities", "pagefind") or name.startswith("@pagefind/"):
+                    distribution = f"{scope}-private-builder-not-website-artifact"
             source = package.get("resolved", "<missing>")
             integrity = package.get("integrity", "<missing>")
             license_id = package.get("license", "<missing>")
@@ -390,14 +494,25 @@ def npm_rows() -> list[tuple[tuple[str, ...], str, str, None]]:
                 name,
                 version,
                 source,
-                f"{scope}-tooling-not-release-artifact",
+                distribution,
                 "direct"
                 if package_key == f"node_modules/{name}" and name in direct
                 else "transitive",
                 "<all>",
                 digest((source, integrity)),
             )
-            rows.append((core, license_id, digest((lock, package_key, license_id, integrity)), None))
+            record = primary.get((lock, package_key))
+            if record is not None:
+                if (record["name"], record["version"], record["source"], record["sri"], record["declared_license"]) != (name, version, source, integrity, license_id):
+                    raise ValueError(f"npm primary evidence identity drift: {lock}:{package_key}")
+                used_primary.add((lock, package_key))
+                evidence_digest = digest(record)
+            else:
+                # Historical unselected declarations retain their old evidence and deadline.
+                evidence_digest = digest((lock, package_key, license_id, integrity))
+            rows.append((core, license_id, evidence_digest, None))
+    if used_primary != primary.keys():
+        raise ValueError("npm primary evidence has stale or unmapped lock identities")
     return rows
 
 
@@ -506,12 +621,13 @@ def expected_review(
         )
     return (
         "approved",
-        "reviewed declaration for a non-bundled dependency",
+        "reviewed license declaration; distributed payload and full notices require separate artifact review",
         "required-if-redistributed",
     )
 
 
-def template() -> None:
+def template(reviewer: str, reviewed: str, review_by: str) -> None:
+    _review_window(reviewer, reviewed, review_by, "inventory template review")
     output = []
     obligations = copyleft_obligations()
     used = set()
@@ -519,10 +635,11 @@ def template() -> None:
         decision = match_obligation(obligations, used, core, declared)
         review, reason, notice = expected_review(core, declared, kind, decision)
         output.append(
-            core + (declared, local_evidence, review, "security", reason, "2026-10-11", notice)
+            core + (declared, local_evidence, review, "security", reason, review_by, notice)
         )
     if used != set(obligations):
         raise ValueError("unused copyleft obligations decisions")
+    print(f"inventory template review: reviewer={reviewer}; reviewed={reviewed}; review_by={review_by}", file=sys.stderr)
     print("\t".join(HEADER))
     for row in sorted(output):
         print("\t".join(row))
@@ -618,6 +735,9 @@ def validate_release_surface(document: object, root: Path, name: str) -> dict:
 
     cargo = tomllib.loads((root / "Cargo.toml").read_text())
     dist = cargo["workspace"]["metadata"]["dist"]
+    expected_includes = ["README.md", *NATIVE_LEGAL_SOURCES.values()]
+    if dist.get("auto-includes") is not False or dist.get("include") != expected_includes:
+        raise ValueError(f"release surface {name} legal archive generation drifted")
     if installers != dist["installers"] or targets != dist["targets"]:
         raise ValueError(f"release surface {name} installers/targets drifted from cargo-dist")
     if dist.get("source-tarball") is not False or "extra-artifacts" in dist:
@@ -643,6 +763,9 @@ def validate_release_surface(document: object, root: Path, name: str) -> dict:
         ):
             raise ValueError(f"release surface {name} application identity is malformed")
         manifest_data = tomllib.loads((root / manifest).read_text())
+        app_dist = manifest_data.get("package", {}).get("metadata", {}).get("dist", {})
+        if any(key in app_dist for key in ("include", "auto-includes")):
+            raise ValueError(f"release application overrides the legal archive contract: {manifest}")
         actual = (
             manifest,
             manifest_data["package"]["name"],
@@ -694,7 +817,8 @@ def expected_dist_artifacts(surface: dict) -> dict[str, dict]:
             expected[archive] = {
                 "kind": "executable-zip",
                 "target": target,
-                "assets": {("readme", "README.md", "README.md"), ("executable", binary, executable)},
+                "assets": {("unknown", "README.md", "README.md"), ("executable", binary, executable)}
+                | {("unknown", name, name) for name in NATIVE_LEGAL_SOURCES},
                 "checksum": f"{archive}.sha256",
             }
             expected[f"{archive}.sha256"] = {
@@ -775,63 +899,73 @@ def _validate_readme(prefix: bytes) -> None:
         raise ValueError("archive README is empty or contains NUL")
 
 
+def _archive_legal_bytes() -> dict[str, bytes]:
+    """Read exact admitted legal bytes; absent full native notices are a hard failure."""
+    result = {}
+    for name, relative in NATIVE_LEGAL_SOURCES.items():
+        with _regular_reader(ROOT / relative, MAX_LEGAL_BYTES) as stream:
+            data = stream.read()
+        _validate_readme(data)
+        result[name] = data
+    if result["sema-math-NOTICES.txt"] != (ROOT / "crates/sema-math/THIRD-PARTY-NOTICES.txt").read_bytes():
+        raise ValueError("native sema-math notices differ from current source notices")
+    return result
+
+
 def _validate_archive(path: Path, policy: dict) -> str:
     target = policy["target"]
     executable = next(asset[2] for asset in policy["assets"] if asset[0] == "executable")
+    legal = _archive_legal_bytes()
+    payload_names = {"README.md", executable, *legal}
+
+    def payload(stream, name, size):
+        maximum = MAX_LEGAL_BYTES if name in legal else MAX_README_BYTES if name == "README.md" else MAX_BINARY_BYTES
+        if not 0 < size <= maximum:
+            raise ValueError(f"archive member size is invalid: {path.name}")
+        data = _consume_member(stream, maximum, maximum if name in legal or name == "README.md" else 4096)
+        if name in legal:
+            if data != legal[name]:
+                raise ValueError(f"archive legal bytes differ: {path.name}:{name}")
+        elif name == "README.md":
+            _validate_readme(data)
+        else:
+            _validate_executable_header(data, target)
+
     with _regular_reader(path, MAX_ARCHIVE_BYTES) as stream:
         digest_value = _stream_digest(stream)
         if path.name.endswith(".tar.xz"):
             root = path.name.removesuffix(".tar.xz")
-            expected = {root, f"{root}/README.md", f"{root}/{executable}"}
+            expected = {root, *(f"{root}/{name}" for name in payload_names)}
             with tarfile.open(fileobj=stream, mode="r:xz") as archive:
                 members = archive.getmembers()
-                names = [member.name.rstrip("/") for member in members]
-                if len(names) != len(set(names)) or set(names) != expected:
-                    raise ValueError(f"archive member inventory drifted: {path.name}")
-                for member, name in zip(members, names, strict=True):
-                    safe = PurePosixPath(name)
-                    if safe.is_absolute() or ".." in safe.parts or member.issym() or member.islnk():
-                        raise ValueError(f"archive contains an unsafe member: {path.name}")
-                    if name == root:
-                        if not member.isdir():
-                            raise ValueError(f"archive root is not a directory: {path.name}")
-                        continue
-                    if not member.isfile():
-                        raise ValueError(f"archive payload is not a regular file: {path.name}")
-                    maximum = MAX_README_BYTES if name.endswith("/README.md") else MAX_BINARY_BYTES
-                    if not 0 < member.size <= maximum:
-                        raise ValueError(f"archive member size is invalid: {path.name}")
-                    extracted = archive.extractfile(member)
-                    if extracted is None:
-                        raise ValueError(f"archive member is unreadable: {path.name}")
-                    retained = maximum if name.endswith("/README.md") else 4096
-                    prefix = _consume_member(extracted, maximum, retained)
-                    _validate_readme(prefix) if name.endswith("/README.md") else _validate_executable_header(prefix, target)
-        else:
-            expected = {"README.md", executable}
-            with zipfile.ZipFile(stream) as archive:
-                members = archive.infolist()
-                names = [member.filename for member in members]
+                names = [member.name for member in members]
                 if len(names) != len(set(names)) or set(names) != expected:
                     raise ValueError(f"archive member inventory drifted: {path.name}")
                 for member in members:
-                    safe = PurePosixPath(member.filename)
+                    if member.name == root:
+                        if not member.isdir():
+                            raise ValueError(f"archive root is not a directory: {path.name}")
+                        continue
+                    if not member.isfile() or member.issym() or member.islnk():
+                        raise ValueError(f"archive payload is not a regular file: {path.name}")
+                    extracted = archive.extractfile(member)
+                    if extracted is None:
+                        raise ValueError(f"archive member is unreadable: {path.name}")
+                    with extracted:
+                        payload(extracted, member.name[len(root) + 1:], member.size)
+        else:
+            with zipfile.ZipFile(stream) as archive:
+                members = archive.infolist()
+                names = [member.filename for member in members]
+                if len(names) != len(set(names)) or set(names) != payload_names:
+                    raise ValueError(f"archive member inventory drifted: {path.name}")
+                for member in members:
                     mode = member.external_attr >> 16
-                    maximum = MAX_README_BYTES if member.filename == "README.md" else MAX_BINARY_BYTES
-                    if (
-                        safe.is_absolute()
-                        or ".." in safe.parts
-                        or member.flag_bits & 1
-                        or stat.S_ISLNK(mode)
-                        or not 0 < member.file_size <= maximum
-                    ):
+                    if member.flag_bits & 1 or member.is_dir() or stat.S_IFMT(mode) not in (0, stat.S_IFREG):
                         raise ValueError(f"archive contains an unsafe member: {path.name}")
                     with archive.open(member) as extracted:
-                        retained = maximum if member.filename == "README.md" else 4096
-                        prefix = _consume_member(extracted, maximum, retained)
-                    _validate_readme(prefix) if member.filename == "README.md" else _validate_executable_header(prefix, target)
+                        payload(extracted, member.filename, member.file_size)
         return digest_value
-
 
 def _bounded_text_digest(path: Path, maximum_bytes: int) -> tuple[str, str]:
     with _regular_reader(path, maximum_bytes) as stream:
@@ -1536,8 +1670,13 @@ def check(
 
 
 def main() -> int:
+    global PYTHON_RECOVERY
     parser = argparse.ArgumentParser()
     parser.add_argument("--template", action="store_true")
+    parser.add_argument("--reviewer")
+    parser.add_argument("--reviewed")
+    parser.add_argument("--review-by")
+    parser.add_argument("--recovery-evidence", type=Path, default=PYTHON_RECOVERY)
     parser.add_argument("--surface")
     parser.add_argument("--dist-manifest", type=Path)
     parser.add_argument("--artifacts-dir", type=Path)
@@ -1546,8 +1685,14 @@ def main() -> int:
     )
     parser.add_argument("--prepare-host", action="store_true")
     args = parser.parse_args()
+    PYTHON_RECOVERY = args.recovery_evidence
+    review_inputs = (args.reviewer, args.reviewed, args.review_by)
+    if args.template and not all(review_inputs):
+        parser.error("--template requires --reviewer, --reviewed and --review-by")
+    if not args.template and any(value is not None for value in review_inputs):
+        parser.error("review inputs require --template")
     if args.template:
-        template()
+        template(*review_inputs)
         return 0
     if (args.dist_manifest or args.artifacts_dir) and not args.surface:
         parser.error("--dist-manifest/--artifacts-dir require --surface")

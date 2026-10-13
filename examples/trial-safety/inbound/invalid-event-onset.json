@@ -1,0 +1,18 @@
+[
+  {
+    "id": "invalid-onset",
+    "subject": {
+      "study_id": "SYNTH-STUDY-A",
+      "subject_id": "PSEUDO-001",
+      "site_id": "SITE-X"
+    },
+    "term": "rash",
+    "seriousness": "serious",
+    "expectedness": "expected",
+    "onset_epoch_s": "not_an_epoch",
+    "narrative_summary": "synthetic rejection",
+    "source_report_ids": [
+      "invalid-report"
+    ]
+  }
+]

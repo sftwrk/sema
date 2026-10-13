@@ -2,22 +2,14 @@
 // for language models. Each link points at the raw Markdown (.md) of a page.
 import type { APIRoute } from 'astro';
 import { getCollection } from 'astro:content';
+import { sections as SECTIONS } from '../content-markdown';
 
-const SECTIONS: Array<[string, string]> = [
-  ['start', 'Start Here'],
-  ['language', 'Language'],
-  ['neurosymbolic', 'Neurosymbolic Core'],
-  ['governance', 'Governance & Ops'],
-  ['stdlib', 'Standard Library'],
-  ['guides', 'Guides'],
-  ['examples', 'Examples'],
-  ['reference', 'Reference'],
-];
+
 
 export const GET: APIRoute = async ({ site }) => {
   const origin = (site ?? new URL('https://sema.cortex.a2olabs.com')).origin;
   const docs = (await getCollection('docs')).filter(
-    (e) => e.data?.title && e.id !== 'index' && !(e.filePath ?? '').endsWith('.mdx'),
+    (e) => e.data?.title,
   );
 
   const bySection = new Map<string, typeof docs>();
@@ -32,7 +24,7 @@ export const GET: APIRoute = async ({ site }) => {
   out += '> The AI-native, neurosymbolic programming language. Models, contracts, effects, ';
   out += 'and semantics are language constructs — not library calls. Most LLMs have not been ';
   out += 'trained on Sema; this file and the linked Markdown teach it.\n\n';
-  out += `Full corpus in one file: [llms-full.txt](${origin}/llms-full.txt). `;
+  out += `Authored guide corpus with links to generated references: [llms-full.txt](${origin}/llms-full.txt). `;
   out += `Install language support for your agent: [install-skill](${origin}/install-skill/).\n\n`;
 
   for (const [key, label] of SECTIONS) {

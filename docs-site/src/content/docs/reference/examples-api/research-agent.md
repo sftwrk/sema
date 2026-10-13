@@ -1,25 +1,28 @@
 ---
 title: "research-agent"
-description: "A bounded research agent: loop … until, budgets, monitors, and tool calling."
+description: "Deterministic research fixture. Explicit consumer/numerical evidence, not external production qualification."
 sidebar:
-  order: 32
+  order: 42
 ---
 
-> A bounded research agent: loop … until, budgets, monitors, and tool calling.
+> Deterministic research fixture. Explicit consumer/numerical evidence, not external production qualification.
 
-Run it from `sema/`:
+Classification: **example**. Required assurance: **silver**. These are requirements, not a claim of passing evidence.
 
-```bash
-sema check examples/research-agent
-SEMA_STRICT=1 sema run examples/research-agent
-sema assure examples/research-agent --grade silver
-```
+The [canonical release manifest](https://github.com/Xpitfire/sema/blob/main/scripts/examples-manifest.json) owns admitted source/data, profile environment, package bootstrap and behavioral validators. Portable consumer evidence does not certify real models, clinical decisions, hardware or qualified performance.
 
-## Source
+This project has no separate README; the profile prerequisites below and canonical manifest are authoritative.
 
-### `src/main.sema`
+## Profiles and prerequisites
 
-```sema
+- **deterministic-research-fixture**: lane `portable`, expected `success`; program arguments `[]`.
+  Explicit profile environment: `{}`.
+
+## Source preview
+
+Named real-context fragment: [`examples/research-agent/src/main.sema`](https://github.com/Xpitfire/sema/blob/main/examples/research-agent/src/main.sema), lines 1–80 of 180. This bounded preview is not a standalone runnable program. Run the admitted whole project; do not paste an excerpt as a demo.
+
+```text
 """research-agent — a small end-to-end pipeline built on the Sema standard library.
 
 A compact replica of a search→write research flow, showing the neurosymbolic
@@ -100,247 +103,61 @@ def evaluate_belief(threshold: f64) !{}:
     confidence = belief.confidence()
     return BeliefRun(confidence=confidence, iterations=iters, reached=confidence >= target)
 
-
-@provides("generate")
-def deterministic_generate(_prompt: str, _max_tokens: int) -> str:
-    ensure result == "Renewable capacity is growing while costs decline."
-    return "Renewable capacity is growing while costs decline."
-
-
-def synthesize() !{model.invoke}:
-    ensure result.text == "Renewable capacity is growing while costs decline."
-    ensure result.model_calls == 1
-    ensure result.cost >= 0.0
-    mut text = ""
-    mut calls = 0
-    mut cost = 0.0
-    with meter as usage:
-        text = generate("Summarize renewable energy findings", 64)
-        calls = usage.total_calls
-        cost = usage.cost
-    return Synthesis(text=text, model_calls=calls, cost=cost)
-
-
-def research_report(sections: list[str], takeaways: list[str], confidence: f64) !{}:
-    return Report(
-        title="Renewable Energy Findings",
-        context="Auto-synthesized from 2 sources.",
-        confidence=confidence,
-        rationale="Confidence is a Beta-Bernoulli posterior over iteration evidence.",
-        takeaways=takeaways,
-        section_titles=["Findings"],
-        sections_text=join_str(sections, "\n\n"),
-        conclusion="Costs continue to decline as capacity scales.",
-    )
-
-
-def main() !{model.invoke, model.embed, observe.record}:
-    # 1. Sources with local citations → stable global ids + rewritten text.
-    docs = source_docs()
-    sections = rewritten_sections(docs)
-
-    # 2. Candidate facts, de-duplicated semantically.
-    unique_facts = canonical_facts()
-
-    # 3. Belief-driven loop: iterate until confidence crosses the threshold,
-    #    bounded by the three available evidence values.
-    belief = evaluate_belief(0.7)
-
-    # 4. Draft a synthesis with ambient usage metering — no usage tuples.
-    synthesis = synthesize()
-
-    # 5. Render a typed report to markdown.
-    r = research_report(sections, unique_facts, belief.confidence)
-    print(render(r, "\n"))
-    log.info("run", stopped_iter=belief.iterations, confidence=belief.confidence, model_calls=synthesis.model_calls, cost=synthesis.cost)
-
-
-test "citation ids are first-seen global ids and repeated URLs share one id":
-    docs = source_docs()
-    ids = build_url_to_id(docs)
-    ensure len(ids) == 2
-    ensure ids["iea.org"] == 1
-    ensure ids["irena.org"] == 2
-
-
-test "citation markers rewrite left to right without changing surrounding prose":
-    sections = rewritten_sections(source_docs())
-    ensure len(sections) == 2
-    ensure sections == ["Solar capacity grew [1]. Costs fell [2].", "Costs fell sharply [2]."]
-
-
-test "semantic dedup preserves the first representative in canonical order":
-    ensure canonical_facts() == ["costs fell", "capacity grew"]
-
-
-test "belief stopping honors the threshold and the three-evidence bound":
-    initial = evaluate_belief(0.5)
-    boundary = evaluate_belief(0.7)
-    above = evaluate_belief(0.71)
-    ensure initial.iterations == 0 and initial.reached
-    ensure boundary.iterations == 3 and boundary.reached
-    ensure boundary.confidence >= 0.7
-    ensure above.iterations == 3 and not above.reached
-    ensure above.confidence < 0.71
-
-
-test "rendered report contains its title citation markers and takeaways":
-    belief = evaluate_belief(0.7)
-    markdown = render(research_report(rewritten_sections(source_docs()), canonical_facts(), belief.confidence), "\n")
-    ensure markdown.startswith("# Renewable Energy Findings\n")
-    ensure "[1]" in markdown and "[2]" in markdown
-    ensure "## Key Takeaways" in markdown
-    ensure "* costs fell" in markdown and "* capacity grew" in markdown
-
-
-test "fixture generation and ambient metering are deterministic":
-    first = synthesize()
-    second = synthesize()
-    ensure first.text == "Renewable capacity is growing while costs decline."
-    ensure first.text == second.text
-    ensure first.model_calls == 1 and second.model_calls == 1
-    ensure first.cost == second.cost
 ```
 
-## Reflected API
+The complete [source tree](https://github.com/Xpitfire/sema/tree/main/examples/research-agent) contains 1 admitted source files and 0 admitted data files. No source or data is silently treated as optional.
 
-# `main`
+## Reflected module inventory
 
-research-agent — a small end-to-end pipeline built on the Sema standard library.
+Generation reflects every admitted project with the current compiler and fails if reflection fails. The gallery is deliberately bounded; read complete declarations in the linked source, and native signatures in the shared [native API](/reference/native-api/native-builtins/).
 
-A compact replica of a search→write research flow, showing the neurosymbolic
-components composing in real Sema app code — all imported from `std.*`, compiled
-and run:
-
-  • provenance   — assign global citation ids + rewrite markers (std.provenance)
-  • semantic     — de-duplicate candidate facts (semantic.dedup verb)
-  • belief       — bounded evidence iteration with an explicit threshold (std.belief)
-  • metering     — track model spend ambiently (`with meter`)
-  • document     — render a typed report to markdown (std.document)
-
-Run:  sema run examples/research-agent
-
-# `struct BeliefRun`
-
-**Fields**
-
-| field | type | descriptor |
-|---|---|---|
-| `confidence` | `f64` |  |
-| `iterations` | `int` |  |
-| `reached` | `bool` |  |
-
-# `struct Synthesis`
-
-**Fields**
-
-| field | type | descriptor |
-|---|---|---|
-| `text` | `str` |  |
-| `model_calls` | `int` |  |
-| `cost` | `f64` |  |
-
-# `def source_docs`
-
-```sema
-def source_docs() !{}
-```
-
-**Effects** `!{}`
-
-# `def rewritten_sections`
-
-```sema
-def rewritten_sections(docs: list[Doc]) !{}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `docs` | `list[Doc]` |
-
-**Effects** `!{}`
-
-# `def canonical_facts`
-
-```sema
-def canonical_facts() !{model.embed}
-```
-
-**Effects** `!{model.embed}`
-
-# `def clamped_threshold`
-
-```sema
-def clamped_threshold(threshold: f64)
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `threshold` | `f64` |
-
-# `def evaluate_belief`
-
-```sema
-def evaluate_belief(threshold: f64) !{}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `threshold` | `f64` |
-
-**Effects** `!{}`
-
-# `def deterministic_generate`
-
-```sema
-def deterministic_generate(_prompt: str, _max_tokens: int) -> str
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `_prompt` | `str` |
-| `_max_tokens` | `int` |
-
-**Returns** `str`
-
-# `def synthesize`
-
-```sema
-def synthesize() !{model.invoke}
-```
-
-**Effects** `!{model.invoke}`
-
-# `def research_report`
-
-```sema
-def research_report(sections: list[str], takeaways: list[str], confidence: f64) !{}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `sections` | `list[str]` |
-| `takeaways` | `list[str]` |
-| `confidence` | `f64` |
-
-**Effects** `!{}`
-
-# `def main`
-
-```sema
-def main() !{model.invoke, model.embed, observe.record}
-```
-
-**Effects** `!{model.invoke, model.embed, observe.record}`
-
-
+- `main`
+- `native-agent`
+- `native-binary`
+- `native-clock`
+- `native-code`
+- `native-config`
+- `native-crypto`
+- `native-csv`
+- `native-db`
+- `native-env`
+- `native-event`
+- `native-fs`
+- `native-http`
+- `native-io`
+- `native-json`
+- `native-log`
+- `native-mcp`
+- `native-memory`
+- `native-net`
+- `native-observe`
+- `native-package`
+- `native-path`
+- `native-physics`
+- `native-proc`
+- `native-protocol`
+- `native-receiver-bytes`
+- `native-receiver-code`
+- `native-receiver-dict`
+- `native-receiver-list`
+- `native-receiver-model`
+- `native-receiver-physics-field`
+- `native-receiver-physics-group`
+- `native-receiver-physics-network`
+- `native-receiver-physics-particles`
+- `native-receiver-quantity`
+- `native-receiver-signal`
+- `native-receiver-str`
+- `native-receiver-structtype`
+- `native-receiver-task`
+- `native-receiver-tensor`
+- `native-semantic`
+- `native-simulation`
+- `native-skills`
+- `native-sql`
+- `native-stream`
+- `native-toml`
+- `native-tools`
+- `native-truth`
+- `native-ui`
+- `native-yaml`

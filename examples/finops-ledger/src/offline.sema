@@ -1,0 +1,68 @@
+from finops_ledger.domain import BankLine, EvidenceRef, LedgerEntry, MatchState, ReconciliationDecision, RiskTier, SuspiciousActivityDraft, high_risk, same_currency
+from finops_ledger.ingest import ParsedStatement, import_ledger_snapshot, parse_statement_file
+from finops_ledger.reporting import sanitize_draft
+from std.json import encode as encode_json
+
+assure gold
+
+pub struct OfflineBatchRecord:
+    profile: str
+    tenant: str
+    account_id: str
+    statement: EvidenceRef
+    ledger_snapshot: EvidenceRef
+    lines: list[BankLine]
+    decisions: list[ReconciliationDecision]
+    drafts: list[SuspiciousActivityDraft]
+    degraded: bool
+    reason: str
+
+pub def exact_candidates(bank: BankLine, ledger: list[LedgerEntry]) -> list[LedgerEntry] !{}:
+    return sorted([entry for entry in ledger if same_currency(bank.amount, entry.amount) and bank.amount.minor_units == entry.amount.minor_units and bank.posted_epoch_s == entry.booked_epoch_s and bank.raw_description == entry.memo], key=lambda entry: entry.id)
+
+pub def decide_offline(bank: BankLine, ledger: list[LedgerEntry], evidence: EvidenceRef) -> ReconciliationDecision !{}:
+    candidates = exact_candidates(bank, ledger)
+    if len(candidates) == 0:
+        return ReconciliationDecision(bank_line_id=bank.id, ledger_entry_id=None, state=MatchState.unmatched, risk_tier=RiskTier.medium, explanation="No exact currency amount time and memo match; analyst reconciliation remains necessary", evidence=[evidence])
+    if len(candidates) > 1:
+        return ReconciliationDecision(bank_line_id=bank.id, ledger_entry_id=None, state=MatchState.candidate, risk_tier=RiskTier.high, explanation="Ambiguous exact records require analyst review", evidence=[evidence])
+    entry = candidates[0]
+    if high_risk(entry.counterparty):
+        return ReconciliationDecision(bank_line_id=bank.id, ledger_entry_id=Some(entry.id), state=MatchState.escalated, risk_tier=entry.counterparty.risk_tier, explanation="Exact match requires analyst review because ledger counterparty risk is high", evidence=[evidence])
+    return ReconciliationDecision(bank_line_id=bank.id, ledger_entry_id=Some(entry.id), state=MatchState.reconciled, risk_tier=RiskTier.low, explanation="Exact currency signed amount posting time and memo match under the offline rule", evidence=[evidence])
+
+pub def analyst_drafts(decisions: list[ReconciliationDecision], lines: list[BankLine], ledger: list[LedgerEntry]) -> list[SuspiciousActivityDraft] !{}:
+    mut drafts: list[SuspiciousActivityDraft] = []
+    for decision in decisions:
+        if decision.risk_tier != RiskTier.high and decision.risk_tier != RiskTier.severe:
+            continue
+        mut subject = f"unresolved-bank-line:{decision.bank_line_id}"
+        match decision.ledger_entry_id:
+            case Some(entry_id):
+                ensure any(entry.id == entry_id for entry in ledger)
+                subject = [entry.counterparty.id for entry in ledger if entry.id == entry_id][0]
+            case None:
+                pass
+        draft = SuspiciousActivityDraft(subject_counterparty_id=subject, summary="Offline reconciliation requires analyst review; this draft is not a finding or regulatory approval", reasons=[decision.explanation], recommended_next_steps=["Review source evidence and resolve uncertainty before any approval"], evidence=decision.evidence)
+        drafts.append(sanitize_draft(draft))
+    return drafts
+
+pub def batch_path(record: OfflineBatchRecord) -> str !{}:
+    if record.degraded:
+        return f"state/degraded/{record.statement.sha256}.json"
+    return f"state/batches/{record.statement.sha256}.json"
+
+pub def compute_offline_batch(statement_path: str, ledger_path: str, tenant: str) -> OfflineBatchRecord !{fs.read, ffi.call}:
+    require len(tenant) > 0
+    # Invalid/mixed statement input is rejected outside fallback handling.
+    statement = parse_statement_file(statement_path)
+    snapshot = EvidenceRef(uri=ledger_path, sha256=file_sha256(ledger_path), classification="ledger-snapshot")
+    expect ledger = import_ledger_snapshot(ledger_path):
+        decisions = [decide_offline(line, ledger, statement.evidence) for line in statement.lines]
+        drafts = analyst_drafts(decisions, statement.lines, ledger)
+        return OfflineBatchRecord(profile="offline-typed-reconciliation", tenant=tenant, account_id=statement.account_id, statement=statement.evidence, ledger_snapshot=snapshot, lines=statement.lines, decisions=decisions, drafts=drafts, degraded=false, reason="accepted typed inputs")
+    except ContractViolation as violation:
+        return OfflineBatchRecord(profile="offline-typed-reconciliation", tenant=tenant, account_id=statement.account_id, statement=statement.evidence, ledger_snapshot=snapshot, lines=statement.lines, decisions=[], drafts=[], degraded=true, reason="ledger snapshot rejected at typed row boundary")
+
+pub def persist_offline_batch(record: OfflineBatchRecord) -> None !{fs.write}:
+    fs.write_text(batch_path(record), encode_json(record))?

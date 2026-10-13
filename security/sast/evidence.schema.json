@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sema:local-sast:v1",
+  "title": "Local four-language SAST evidence (not CodeQL equivalence)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "status", "language", "inputs", "tools", "commands", "analyses", "source_root", "tools_root", "work_root", "artifacts"],
+  "properties": {
+    "schema": {"const": "sema.local-sast/v1"},
+    "status": {"enum": ["INCOMPLETE", "FINDINGS", "SOFTWARE_SAST_PASS"]},
+    "language": {"enum": ["all", "rust", "javascript-typescript", "python", "actions"]},
+    "source_root": {"type": "string", "minLength": 1},
+    "tools_root": {"type": "string", "minLength": 1},
+    "work_root": {"type": "string", "minLength": 1},
+    "inputs": {"$ref": "#/$defs/hashMap"},
+    "artifacts": {"$ref": "#/$defs/hashMap"},
+    "error": {"type": "string"},
+    "source": {
+      "type": "object", "additionalProperties": false,
+      "required": ["commit", "tree", "qualification"],
+      "properties": {"commit": {"type": "string", "pattern": "^[0-9a-f]{40,64}$"}, "tree": {"type": "string", "pattern": "^[0-9a-f]{40,64}$"}, "qualification": {"const": "working-tree hashes, not a clean-commit attestation"}}
+    },
+    "tools": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema", "platform", "lock_sha256", "tools", "rule_pack_sha256"],
+      "properties": {
+        "schema": {"const": "sema.sast-setup/v1"},
+        "platform": {"enum": ["Darwin-arm64", "Darwin-x86_64", "Linux-arm64", "Linux-x86_64"]},
+        "lock_sha256": {"$ref": "#/$defs/hash"},
+        "rule_pack_sha256": {"$ref": "#/$defs/hash"},
+        "tools": {"type": "object", "additionalProperties": false, "required": ["opengrep", "semgrep", "zizmor"], "properties": {"opengrep": {"$ref": "#/$defs/tool"}, "semgrep": {"$ref": "#/$defs/tool"}, "zizmor": {"$ref": "#/$defs/tool"}}}
+      }
+    },
+    "commands": {"type": "array", "items": {"$ref": "#/$defs/command"}},
+    "analyses": {"type": "array", "items": {
+      "type": "object", "additionalProperties": false, "required": ["language", "targets", "command_index"],
+      "properties": {
+        "language": {"enum": ["rust", "javascript-typescript", "python", "actions"]},
+        "targets": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "command_index": {"type": "integer", "minimum": 1}
+      }
+    }}
+  },
+  "$defs": {
+    "hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "hashMap": {"type": "object", "additionalProperties": {"$ref": "#/$defs/hash"}},
+    "tool": {"type": "object", "additionalProperties": false, "required": ["version", "binary_sha256", "asset_sha256"], "properties": {"version": {"type": "string"}, "binary_sha256": {"$ref": "#/$defs/hash"}, "asset_sha256": {"$ref": "#/$defs/hash"}, "libraries": {"type": "object", "minProperties": 1, "additionalProperties": {"$ref": "#/$defs/hash"}}}},
+    "command": {
+      "type": "object", "additionalProperties": false,
+      "required": ["argv", "cwd", "exit_code", "timed_out", "stdout", "stderr", "stdout_sha256", "stderr_sha256"],
+      "properties": {
+        "argv": {"type": "array", "minItems": 1, "items": {"type": "string"}},
+        "cwd": {"type": "string"}, "exit_code": {"type": "integer"}, "timed_out": {"type": "boolean"},
+        "stdout": {"type": "string"}, "stderr": {"type": "string"},
+        "stdout_sha256": {"$ref": "#/$defs/hash"}, "stderr_sha256": {"$ref": "#/$defs/hash"},
+        "tool": {"enum": ["opengrep", "semgrep", "zizmor"]}, "binary_sha256": {"$ref": "#/$defs/hash"}
+      }
+    }
+  }
+}

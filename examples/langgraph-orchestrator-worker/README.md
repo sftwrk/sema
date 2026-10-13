@@ -38,11 +38,12 @@ sema assure examples/langgraph-orchestrator-worker --grade silver
 cargo test -q -p sema-runtime --test langgraph_parity
 ```
 
-`SCENARIO` in `src/main.sema` selects one lane per process (`matrix00`
-default; `fanout01|fanout03|fanout16|fanout64`, `retry000`,
-`approve0`/`approve1`). All spellings are 8 bytes so the parity test can swap
-lanes and fork terminal checkpoints without moving source spans. `main()`
-prints one canonical JSON line per scenario.
+`scenario.txt` selects one lane per process (`matrix00` by default;
+`fanout01|fanout03|fanout16|fanout64`, `retry000`, `approve0`/`approve1`).
+`middle-section.txt` controls the planner's middle section (`Methods` by default).
+The parity fixture changes these runtime inputs, not source byte offsets. Pure
+leaves with changed inputs recompute; semantic source edits reject durable
+reentry before effects. `main()` prints one canonical JSON line per scenario.
 
 ## Known debt (classified per W5)
 

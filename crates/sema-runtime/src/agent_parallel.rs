@@ -48,7 +48,7 @@ fn reserve_parallel_transport_bytes(used: usize, additional: usize) -> Result<us
 fn encode_parallel_input(input: &Value) -> Result<String, String> {
     #[cfg(test)]
     PARALLEL_INPUT_ENCODINGS.with(|count| count.set(count.get() + 1));
-    crate::json::try_to_json(input).map_err(|error| error.to_string())
+    crate::json::try_to_durable_json(input).map_err(|error| error.to_string())
 }
 
 struct ParallelObservation {
@@ -117,13 +117,32 @@ impl Interp {
         let Some(Value::Agent(agent)) = ctx.env.get(name) else {
             return None;
         };
-        if !agent.semantic_source.is_empty() || !agent.dynamic_tools.is_empty() {
+        if agent.envelope_admitted || !agent.dynamic_tools.is_empty() {
             return None;
         }
-        let derived = match self.derived_agent_effects(ctx, &agent.decl.callable, &[]) {
-            Ok(row) => row,
-            Err(error) => return Some(Err(error)),
+        // User-defined admission may run coercers/defaults outside the worker's
+        // callable row. Keep those invocations on ordinary durable admission.
+        if agent.decl.callable.params.iter().any(|parameter| {
+            parameter.default.is_some() || parameter.ty.as_ref().is_some_and(|ty| {
+                !matches!(&ty.kind, sema_core::ast::TypeKind::Named { path, args } if path.as_slice() == ["any"] && args.is_empty())
+                    && !crate::interop::signal_payload_type_supported(ty)
+            })
+        }) {
+            return None;
+        }
+        let defining = self.ctx(&agent.module);
+        let Some(tools) = self.static_agent_tool_bindings(&defining, &agent.decl.callable) else {
+            return None;
         };
+        let derived =
+            match self.derived_agent_effects_from_tools(&defining, &agent.decl.callable, tools) {
+                Ok(derived) => derived.effects,
+                Err(error) => return Some(Err(error)),
+            };
+        if !self.agent_isolation_safe(&derived) {
+            return None;
+        }
+        let mutating = self.agent_mutates(&derived);
         // Only a spelled-out row can be shown parallel-safe. A wildcard grants
         // every capability and an inferred row declares none: both fail closed.
         let EffectRow::Declared(effects) = &derived else {
@@ -163,7 +182,15 @@ impl Interp {
                 }
                 inputs.push(self.eval(&scope, &argument)?);
             }
-            self.run_isolated_agent_jobs(ctx, &agent, key.span, inputs, span, parent_run_id)
+            self.run_isolated_agent_jobs(
+                ctx,
+                &agent,
+                key.span,
+                inputs,
+                span,
+                parent_run_id,
+                mutating,
+            )
         })())
     }
 
@@ -175,14 +202,19 @@ impl Interp {
         inputs: Vec<Value>,
         span: Span,
         parent_run_id: String,
+        mutating: bool,
     ) -> ExecResult<Value> {
         let def = agent.decl.callable.clone();
-        let semantic_source = self
-            .sources
-            .get(&agent.module)
-            .and_then(|source| source.get(def.span.start as usize..def.span.end as usize))
-            .unwrap_or("")
-            .to_string();
+        let site = self
+            .replay_sites
+            .get(&(ctx.module.clone(), callsite.start, callsite.end))
+            .cloned()
+            .ok_or_else(|| {
+                Flow::Error(RtError::new(
+                    "NeedsReconciliation",
+                    "parallel callsite has no structural identity",
+                ))
+            })?;
         let parent = self
             .current_work_parent
             .clone()
@@ -192,31 +224,52 @@ impl Interp {
             .last()
             .map(|frame| frame.frontier(&parent))
             .unwrap_or_default();
-        self.circuit_stack
-            .last()
-            .expect("isolated fan-out requires a circuit")
-            .preflight_agents(inputs.len())
-            .map_err(|message| Flow::Error(RtError::new("CircuitError", message)))?;
         let mut prepared = Vec::with_capacity(inputs.len());
         let mut transport_bytes = 0;
         for (index, input) in inputs.into_iter().enumerate() {
-            let leaf = match self
+            let callee = self.ctx(&agent.module);
+            let policy_count = self.push_callee_policies(&callee, &def);
+            let identity = self.agent_replay_identity(agent, std::slice::from_ref(&input), &[]);
+            self.policies.truncate(policy_count);
+            let identity =
+                identity.map_err(|message| Flow::Error(RtError::new("CircuitError", message)))?;
+            let admitted = self
                 .circuit_stack
                 .last_mut()
                 .expect("isolated fan-out requires a circuit")
-                .begin_leaf(
-                    callsite,
-                    &def,
-                    std::slice::from_ref(&input),
-                    &semantic_source,
-                    false,
-                    &parent,
-                    Some(predecessors.clone()),
-                ) {
+                .begin_call(&site, &parent, identity, mutating);
+            let leaf = match admitted {
+                Ok(crate::circuit::CallStart::Memo { leaf, tainted }) => {
+                    if tainted {
+                        if let Some(frame) = self.frame_taint.last_mut() {
+                            *frame = true;
+                        }
+                    }
+                    Ok(leaf)
+                }
+                Ok(crate::circuit::CallStart::Execute(call)) => self
+                    .circuit_stack
+                    .last_mut()
+                    .expect("durable owner")
+                    .begin_leaf(
+                        &call,
+                        &def,
+                        std::slice::from_ref(&input),
+                        mutating,
+                        Some(predecessors.clone()),
+                    ),
+                Err(message) => Err(message),
+            };
+            let leaf = match leaf {
                 Ok(leaf) => leaf,
                 Err(message) => {
                     self.fail_prepared_parallel_leaves(&prepared, &message);
-                    return Err(Flow::Error(RtError::new("CircuitError", message)));
+                    let kind = if message.starts_with("NeedsReconciliation:") {
+                        "NeedsReconciliation"
+                    } else {
+                        "CircuitError"
+                    };
+                    return Err(Flow::Error(RtError::new(kind, message)));
                 }
             };
             let leaf = match leaf {
@@ -277,6 +330,23 @@ impl Interp {
             };
             prepared.push((index, leaf, input_json));
         }
+        // Memo hits are free. Every executing member is one agent invocation;
+        // before any member launches, each enclosing cap must have room for
+        // all of them, and each member receives an even share of every
+        // remainder, so the members together can never exceed a cap (§5.54).
+        // Their actual spend is settled on return.
+        let executing = prepared
+            .iter()
+            .filter(|(_, leaf, _)| matches!(leaf, LeafStart::Execute(_)))
+            .count() as u64;
+        let share = match self.reserve_parallel(executing) {
+            Ok(share) => share,
+            Err(breach) => {
+                let error = self.breach_at(ctx, callsite, &breach);
+                self.fail_prepared_parallel_leaves(&prepared, &breach.message());
+                return Err(error);
+            }
+        };
         let observation = if self.journal.observations_enabled() {
             let frame = self
                 .circuit_stack
@@ -574,9 +644,17 @@ impl Interp {
                         &track_id,
                         parent_observation,
                     )?;
-                    let result = session.call_json(&module, &name, &input_json);
-                    session.close()?;
-                    result
+                    let mut result = session.call_json_within(&module, &name, &input_json, share);
+                    if let Err(message) = session.close() {
+                        let cause = crate::loader::SessionCause::from_value(&Value::error(
+                            "JournalUnavailable",
+                            message.clone(),
+                        ));
+                        if result.result.is_ok() {
+                            result.result = Err((message, cause));
+                        }
+                    }
+                    Ok(result)
                 }) {
                     Ok(handle) => handles.push((index, key, handle)),
                     Err(error) => completed.push((
@@ -594,12 +672,37 @@ impl Interp {
             }
         }
 
+        // Settle ALL launched results before artifact/observation work can fail.
+        for (_, _, outcome) in &completed {
+            if let Ok(call) = outcome {
+                self.charge_isolated_usage(call.model_calls, call.total_tokens, call.agent_calls);
+            } else if outcome
+                .as_ref()
+                .is_err_and(|message| message == "isolated agent worker panicked")
+            {
+                // The worker could have spent its entire admitted share before
+                // unwinding. Conservatively exhaust that finite reservation.
+                self.charge_isolated_usage(
+                    share.model_calls.unwrap_or(0) as i64,
+                    share.tokens.unwrap_or(0) as i64,
+                    share.agent_calls.unwrap_or(1),
+                );
+            }
+        }
+        let mut causes = Vec::new();
         let mut errors = Vec::new();
         for (index, key, outcome) in completed {
             match outcome {
                 Ok(call) => {
-                    self.charge_isolated_usage(call.model_calls, call.total_tokens);
-                    match crate::json::parse(&call.value_json) {
+                    let encoded = match call.result {
+                        Ok(encoded) => encoded,
+                        Err((message, cause)) => {
+                            causes.push(cause.into_value());
+                            errors.push((key, message));
+                            continue;
+                        }
+                    };
+                    match crate::json::parse_durable(&encoded) {
                         Ok(value) => {
                             let value = match &def.ret {
                                 Some(ty) => match self.coerce_to_type(value, ty) {
@@ -618,7 +721,7 @@ impl Interp {
                                 .circuit_stack
                                 .last_mut()
                                 .expect("circuit remains active")
-                                .complete_leaf(&key, &value)
+                                .complete_leaf(&key, &value, true)
                             {
                                 Ok(digest) => digest,
                                 Err(message) => {
@@ -677,8 +780,8 @@ impl Interp {
                 Err(error) => errors.push((key, error)),
             }
         }
-        if let Some(reason) = self.budget_exceeded() {
-            errors.push((String::new(), reason));
+        if let Some(breach) = self.budget_overrun() {
+            errors.push((String::new(), breach.message()));
         }
         if !errors.is_empty() {
             let mut store_errors = Vec::new();
@@ -749,16 +852,16 @@ impl Interp {
                     .into_iter()
                     .map(|reason| (String::new(), reason)),
             );
-            return self.err_at(
-                ctx,
-                span,
+            let message = errors
+                .into_iter()
+                .map(|(_, reason)| reason)
+                .collect::<Vec<_>>()
+                .join("; ");
+            return Err(Flow::Error(RtError::with_fields(
                 "ParallelError",
-                &errors
-                    .into_iter()
-                    .map(|(_, reason)| reason)
-                    .collect::<Vec<_>>()
-                    .join("; "),
-            );
+                message,
+                vec![("causes".to_string(), Value::list(causes))],
+            )));
         }
         self.circuit_stack
             .last_mut()
@@ -928,11 +1031,12 @@ mod tests {
                 "@provides(\"agent.execute\")\n",
                 "def execute(packet: dict[str, any]) -> str !{}:\n",
                 "    return packet[\"inputs\"][\"input\"]\n",
+                "model remote_model = model(\"remote_model\")\n",
                 "agent worker(input: str) -> str by remote_model:\n",
                 "    sem \"Return isolated work\"\n",
                 "    budget model_calls=1, tokens=64\n",
                 "circuit fan_out() -> list[str] !{model.invoke}:\n",
-                "    budget agents=2, spawn_depth=0, model_calls=2, tokens=256\n",
+                "    budget agent_calls=2, spawn_depth=0, model_calls=2, tokens=256\n",
                 "    return parallel [worker(input) for input in [\"a\", \"b\"]]\n",
                 "def main() -> list[str] !{model.invoke}:\n",
                 "    return fan_out()\n",
@@ -963,7 +1067,7 @@ mod tests {
     }
 
     #[test]
-    fn transport_cap_fails_and_cleans_prepared_leaves() {
+    fn transport_cap_retains_prepared_evidence_and_reenters_safe_work() {
         let root = parallel_project("sema-agent-transport-cap");
         PARALLEL_TRANSPORT_LIMIT.with(|limit| limit.set(Some(4)));
         let error = crate::loader::run_project(&root)
@@ -975,8 +1079,8 @@ mod tests {
             .unwrap()
             .pop()
             .unwrap();
-        let circuit_dir = root.join(".sema/runs").join(run_id);
-        assert!(!fs::read_dir(circuit_dir.join("memos"))
+        let circuit_dir = root.join(".sema/runs").join(&run_id);
+        assert!(fs::read_dir(circuit_dir.join("memos"))
             .unwrap()
             .flatten()
             .any(|entry| entry.file_name().to_string_lossy().ends_with(".started")));
@@ -993,6 +1097,8 @@ mod tests {
         .unwrap();
         assert!(journal.contains("\"status\":\"failed\""));
         assert!(journal.contains("\"phase\":\"end\""));
+        let resumed = crate::circuit::resume_project(&root, &run_id).unwrap();
+        assert_eq!(resumed.main_result.display(), "[\"a\", \"b\"]");
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -1008,11 +1114,12 @@ mod tests {
                 "@provides(\"agent.execute\")\n",
                 "def execute(packet: dict[str, any]) -> str !{}:\n",
                 "    return packet[\"inputs\"][\"input\"]\n",
+                "model remote_model = model(\"remote_model\")\n",
                 "agent worker(input: str) -> str by remote_model:\n",
                 "    sem \"Return isolated work\"\n",
                 "    budget model_calls=1, tokens=64\n",
                 "circuit fan_out(inputs: list[str]) -> list[str] !{model.invoke}:\n",
-                "    budget agents=2, spawn_depth=0, model_calls=2, tokens=256\n",
+                "    budget agent_calls=2, spawn_depth=0, model_calls=2, tokens=256\n",
                 "    return parallel [worker(input) for input in inputs]\n",
                 "def main() -> list[str] !{model.invoke}:\n",
                 "    return fan_out([\"first\", \"second\"])\n",
@@ -1097,11 +1204,12 @@ mod tests {
                 "@provides(\"agent.execute\")\n",
                 "def execute(packet: dict[str, any]) -> str !{}:\n",
                 "    return packet[\"inputs\"][\"input\"]\n",
+                "model remote_model = model(\"remote_model\")\n",
                 "agent worker(input: str) -> str by remote_model:\n",
                 "    sem \"Return isolated work\"\n",
                 "    budget model_calls=1, tokens=64\n",
                 "circuit fan_out() -> list[str] !{model.invoke}:\n",
-                "    budget agents=1, spawn_depth=0, model_calls=1, tokens=128\n",
+                "    budget agent_calls=1, spawn_depth=0, model_calls=1, tokens=128\n",
                 "    return parallel [worker(input) for input in [\"value\"]]\n",
                 "def main() -> list[str] !{model.invoke}:\n",
                 "    return fan_out()\n",

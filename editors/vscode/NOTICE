@@ -1,0 +1,20 @@
+SEMA Language extension for Visual Studio Code
+Published by Alpha Omega Labs
+
+The MIT license in this directory applies to the first-party extension client,
+language configuration, syntax grammar and associated extension documentation.
+Existing copyright notices and other authors' rights remain intact. This
+notice does not assert that contributors assigned their copyright.
+
+The external sema and sema-lsp executables, runtime, native bindings, SDK and
+optional model assets are separate components and are not licensed under the
+extension's MIT license. The extension does not bundle those executables.
+The proprietary SEMA license does not restrict the extension's MIT permissions.
+
+Bundled dependencies retain their own licenses. Every published VSIX must
+include THIRD-PARTY-NOTICES.txt with the full applicable license texts and
+required attributions for the actual archive contents, including code embedded
+by the JavaScript bundler. Dependency metadata alone is not that notice file.
+
+The website's terms acknowledgement is a download workflow, not an additional
+restriction on rights independently granted under MIT or upstream licenses.

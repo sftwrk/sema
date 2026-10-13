@@ -22,9 +22,9 @@ fn loop_until_basic_do_until() {
 
 #[test]
 fn loop_until_max_iters_bounds() {
-    // Condition never true → stops at the max_iters cap.
-    let out = run("def main() -> int !{}:\n    mut m = 0\n    loop until false max_iters 5:\n        m = m + 1\n    return m\n").unwrap();
-    assert_eq!(out, "5");
+    // A condition that never holds raises the typed finite-cap boundary.
+    let error = run("def main() -> int !{}:\n    mut m = 0\n    loop until false max_iters 5:\n        m = m + 1\n    return m\n").unwrap_err();
+    assert!(error.contains("LoopExhausted"), "{error}");
 }
 
 #[test]

@@ -28,8 +28,11 @@ examples/sdk-multimodal/spoken.wav
 
 # Generated example runtime state/output; authored fixtures remain tracked
 examples/crisis-logistics/state/last-cycle.json
+examples/crisis-logistics/out/public/
 examples/semantic-library/out/library/
 examples/trial-safety/state/last-safety-batch.json
+examples/finops-ledger/state/batches/
+examples/finops-ledger/state/degraded/
 
 # sema-py (maturin) build output
 crates/sema-py/target/

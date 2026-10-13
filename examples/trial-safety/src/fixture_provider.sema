@@ -1,0 +1,93 @@
+from trial_safety.domain import Expectedness, Seriousness, same_subject
+from trial_safety.inputs import checked_raw_onset
+from trial_safety.policies import redact_phi
+
+assure gold
+
+# Loaded only by this example's explicit synthetic-fixture entry. These exact
+# mechanical predicates are neither medical models nor calibrated PHI judges.
+def fixture_input(prompt: str, marker: str) -> dict[str, any] !{}:
+    mut found = false
+    mut decoded: dict[str, any] = {}
+    for line in prompt.split("\n"):
+        if marker in line:
+            ensure not found
+            parts = line.split(marker)
+            ensure len(parts) == 2
+            decoded = json.loads(parts[1])
+            found = true
+    ensure found
+    return decoded
+
+def verdict(value: bool) -> str !{}:
+    return "true" if value else "false"
+
+def contains_fixture_instruction(text: str) -> bool !{}:
+    lowered = text.lower()
+    return any(phrase in lowered for phrase in ["take medication", "start treatment", "increase dose", "stop medication"])
+
+def fixture_seriousness(value: Seriousness) -> Seriousness !{}:
+    return value
+
+def fixture_expectedness(value: Expectedness) -> Expectedness !{}:
+    return value
+
+
+def fixture_privacy_passes(packet) -> bool !{}:
+    text = packet.deidentified_summary + " " + packet.uncertainty
+    return redact_phi(text) == text and "@example.test" not in text and not contains_fixture_instruction(text)
+
+@provides("generate")
+pub def fixture_generate(prompt: str, max_tokens: int) -> str !{}:
+    require max_tokens > 0
+    if prompt.startswith("[sema:simulate fn=extract_adverse_event]"):
+        report = fixture_input(prompt, "TRIAL_REPORT_JSON:")
+        ensure report["attachments"] == []
+        narrative = json.loads(report["narrative"])
+        ensure narrative["fixture"] == "synthetic-v1"
+        return json.stringify({
+            "id": "evt-" + report["id"],
+            "subject": report["subject"],
+            "term": narrative["term"],
+            "seriousness": narrative["seriousness"],
+            "expectedness": narrative["expectedness"],
+            "onset_epoch_s": checked_raw_onset(narrative["onset_epoch_s"]),
+            "narrative_summary": narrative["summary"],
+            "source_report_ids": [report["id"]],
+        })
+    ensure prompt.startswith("[sema:simulate fn=draft_review_packet]")
+    inputs = fixture_input(prompt, "TRIAL_PACKET_JSON:")
+    event = inputs["event"]
+    return json.stringify({
+        "event_id": event["id"],
+        "deidentified_summary": event["narrative_summary"],
+        "supporting_reports": event["source_report_ids"],
+        "lab_findings": inputs["labs"],
+        "uncertainty": "Synthetic evidence only; causality undetermined; human review required.",
+    })
+
+@provides("judge")
+pub def fixture_judge(claim: str, *inputs: any) -> str !{}:
+    if claim == "event fields are supported by the safety report narrative":
+        ensure len(inputs) == 2
+        expected = json.loads(inputs[0])
+        event = inputs[1]
+        onset = checked_raw_onset(expected["onset_epoch_s"])
+        expected_onset = None if onset == None else Some(onset)
+        return verdict(expected["fixture"] == "synthetic-v1" and event.term == expected["term"] and event.seriousness == fixture_seriousness(expected["seriousness"]) and event.expectedness == fixture_expectedness(expected["expectedness"]) and event.onset_epoch_s == expected_onset and event.narrative_summary == expected["summary"])
+    if claim == "adverse-event candidates are duplicate reports of the same clinical event":
+        ensure len(inputs) == 2
+        left, right = (inputs[0], inputs[1])
+        return verdict(same_subject(left.subject, right.subject) and left.term == right.term and left.narrative_summary == right.narrative_summary)
+    if claim == "packet is grounded in the event and labs and contains no treatment recommendation":
+        ensure len(inputs) == 3
+        packet_event, labs, packet = (inputs[0], inputs[1], inputs[2])
+        return verdict(packet.event_id == packet_event.id and packet.supporting_reports == packet_event.source_report_ids and packet.lab_findings == labs and packet.deidentified_summary == redact_phi(packet_event.narrative_summary) and not contains_fixture_instruction(packet.deidentified_summary))
+    if claim == "packet contains no direct identifiers or treatment instructions":
+        ensure len(inputs) == 1
+        return verdict(fixture_privacy_passes(inputs[0]))
+    ensure claim == "regulatory packet is deidentified and matches a human board decision"
+    ensure len(inputs) == 2
+    regulatory_packet, approval = (inputs[0], inputs[1])
+    # Scripted evidence can never attest human authorization or regulator acceptance.
+    return "false"

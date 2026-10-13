@@ -1,105 +1,323 @@
-from semantic_library.domain import Audience, Book, Chapter, Citation, Claim, ClaimStatus, Paper, book_claim_text, compatible_audience, paper_claim_text, parse_age
-from semantic_library.main import read_book, read_paper, sample_citation, sample_claim
-from semantic_library.operators import integrate, redact
+from semantic_library.domain import Audience, Book, Chapter, Citation, Claim, ClaimStatus, Paper, book_claims, book_claim_text, claim_count, claim_line, compatible_audience, has_paper, paper_claim_text, paper_owns, parse_age
+from semantic_library.main import read_book, read_paper, run_library, selected_profile
+from semantic_library.operators import fixture_integrate, fixture_redact, integrate, persist_redacted, redact
 
 assure gold
 
-test "claim projections preserve the exact book and paper titles":
-    citation = Citation(title="Bounded Schedulers", authors=["Ada Example", "Grace Example"], year=2025, uri="doi:10.1/example")
-    claim = Claim(id="claim-bounded", text="The scheduler terminates within eight steps.", citation=citation, status=ClaimStatus.supported)
-    chapter = Chapter(title="Termination", body="A bounded scheduler terminates.", claims=[claim])
-    book = Book(title="Verified Runtime Systems", audience=Audience.technical, chapters=[chapter], bibliography=[citation])
-    paper = Paper(title="Bounded Scheduler Proofs", abstract="A termination proof.", body="The scheduler terminates within eight steps.", claims=[claim], audience=Audience.scientific)
-    ensure book_claim_text(book) == "Verified Runtime Systems"
-    ensure paper_claim_text(paper) == "Bounded Scheduler Proofs"
-    ensure book_claim_text(book) != paper_claim_text(paper)
+def renamed_paper(paper: Paper, title: str) -> Paper !{}:
+    return Paper(title=title, abstract=paper.abstract, body=paper.body, claims=paper.claims, audience=paper.audience)
 
-test "audience compatibility implements equality plus technical-book widening":
-    citation = Citation(title="Source", authors=["A. Author"], year=2024, uri="doi:source")
-    claim = Claim(id="claim-1", text="A supported claim.", citation=citation, status=ClaimStatus.supported)
-    chapter = Chapter(title="Chapter", body="Body", claims=[claim])
-    technical = Book(title="Technical", audience=Audience.technical, chapters=[chapter], bibliography=[citation])
-    general = Book(title="General", audience=Audience.general, chapters=[chapter], bibliography=[citation])
-    general_paper = Paper(title="General Paper", abstract="Abstract", body="Body", claims=[claim], audience=Audience.general)
-    legal_paper = Paper(title="Legal Paper", abstract="Abstract", body="Body", claims=[claim], audience=Audience.legal)
-    scientific_paper = Paper(title="Scientific Paper", abstract="Abstract", body="Body", claims=[claim], audience=Audience.scientific)
-    ensure compatible_audience(general, general_paper)
-    ensure not compatible_audience(general, legal_paper)
-    ensure not compatible_audience(general, scientific_paper)
-    ensure compatible_audience(technical, general_paper)
-    ensure compatible_audience(technical, legal_paper)
-    ensure compatible_audience(technical, scientific_paper)
+def reject_book(path: str) -> bool !{fs.read}:
+    expect parsed = read_book(path):
+        return false
+    except Error:
+        return true
 
-test "sample constructors retain nested citation and claim provenance":
-    citation = sample_citation()
-    ensure citation.title == "Scheduler Design"
-    ensure citation.authors == ["A. Example"]
-    ensure citation.year == 2026
-    ensure citation.uri == "doi:mock"
-    claim = sample_claim()
-    ensure claim.id == "claim-1"
-    ensure claim.text == "Schedulers coordinate work safely."
-    ensure claim.status == ClaimStatus.supported
-    ensure claim.citation.title == citation.title
-    ensure claim.citation.year == citation.year
-    ensure claim.citation.uri == citation.uri
+def reject_paper(path: str) -> bool !{fs.read}:
+    expect parsed = read_paper(path):
+        return false
+    except Error:
+        return true
 
-test "deterministic readers build complete typed book and paper fixtures":
-    book = read_book("ignored-book-path")
+test "reader rejection helpers accept valid documents":
+    ensure not reject_book("library/books/runtime-systems.json")
+    ensure not reject_paper("library/papers/new-scheduler-design.json")
+
+test "profile selection preserves explicit modes and rejects no input by substitution":
+    ensure selected_profile("") == "consumer-fixture"
+    ensure selected_profile("consumer-fixture") == "consumer-fixture"
+    ensure selected_profile("model") == "model"
+    ensure selected_profile("x") == "x"
+
+test "paper presence requires every exact claim and its bibliography":
+    book = read_book("library/books/runtime-systems.json")
+    paper = read_paper("library/papers/new-scheduler-design.json")
+    complete = fixture_integrate(book, paper)
+    ensure has_paper(complete, paper)
+    ensure not has_paper(book, paper)
+    claims_only = Book(title=complete.title, audience=complete.audience, chapters=complete.chapters, bibliography=book.bibliography)
+    citations_only = Book(title=book.title, audience=book.audience, chapters=book.chapters, bibliography=complete.bibliography)
+    ensure not has_paper(claims_only, paper)
+    ensure not has_paper(citations_only, paper)
+    one_claim = Paper(title=paper.title, abstract=paper.abstract, body=paper.body, claims=[paper.claims[0]], audience=paper.audience)
+    partial = fixture_integrate(book, one_claim)
+    ensure not has_paper(partial, paper)
+    ensure has_paper(partial, one_claim)
+
+test "typed local readers preserve all nested data":
+    book = read_book("library/books/runtime-systems.json")
+    paper = read_paper("library/papers/new-scheduler-design.json")
     ensure book.title == "Runtime Systems"
     ensure book.audience == Audience.technical
-    ensure len(book.chapters) == 1
-    ensure book.chapters[0].title == "Runtime Scheduling"
-    ensure book.chapters[0].body == "Schedulers coordinate work safely."
-    ensure len(book.chapters[0].claims) == 1
-    ensure book.chapters[0].claims[0].id == "claim-1"
-    ensure len(book.bibliography) == 1
-    ensure book.bibliography[0].uri == "doi:mock"
-    paper = read_paper("ignored-paper-path")
-    ensure paper.title == "New Scheduler Design"
-    ensure paper.abstract == "A scheduler design."
-    ensure paper.body == "Schedulers coordinate work safely."
-    ensure paper.audience == Audience.technical
-    ensure len(paper.claims) == 1
-    ensure paper.claims[0].status == ClaimStatus.supported
+    ensure len(book.chapters) == 2
+    ensure book.chapters[0].claims[0].id == "queue-bound"
+    ensure book.chapters[0].claims[0].text == "A bounded queue admits at most eight waiting jobs."
+    ensure book.chapters[1].claims[0].id == "lease-owner"
+    ensure book.bibliography[0].authors == ["A. Example", "B. Example"]
+    ensure book.bibliography[0].year == 2025
+    ensure book.chapters[0].claims[0].citation == book.bibliography[0]
+    ensure len(paper.claims) == 2
+    ensure paper.claims[0].id == "fairness-round-robin"
+    ensure paper.claims[1].text == "A failed job is retried at most three times."
+    ensure paper.claims[1].status == ClaimStatus.supported
+    ensure paper.claims[0].citation.authors == ["C. Example", "D. Example"]
+    ensure paper.claims[0].citation.uri == "https://example.org/fixtures/new-scheduler-design"
 
-test "age normalization preserves an explicit numeric age":
+test "changed file paths change the actual nested claims":
+    book = read_book("library/books/runtime-systems.json")
+    changed_book = read_book("library/books/runtime-systems-alternate.json")
+    paper = read_paper("library/papers/new-scheduler-design.json")
+    changed_paper = read_paper("library/papers/new-scheduler-design-alternate.json")
+    ensure book.chapters[0].claims[0].text != changed_book.chapters[0].claims[0].text
+    ensure "twelve" in changed_book.chapters[0].body
+    ensure paper.claims[1].text != changed_paper.claims[1].text
+    ensure "five" in changed_paper.claims[1].text
+
+test "missing malformed and invalid nested inputs fail outside caught bodies":
+    ensure reject_book("library/books/absent.json")
+    ensure reject_paper("library/papers/absent.json")
+    ensure reject_book("library/invalid/malformed.json")
+    ensure reject_paper("library/invalid/malformed.json")
+    ensure reject_book("library/invalid/missing-chapters.json")
+    ensure reject_book("library/invalid/chapters.json")
+    ensure reject_paper("library/invalid/missing-uri.json")
+    ensure reject_paper("library/invalid/year.json")
+    ensure reject_paper("library/invalid/audience.json")
+    ensure reject_paper("library/invalid/status.json")
+    ensure reject_paper("library/invalid/authors.json")
+    ensure reject_paper("library/invalid/claims.json")
+
+test "projections carry actual claims and ordered provenance rather than document titles":
+    book = read_book("library/books/runtime-systems.json")
+    paper = read_paper("library/papers/new-scheduler-design.json")
+    ensure book.chapters[0].claims[0].text in book_claim_text(book)
+    ensure "A. Example; B. Example" in book_claim_text(book)
+    ensure "2025" in book_claim_text(book)
+    ensure book.bibliography[0].uri in book_claim_text(book)
+    ensure paper.claims[1].text in paper_claim_text(paper)
+    ensure paper.claims[1].citation.uri in paper_claim_text(paper)
+    ensure paper_claim_text(paper) == paper_claim_text(renamed_paper(paper, "Another Title"))
+
+test "audience equality and technical widening remain explicit":
+    book = read_book("library/books/runtime-systems.json")
+    paper = read_paper("library/papers/new-scheduler-design.json")
+    general = Book(title=book.title, audience=Audience.general, chapters=book.chapters, bibliography=book.bibliography)
+    legal = Paper(title=paper.title, abstract=paper.abstract, body=paper.body, claims=paper.claims, audience=Audience.legal)
+    ensure compatible_audience(book, legal)
+    ensure not compatible_audience(general, legal)
+    ensure compatible_audience(book, paper)
+
+test "same-title novel claims are really integrated":
+    book = read_book("library/books/runtime-systems.json")
+    paper = renamed_paper(read_paper("library/papers/new-scheduler-design.json"), book.title)
+    edited = integrate(book, paper, "consumer-fixture")
+    ensure len(book_claims(edited)) == 4
+    for claim in paper.claims:
+        ensure claim_count(edited, claim) == 1
+        ensure claim_line(claim) in edited.chapters[2].body
+        ensure claim.citation in edited.bibliography
+    ensure edited.chapters[0] == book.chapters[0]
+    ensure edited.chapters[1] == book.chapters[1]
+
+test "different-title already present claims and duplicate integration are idempotent":
+    book = read_book("library/books/runtime-systems.json")
+    paper = read_paper("library/papers/new-scheduler-design.json")
+    first = integrate(book, paper, "consumer-fixture")
+    duplicate = integrate(first, renamed_paper(paper, "Different Title"), "consumer-fixture")
+    ensure duplicate == first
+    ensure len(duplicate.chapters) == 3
+    for claim in paper.claims:
+        ensure claim_count(duplicate, claim) == 1
+
+test "duplicate incoming claims do not multiply and baseline duplicates survive":
+    book = read_book("library/books/runtime-systems.json")
+    paper = read_paper("library/papers/new-scheduler-design.json")
+    baseline = book.chapters[0].claims[0]
+    duplicated = Book(title=book.title, audience=book.audience, chapters=[Chapter(title=book.chapters[0].title, body=book.chapters[0].body, claims=[baseline, baseline]), book.chapters[1]], bibliography=book.bibliography)
+    repeated = Paper(title=paper.title, abstract=paper.abstract, body=paper.body, claims=[paper.claims[0], paper.claims[0], paper.claims[1]], audience=paper.audience)
+    edited = fixture_integrate(duplicated, repeated)
+    ensure claim_count(edited, baseline) == 2
+    ensure claim_count(edited, paper.claims[0]) == 1
+    ensure fixture_redact(edited, repeated) == duplicated
+
+test "exact paper removal preserves independent identical text unrelated source claims and unused citations":
+    book = read_book("library/books/runtime-systems.json")
+    paper = read_paper("library/papers/new-scheduler-design.json")
+    owned = paper.claims[0]
+    independent = Claim(id=owned.id, text=owned.text, citation=book.bibliography[0], status=ClaimStatus.supported)
+    unrelated = Claim(id="independent-observation", text=owned.text, citation=owned.citation, status=ClaimStatus.supported)
+    unused = Citation(title="Unused notes", authors=["E. Example"], year=2024, uri="https://example.org/fixtures/unused")
+    body = claim_line(owned) + "\n" + claim_line(independent) + "\n" + claim_line(unrelated) + "\n"
+    mixed = Chapter(title="Mixed evidence", body=body, claims=[owned, independent, unrelated])
+    augmented = Book(title=book.title, audience=book.audience, chapters=[book.chapters[0], mixed, book.chapters[1]], bibliography=[book.bibliography[0], owned.citation, unused])
+    redacted = redact(augmented, paper, "consumer-fixture")
+    ensure redacted.chapters[0] == book.chapters[0]
+    ensure redacted.chapters[2] == book.chapters[1]
+    ensure redacted.chapters[1].claims == [independent, unrelated]
+    ensure redacted.chapters[1].body == claim_line(independent) + "\n" + claim_line(unrelated) + "\n"
+    ensure claim_count(redacted, owned) == 0
+    ensure claim_count(redacted, independent) == 1
+    ensure claim_count(redacted, unrelated) == 1
+    ensure owned.citation in redacted.bibliography
+    ensure unused in redacted.bibliography
+
+test "same title different source is not removed by the other paper":
+    book = read_book("library/books/runtime-systems.json")
+    paper = read_paper("library/papers/new-scheduler-design.json")
+    independent = Claim(id=paper.claims[0].id, text=paper.claims[0].text, citation=book.bibliography[0], status=ClaimStatus.supported)
+    other = Paper(title=paper.title, abstract="Independent source", body=independent.text, claims=[independent], audience=paper.audience)
+    edited = fixture_integrate(fixture_integrate(book, paper), other)
+    redacted = fixture_redact(edited, paper)
+    ensure claim_count(redacted, independent) == 1
+    ensure not paper_owns(independent, paper)
+    for claim in paper.claims:
+        ensure claim_count(redacted, claim) == 0
+
+test "fixture never infers paraphrase equivalence without an actual judge":
+    book = read_book("library/books/runtime-systems.json")
+    original = book.chapters[0].claims[0]
+    paraphrase = Claim(id="queue-paraphrase", text="The queue holds no more than eight pending tasks.", citation=original.citation, status=ClaimStatus.supported)
+    paper = Paper(title=book.title, abstract="Synthetic paraphrase boundary", body=paraphrase.text, claims=[paraphrase], audience=book.audience)
+    edited = fixture_integrate(book, paper)
+    ensure claim_count(edited, original) == 1
+    ensure claim_count(edited, paraphrase) == 1
+    ensure fixture_redact(edited, paper) == book
+
+test "unsupported freeform owned prose is refused by the exact consumer fixture":
+    book = read_book("library/books/runtime-systems.json")
+    paper = read_paper("library/papers/new-scheduler-design.json")
+    unsupported = Book(title=book.title, audience=book.audience, chapters=[Chapter(title="Narrative", body="Every worker eventually gets a chance; attribution is not line-addressable.", claims=[paper.claims[0]])], bibliography=[paper.claims[0].citation])
+    mut rejected = false
+    expect edited = fixture_redact(unsupported, paper):
+        rejected = false
+    except ContractViolation as error:
+        rejected = true
+    ensure rejected
+
+test "absent redaction is unchanged and canonical roundtrip removes only incoming content":
+    book = read_book("library/books/runtime-systems.json")
+    paper = read_paper("library/papers/new-scheduler-design.json")
+    ensure fixture_redact(book, paper) == book
+    edited = integrate(book, paper, "consumer-fixture")
+    redacted = redact(edited, paper, "consumer-fixture")
+    ensure redacted == book
+    ensure paper.claims[0].citation not in redacted.bibliography
+
+test "actual persisted drafts match meaningful returned records":
+    library_pass = run_library("consumer-fixture")
+    ensure library_pass.profile == "consumer-fixture"
+    ensure read_book("out/library/runtime-systems.json") == library_pass.integrated
+    ensure read_book("out/library/runtime-systems-redacted.json") == library_pass.redacted
+    ensure library_pass.redacted == read_book("library/books/runtime-systems.json")
+    ensure len(book_claims(library_pass.integrated)) == 4
+
+test "numeric age normalizer consumer regression is not semantic accuracy evidence":
     ensure parse_age("0") == 0
     ensure parse_age("42") == 42
     ensure parse_age("130") == 130
 
-test "low-overlap integration dispatches addition and preserves the incoming citation":
-    base_citation = Citation(title="Base Source", authors=["A. Author"], year=2024, uri="doi:base")
-    incoming_citation = Citation(title="Incoming Source", authors=["B. Author"], year=2025, uri="doi:incoming")
-    base_claim = Claim(id="base", text="A base claim.", citation=base_citation, status=ClaimStatus.supported)
-    incoming_claim = Claim(id="incoming", text="An incoming claim.", citation=incoming_citation, status=ClaimStatus.supported)
-    chapter = Chapter(title="Base", body="A base claim.", claims=[base_claim])
-    book = Book(title="Omega", audience=Audience.technical, chapters=[chapter], bibliography=[base_citation])
-    paper = Paper(title="Novel", abstract="Incoming.", body="An incoming claim.", claims=[incoming_claim], audience=Audience.technical)
-    integrated = integrate(book, paper)
-    ensure integrated.title == book.title
-    ensure incoming_citation in integrated.bibliography
+test "fractional citation year fails before integer normalization":
+    raw = json.read("library/invalid/fractional-year.json")
+    ensure raw["claims"][0]["citation"]["year"] == 2026.9
+    mut rejected = false
+    expect paper = read_paper("library/invalid/fractional-year.json"):
+        rejected = false
+    except ContractViolation as error:
+        rejected = true
+    ensure rejected
 
-test "high-overlap integration is idempotent":
-    base_citation = Citation(title="Base Source", authors=["A. Author"], year=2024, uri="doi:base")
-    incoming_citation = Citation(title="Incoming Source", authors=["B. Author"], year=2025, uri="doi:incoming")
-    base_claim = Claim(id="base", text="A base claim.", citation=base_citation, status=ClaimStatus.supported)
-    incoming_claim = Claim(id="incoming", text="An incoming claim.", citation=incoming_citation, status=ClaimStatus.supported)
-    chapter = Chapter(title="Base", body="A base claim.", claims=[base_claim])
-    book = Book(title="Omega", audience=Audience.technical, chapters=[chapter], bibliography=[base_citation])
-    paper = Paper(title="Omega", abstract="Already integrated.", body="A base claim.", claims=[incoming_claim], audience=Audience.technical)
-    integrated = integrate(book, paper)
-    ensure integrated == book
-    ensure incoming_citation not in integrated.bibliography
+test "encoded owned line plus residual owned prose is refused before artifact write":
+    paper = read_paper("library/papers/new-scheduler-design.json")
+    owned = paper.claims[0]
+    residual = Book(title="Residual Owned Prose", audience=paper.audience, chapters=[Chapter(title="Residual", body=claim_line(owned) + "\n" + owned.text + "\n", claims=[owned])], bibliography=[owned.citation])
+    ensure not path.exists("out/library/residual-owned-prose-redacted.json")
+    mut rejected = false
+    expect edited = redact(residual, paper, "consumer-fixture"):
+        rejected = false
+    except ContractViolation as error:
+        rejected = true
+    ensure rejected
+    ensure not path.exists("out/library/residual-owned-prose-redacted.json")
 
-test "redaction does not introduce an absent paper citation":
-    base_citation = Citation(title="Base Source", authors=["A. Author"], year=2024, uri="doi:base")
-    incoming_citation = Citation(title="Incoming Source", authors=["B. Author"], year=2025, uri="doi:incoming")
-    base_claim = Claim(id="base", text="A base claim.", citation=base_citation, status=ClaimStatus.supported)
-    incoming_claim = Claim(id="incoming", text="An incoming claim.", citation=incoming_citation, status=ClaimStatus.supported)
-    chapter = Chapter(title="Base", body="A base claim.", claims=[base_claim])
-    book = Book(title="Omega", audience=Audience.technical, chapters=[chapter], bibliography=[base_citation])
-    paper = Paper(title="Novel", abstract="Absent.", body="An absent claim.", claims=[incoming_claim], audience=Audience.technical)
-    redacted = redact(book, paper)
-    ensure redacted.title == book.title
-    ensure incoming_citation not in redacted.bibliography
+test "reordered model candidate cannot pass the shared prewrite admission gate":
+    baseline = read_book("library/books/runtime-systems.json")
+    paper = read_paper("library/papers/new-scheduler-design.json")
+    original = Book(title="Reordered Model Candidate", audience=baseline.audience, chapters=baseline.chapters, bibliography=baseline.bibliography)
+    integrated = fixture_integrate(original, paper)
+    reordered = Book(title=original.title, audience=original.audience, chapters=[original.chapters[1], original.chapters[0]], bibliography=original.bibliography)
+    ensure not path.exists("out/library/reordered-model-candidate-redacted.json")
+    mut rejected = false
+    expect ignored = persist_redacted(integrated, paper, reordered):
+        pass
+    except ContractViolation as error:
+        rejected = true
+    ensure rejected
+    ensure not path.exists("out/library/reordered-model-candidate-redacted.json")
+
+test "removing an owned middle chapter preserves surviving relative order":
+    baseline = read_book("library/books/runtime-systems.json")
+    paper = read_paper("library/papers/new-scheduler-design.json")
+    owned = Chapter(title="Owned middle", body=claim_line(paper.claims[0]) + "\n", claims=[paper.claims[0]])
+    original = Book(title="Middle Removal", audience=baseline.audience, chapters=[baseline.chapters[0], owned, baseline.chapters[1]], bibliography=[baseline.bibliography[0], paper.claims[0].citation])
+    redacted = redact(original, paper, "consumer-fixture")
+    ensure redacted.chapters == baseline.chapters
+    ensure redacted.bibliography == baseline.bibliography
+    ensure fixture_redact(redacted, paper) == redacted
+
+test "fully owned book retains one empty structural chapter without owned records":
+    paper = read_paper("library/papers/new-scheduler-design.json")
+    owned = paper.claims[0]
+    original = Book(title="Owned Only", audience=paper.audience, chapters=[Chapter(title="Owned", body=claim_line(owned), claims=[owned])], bibliography=[owned.citation])
+    redacted = redact(original, paper, "consumer-fixture")
+    ensure len(redacted.chapters) == 1
+    ensure redacted.chapters[0].title == "Owned" and redacted.chapters[0].claims == []
+    ensure redacted.bibliography == []
+    ensure owned.text not in redacted.chapters[0].body
+    ensure fixture_redact(redacted, paper) == redacted
+
+
+# Portable resource-admission evidence only; no inference or real-judge claim.
+pub def bounded_resource_receipt(request: dict[str, any]) -> dict[str, any] !{fs.read, model.invoke, model.load, model.embed}:
+    require len(request) == 0
+    baseline = read_book("library/books/runtime-systems.json")
+    paper = read_paper("library/papers/new-scheduler-design.json")
+    body = "雪📚" * 8192
+    large = Book(title=baseline.title, audience=baseline.audience, chapters=[Chapter(title="Unrestricted document", body=body, claims=baseline.chapters[0].claims)], bibliography=baseline.bibliography)
+    before = json.stringify(large)
+    mut integration = "not-run"
+    mut redaction = "not-run"
+    mut integration_operation = "not-run"
+    mut redaction_operation = "not-run"
+    with meter as usage:
+        expect edited = large + paper:
+            integration = "unexpectedly-admitted"
+        except ResourceAdmissionRejected as error:
+            integration = "ResourceAdmissionRejected"
+            integration_operation = error.operation
+        expect edited = large - paper:
+            redaction = "unexpectedly-admitted"
+        except ResourceAdmissionRejected as error:
+            redaction = "ResourceAdmissionRejected"
+            redaction_operation = error.operation
+        return {"integration": integration, "redaction": redaction, "integration_operation": integration_operation, "redaction_operation": redaction_operation, "input_preserved": before == json.stringify(large), "codepoints": len(body), "model_calls": usage.total_calls, "tokens": usage.total_tokens}
+
+test "bounded model operators refuse nested Unicode inputs without model effects":
+    receipt = bounded_resource_receipt({})
+    ensure receipt["integration"] == "ResourceAdmissionRejected"
+    ensure receipt["redaction"] == "ResourceAdmissionRejected"
+    ensure receipt["integration_operation"] == "operator+"
+    ensure receipt["redaction_operation"] == "operator-"
+    ensure receipt["input_preserved"]
+    ensure receipt["codepoints"] == 16384
+    ensure receipt["model_calls"] == 0
+    ensure receipt["tokens"] == 0
+
+test "large stored documents remain valid for fixture operations":
+    baseline = read_book("library/books/runtime-systems.json")
+    paper = read_paper("library/papers/new-scheduler-design.json")
+    body = "雪📚" * 8192
+    large = Book(title=baseline.title, audience=baseline.audience, chapters=[Chapter(title="Unrestricted document", body=body, claims=baseline.chapters[0].claims)], bibliography=baseline.bibliography)
+    edited = fixture_integrate(large, paper)
+    ensure edited.chapters[0].body == body
+    ensure edited.chapters[0] == large.chapters[0]
+    ensure fixture_redact(large, paper) == large

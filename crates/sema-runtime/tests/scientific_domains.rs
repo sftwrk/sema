@@ -1500,19 +1500,19 @@ for line in sys.stdin:
 #[test]
 fn bounded_units_metadata_constants_and_uncertainty_cross_both_engines() {
     let source = r#"def main() -> any !{}:
-    force = quantity(2.0, "N")
-    energy = force * quantity(3.0, "m")
-    bounds = quantity_uncertainty(quantity(10.0, "m"), quantity(-0.1, "m"))
+    force = Quantity(2.0, "N")
+    energy = force * Quantity(3.0, "m")
+    bounds = quantity_uncertainty(Quantity(10.0, "m"), Quantity(-0.1, "m"))
     return [
-        dimension(quantity(1.0, "km")),
+        dimension(Quantity(1.0, "km")),
         dimension("N"),
         dimension_check(energy, "J"),
-        equivalent_unit("J", "N*m"),
-        simplify_unit(physical_constant("c")),
-        convert_unit(physical_constant("c"), "m*s^-1"),
+        dimension_check("J", "N*m"),
+        simplify_unit(physical_constant("c_light")),
+        physical_constant("c_light").value_in("m*s^-1"),
         unit_prefix("k"),
-        convert_unit(bounds[0], "m"),
-        convert_unit(bounds[1], "m"),
+        bounds[0].value_in("m"),
+        bounds[1].value_in("m"),
         len(base_units()),
         len(derived_units()),
     ]
@@ -1552,13 +1552,14 @@ fn bounded_units_metadata_constants_and_uncertainty_cross_both_engines() {
         );
         assert!(values[2].truthy());
         assert!(values[3].truthy());
-        assert_eq!(values[4].text(), "m*s^-1");
+        assert_eq!(values[4].text(), "m/s");
         assert_eq!(values[5].as_f64(), Some(299_792_458.0));
         assert_eq!(values[6].as_f64(), Some(1_000.0));
         close(values[7].as_f64().unwrap(), 9.9);
         close(values[8].as_f64().unwrap(), 10.1);
         assert_eq!(values[9].as_i64_exact(), Some(7));
-        assert_eq!(values[10].as_i64_exact(), Some(9));
+        // The 22 coherent SI derived units minus degree Celsius (affine).
+        assert_eq!(values[10].as_i64_exact(), Some(21));
     }
 }
 
@@ -1570,10 +1571,14 @@ fn bounded_units_fail_typed_in_both_engines() {
         ("unit_prefix(\"not-a-prefix\")", "DomainError"),
         ("physical_constant(\"not-a-constant\")", "DomainError"),
         (
-            "quantity_uncertainty(quantity(1.0, \"m\"), quantity(0.1, \"s\"))",
-            "UnitError",
+            "quantity_uncertainty(Quantity(1.0, \"m\"), Quantity(0.1, \"s\"))",
+            "DimensionError",
         ),
-        ("dimension(\"m*m*m*m*m*m*m*m\")", "ResourceLimit"),
+        // A unit expression is bounded at 16 factors (sema_syntax::units).
+        (
+            "dimension(\"m*m*m*m*m*m*m*m*m*m*m*m*m*m*m*m*m\")",
+            "ResourceLimit",
+        ),
     ] {
         for vm in [false, true] {
             let error = expression(call, vm).unwrap_err();

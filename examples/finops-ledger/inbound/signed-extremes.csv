@@ -1,0 +1,3 @@
+id,account_id,currency,minor_units,posted_epoch_s,raw
+minimum,001,USD,-9223372036854775808,0,MINIMUM
+maximum,001,USD,9223372036854775807,9223372036854775807,MAXIMUM

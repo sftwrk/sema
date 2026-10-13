@@ -1,94 +1,214 @@
-from semantic_library.domain import Book, Paper, claim_overlap, compatible_audience
+from semantic_library.domain import Book, Chapter, Citation, Claim, Paper, book_claims, claim_count, claim_line, compatible_audience, has_paper, paper_owns
 from semantic_library.models import claim_judge, coherence_judge, library_editor
 from semantic_library.policies import LibrarySynthesis
-from semantic_library.templates import LibraryEditorContext, integrate_book_task, redact_book_task
+from semantic_library.templates import LibraryEditorContext
 
 assure gold
 
 @LibrarySynthesis
-simulate operator +(book: Book, paper: Paper) -> Book !{model.invoke, model.embed} by library_editor:
-    sem "Integrate paper into book by placing each claim in the correct conceptual location"
-    sem "Do not append blindly; preserve chapter order and weave claims into existing context"
+simulate operator +(book: Book, paper: Paper) -> Book !{model.invoke, model.load("library/models/**"), fs.read, model.embed} by library_editor:
+    sem "Integrate every incoming claim with its provenance, preserving independently sourced book claims and chapter order"
     use context LibraryEditorContext.integrate(book, paper)
-    budget tokens=4096, time="12s"
+    # Context owns the task. Runtime complete-request admission precedes all checks.
+    budget tokens=4096, time=12s
     require compatible_audience(book, paper)
     ensure result.title == book.title
-    ensure len(result.chapters) >= len(book.chapters)
-    ensure paper.claims[0].citation in result.bibliography
-    check semantics(
-        "every substantive claim from paper is present in result with appropriate citation",
-        paper,
-        result,
-        judge=claim_judge,
-        alpha=0.01,
-    )
-    check semantics(
-        "result preserves the book's existing unrelated claims and remains coherent",
-        book,
-        paper,
-        result,
-        judge=coherence_judge,
-        alpha=0.01,
-    )
+    ensure result.audience == book.audience
+    check semantics("every substantive incoming claim is grounded in result with its citation", paper, result, judge=claim_judge, alpha=0.01)
+    check semantics("result preserves unrelated book content and remains coherent", book, paper, result, judge=coherence_judge, alpha=0.01)
 
 @LibrarySynthesis
-simulate operator -(book: Book, paper: Paper) -> Book !{model.invoke, model.embed} by library_editor:
-    sem "Remove or redact paper's substantive claims from book while preserving unrelated material"
-    sem "Removal is semantic: paraphrases, summaries, and relocated mentions are removed too"
+simulate operator -(book: Book, paper: Paper) -> Book !{model.invoke, model.load("library/models/**"), fs.read, model.embed} by library_editor:
+    sem "Remove paper-owned claims and their attributed mentions, including paraphrases, while preserving independently sourced content"
     use context LibraryEditorContext.redact(book, paper)
-    budget tokens=4096, time="12s"
+    # Context owns the task. Runtime complete-request admission precedes all checks.
+    budget tokens=4096, time=12s
     ensure result.title == book.title
+    ensure result.audience == book.audience
     ensure len(result.chapters) >= 1
-    check semantics(
-        "no substantive claim from paper remains in result, including paraphrases",
-        paper,
-        result,
-        judge=claim_judge,
-        alpha=0.01,
-    )
-    check semantics(
-        "result remains coherent and preserves unrelated book content",
-        book,
-        paper,
-        result,
-        judge=coherence_judge,
-        alpha=0.01,
-    )
+    check semantics("no paper-owned claim or attributed paraphrase remains; independent sources are not removed", paper, result, judge=claim_judge, alpha=0.01)
+    check semantics("result remains coherent and preserves unrelated book content", book, paper, result, judge=coherence_judge, alpha=0.01)
+
+# Explicit exact-provenance consumer fixture; not a semantic model adapter.
+pub def fixture_integrate(book: Book, paper: Paper) -> Book !{}:
+    require compatible_audience(book, paper)
+    mut chapters: list[Chapter] = []
+    for chapter in book.chapters:
+        chapters.append(chapter)
+    mut bibliography: list[Citation] = []
+    for citation in book.bibliography:
+        bibliography.append(citation)
+    mut incoming: list[Claim] = []
+    mut body = ""
+    for claim in paper.claims:
+        if claim_count(book, claim) == 0 and claim not in incoming:
+            incoming.append(claim)
+            body = body + claim_line(claim) + "\n"
+        if claim.citation not in bibliography:
+            bibliography.append(claim.citation)
+    if len(incoming) > 0:
+        chapters.append(Chapter(title=paper.title + " — source claims", body=body, claims=incoming))
+    return Book(title=book.title, audience=book.audience, chapters=chapters, bibliography=bibliography)
+
+def source_used(claims: list[Claim], uri: str) -> bool !{}:
+    for claim in claims:
+        if claim.citation.uri == uri:
+            return true
+    return false
+
+def paper_source(paper: Paper, uri: str) -> bool !{}:
+    return source_used(paper.claims, uri)
+
+def fixture_claim_body(claims: list[Claim]) -> str !{}:
+    mut body = ""
+    for claim in claims:
+        body = body + claim_line(claim) + "\n"
+    return body
+
+pub def fixture_redact(book: Book, paper: Paper) -> Book !{}:
+    mut chapters: list[Chapter] = []
+    for chapter in book.chapters:
+        mut remaining: list[Claim] = []
+        mut body = ""
+        mut changed = false
+        for claim in chapter.claims:
+            if paper_owns(claim, paper):
+                # Edited fixture chapters must be fully claim-addressable;
+                # a matching owned line alone does not justify residual prose.
+                changed = true
+            else:
+                remaining.append(claim)
+        if not changed:
+            chapters.append(chapter)
+        else:
+            encoded = fixture_claim_body(chapter.claims)
+            ensure chapter.body == encoded or chapter.body + "\n" == encoded
+            body = fixture_claim_body(remaining)
+            if len(remaining) > 0:
+                chapters.append(Chapter(title=chapter.title, body=body, claims=remaining))
+    if len(chapters) == 0:
+        chapters.append(Chapter(title=book.chapters[0].title, body="Paper-owned claims removed.", claims=[]))
+    mut surviving: list[Claim] = []
+    for chapter in chapters:
+        for claim in chapter.claims:
+            surviving.append(claim)
+    mut bibliography: list[Citation] = []
+    for citation in book.bibliography:
+        if not paper_source(paper, citation.uri) or source_used(surviving, citation.uri):
+            bibliography.append(citation)
+    return Book(title=book.title, audience=book.audience, chapters=chapters, bibliography=bibliography)
+
+def validate_integrated(original: Book, paper: Paper, edited: Book) -> None !{}:
+    # Executable admission, not an all-Book property about arbitrary edits.
+    edited_chapters = edited.chapters
+    ensure edited.title == original.title and edited.audience == original.audience
+    ensure len(edited_chapters) >= len(original.chapters)
+    for index in range(len(original.chapters)):
+        ensure edited.chapters[index].title == original.chapters[index].title
+    for claim in book_claims(original):
+        ensure claim_count(edited, claim) >= claim_count(original, claim)
+    for claim in paper.claims:
+        ensure claim_count(edited, claim) >= 1
+        ensure claim.citation in edited.bibliography
+        mut present_in_body = false
+        for chapter in edited.chapters:
+            if claim.text in chapter.body:
+                present_in_body = true
+        ensure present_in_body
+    for citation in original.bibliography:
+        ensure citation in edited.bibliography
+
+def validate_redacted(original: Book, paper: Paper, edited: Book) -> None !{}:
+    # Match surviving chapters in original order, not unordered membership.
+    mut next_chapter = 0
+    ensure edited.title == original.title and edited.audience == original.audience
+    ensure len(edited.chapters) >= 1
+    for claim in book_claims(edited):
+        ensure not paper_owns(claim, paper)
+    for chapter in original.chapters:
+        mut affected = false
+        mut remaining: list[Claim] = []
+        for claim in chapter.claims:
+            if paper_owns(claim, paper):
+                affected = true
+            else:
+                remaining.append(claim)
+                ensure claim_count(edited, claim) >= claim_count(original, claim)
+        if not affected or len(remaining) > 0:
+            ensure next_chapter < len(edited.chapters)
+            surviving = edited.chapters[next_chapter]
+            ensure surviving.title == chapter.title
+            ensure surviving.claims == remaining
+            if not affected:
+                ensure surviving == chapter
+            next_chapter = next_chapter + 1
+    if next_chapter == 0:
+        ensure len(edited.chapters) == 1
+        ensure edited.chapters[0].title == original.chapters[0].title
+        ensure edited.chapters[0].claims == []
+    else:
+        ensure len(edited.chapters) == next_chapter
+    for citation in original.bibliography:
+        if not paper_source(paper, citation.uri) or source_used(book_claims(edited), citation.uri):
+            ensure citation in edited.bibliography
+    for citation in edited.bibliography:
+        ensure citation in original.bibliography
+        if paper_source(paper, citation.uri):
+            ensure source_used(book_claims(edited), citation.uri)
 
 @LibrarySynthesis
-pub def integrate(book: Book, paper: Paper) -> Book !{model.invoke, model.embed, fs.write, observe.record}:
-    overlap = claim_overlap(book, paper)
+pub def integrate(book: Book, paper: Paper, profile: str) -> Book !{env.read, model.invoke, model.load("library/models/**"), fs.read, model.embed, fs.write, observe.record}:
+    require profile == "consumer-fixture" or profile == "model"
+    if profile == "model":
+        ensure env.var("SEMA_DETERMINISTIC") != "1"
+    ensure compatible_audience(book, paper)
     mut integrated = book
-    if overlap.score > 0.95:
-        log.info("paper appears already integrated", evidence=overlap)
-    else:
-        integrated = book + paper
+    if not has_paper(book, paper):
+        if profile == "consumer-fixture":
+            integrated = fixture_integrate(book, paper)
+        else:
+            # ResourceAdmissionRejected leaves this operation's draft untouched.
+            # Fixture and already-integrated branches have no model admission.
+            integrated = book + paper
+    validate_integrated(book, paper, integrated)
     book_path = validate f"out/library/{slug(book.title)}.json":
         ensure path.is_relative_to(value, "out/library") and not path.contains_parent_ref(value)
     write_book(book_path, integrated)
     return integrated
 
 @LibrarySynthesis
-pub def redact(book: Book, paper: Paper) -> Book !{model.invoke, model.embed, fs.write, observe.record}:
-    result = book - paper
-    redacted_path = validate f"out/library/{slug(book.title)}-redacted.json":
+pub def redact(book: Book, paper: Paper, profile: str) -> Book !{env.read, model.invoke, model.load("library/models/**"), fs.read, model.embed, fs.write, observe.record}:
+    require profile == "consumer-fixture" or profile == "model"
+    if profile == "model":
+        ensure env.var("SEMA_DETERMINISTIC") != "1"
+    mut redacted = book
+    if profile == "consumer-fixture":
+        redacted = fixture_redact(book, paper)
+    else:
+        # Admission governs this edit only, not any prior integrated draft.
+        redacted = book - paper
+    return persist_redacted(book, paper, redacted)
+
+@LibrarySynthesis
+pub def persist_redacted(original: Book, paper: Paper, edited: Book) -> Book !{fs.write}:
+    validate_redacted(original, paper, edited)
+    redacted_path = validate f"out/library/{slug(original.title)}-redacted.json":
         ensure path.is_relative_to(value, "out/library") and not path.contains_parent_ref(value)
-    write_book(redacted_path, result)
-    return result
+    write_book(redacted_path, edited)
+    return edited
 
 def write_book(path: str, book: Book) !{fs.write}:
     fs.write(path, json.stringify(book))
 
+# Distribution monitors are soft evidence, never publication approval.
 monitor integration_drift on integrate:
     capture result.title.embedding, result.chapters, result.bibliography
-    baseline from assure
     test conformal_martingale(alpha=0.01)
     on drifted: alert("book integration output distribution drifted")
     on undecided: log.debug("book integration monitor undecided")
 
 monitor redaction_drift on redact:
     capture result.title.embedding, result.chapters
-    baseline from assure
     test conformal_martingale(alpha=0.01)
     on drifted: alert("book redaction output distribution drifted")
     on undecided: log.debug("book redaction monitor undecided")

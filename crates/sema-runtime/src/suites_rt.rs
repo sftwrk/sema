@@ -15,7 +15,7 @@ use std::rc::Rc;
 use sema_core::ast::*;
 use sema_core::span::Span;
 
-use crate::errors::ExecResult;
+use crate::errors::{ExecResult, Flow, RtError};
 use crate::interp::{Ctx, Interp};
 use crate::value::{StructVal, Value};
 
@@ -29,6 +29,9 @@ pub struct MonitorRun {
     pub scores: Vec<f64>, // past nonconformity scores (the exchangeability reference)
     pub m: f64,           // martingale value (starts at 1.0 after warmup)
     pub fired: bool,      // whether `on drifted:` has already run
+    /// Running mean of an embedding channel; its score is the distance to it.
+    pub centroid: Vec<f64>,
+    pub seen: usize,
 }
 
 /// A declared session-type protocol: a state machine (§5.12).
@@ -39,16 +42,17 @@ pub struct ProtocolDef {
 
 /// One collector field's buffer (§5.16).
 pub struct CollectorField {
-    pub mode: String, // series | set | bag | stack
-    pub cap: usize,   // ring retention cap (0 = unbounded)
+    pub mode: CollectorMode,
+    pub retention: Option<Retention>,
+    /// Taps a `limit(N)` retention refused because the buffer was full.
+    pub dropped: usize,
     pub values: Vec<Value>,
 }
 
-/// A declared collector: its fields + optional export destination.
+/// A declared collector: its fields. The only export is `export local`
+/// (the run-end JSON artifact), so there is no destination to carry.
 pub struct CollectorState {
     pub fields: BTreeMap<String, CollectorField>,
-    pub export_dest: Option<String>, // "local" | "wandb" | ...
-    pub export_path: Option<String>,
 }
 
 const WARMUP: usize = 5;
@@ -57,52 +61,32 @@ const EPSILON: f64 = 0.5; // power-martingale betting parameter
 impl Interp {
     // === registration (called from the loader) ==============================
 
-    /// Register a `collector` declaration: parse each field's mode/retention from
-    /// its source line and the collector-level `export` directive.
-    pub(crate) fn register_collector(&mut self, decl: &SuiteDecl, module: &str) {
+    /// Register a `collector` declaration: each field's parsed `mode` /
+    /// `retention` (§5.16) and the collector-level `export local`.
+    pub(crate) fn register_collector(&mut self, decl: &SuiteDecl, _module: &str) {
         let mut fields = BTreeMap::new();
-        let mut export_dest = None;
-        let mut export_path = None;
         for stmt in &decl.body {
             match &stmt.kind {
                 StmtKind::Field(f) => {
-                    // The `mode <x> retention <kind>(N)` tail isn't a distinct AST
-                    // node, so read it from the field's source line.
-                    let line = self.span_text(module, f.span);
-                    let mode = word_after(&line, "mode").unwrap_or_else(|| "series".to_string());
-                    let cap = retention_cap(&line);
+                    let spec = f.collect.unwrap_or(CollectorSpec {
+                        mode: None,
+                        retention: None,
+                    });
                     fields.insert(
                         f.name.clone(),
                         CollectorField {
-                            mode,
-                            cap,
+                            mode: spec.mode.unwrap_or(CollectorMode::Series),
+                            retention: spec.retention,
+                            dropped: 0,
                             values: Vec::new(),
                         },
                     );
                 }
-                StmtKind::Directive {
-                    name, args, kwargs, ..
-                } if name == &Directive::Export => {
-                    export_dest = args.first().and_then(|a| match &a.kind {
-                        ExprKind::Name(n) => Some(n.clone()),
-                        _ => None,
-                    });
-                    export_path = kwargs
-                        .iter()
-                        .find(|(k, _)| k == "path")
-                        .map(|(_, e)| self.span_text(module, e.span).trim_matches('"').to_string());
-                }
                 _ => {}
             }
         }
-        self.collectors.insert(
-            decl.name.clone(),
-            CollectorState {
-                fields,
-                export_dest,
-                export_path,
-            },
-        );
+        self.collectors
+            .insert(decl.name.clone(), CollectorState { fields });
     }
 
     /// Register a `protocol` declaration: build the transition state machine from
@@ -143,26 +127,43 @@ impl Interp {
 
     // === collector: tap buffering + export ==================================
 
-    /// Buffer a tapped value into `Collector.field`, honoring mode + ring cap.
+    /// Buffer a tapped value into `Collector.field`, honoring its mode and
+    /// retention: `set` skips a value equal to a recorded one, `last` keeps
+    /// only the newest, `ring(N)` evicts the oldest past N, and `limit(N)`
+    /// refuses taps once N are held (counted in the export's `dropped`).
     pub(crate) fn collect_tap(&mut self, collector: &str, field: &str, v: &Value) {
-        if let Some(cs) = self.collectors.get_mut(collector) {
-            if let Some(cf) = cs.fields.get_mut(field) {
-                // `set` mode de-duplicates; the others append.
-                if cf.mode == "set" && cf.values.iter().any(|x| x.eq_val(v)) {
-                    return;
-                }
-                cf.values.push(v.clone());
-                if cf.cap > 0 && cf.values.len() > cf.cap {
-                    let overflow = cf.values.len() - cf.cap;
-                    cf.values.drain(0..overflow); // ring: keep the last `cap`
-                }
+        let Some(cf) = self
+            .collectors
+            .get_mut(collector)
+            .and_then(|cs| cs.fields.get_mut(field))
+        else {
+            return;
+        };
+        match cf.mode {
+            CollectorMode::Set if cf.values.iter().any(|x| x.eq_val(v)) => return,
+            CollectorMode::Last => cf.values.clear(),
+            _ => {}
+        }
+        match cf.retention {
+            Some(Retention::Limit(cap)) if cf.values.len() as u64 >= cap => {
+                cf.dropped += 1;
+                return;
+            }
+            _ => {}
+        }
+        cf.values.push(v.clone());
+        if let Some(Retention::Ring(cap)) = cf.retention {
+            let cap = usize::try_from(cap).unwrap_or(usize::MAX);
+            if cf.values.len() > cap {
+                let overflow = cf.values.len() - cap;
+                cf.values.drain(0..overflow);
             }
         }
     }
 
     /// Write each collector's buffered data to `.sema/collectors/<name>.json`
-    /// (a real, inspectable artifact) at run end, recording the configured export
-    /// destination. A networked sink (e.g. wandb) ships this same payload.
+    /// (a real, inspectable artifact) at run end — the `export local` sink, and
+    /// the only one implemented (§5.16, D152).
     pub(crate) fn flush_collectors(&mut self) {
         if self.collectors.is_empty() {
             return;
@@ -173,21 +174,16 @@ impl Interp {
             let mut fields = BTreeMap::new();
             for (fname, cf) in &cs.fields {
                 let field = BTreeMap::from([
-                    ("mode".to_string(), Value::str(&cf.mode)),
+                    ("mode".to_string(), Value::str(cf.mode.as_str())),
+                    ("dropped".to_string(), Value::Int(cf.dropped as i64)),
                     ("count".to_string(), Value::Int(cf.values.len() as i64)),
                     ("values".to_string(), Value::list(cf.values.clone())),
                 ]);
                 fields.insert(fname.clone(), Value::dict(field));
             }
-            let dest = cs
-                .export_dest
-                .clone()
-                .unwrap_or_else(|| "local".to_string());
-            let path = cs.export_path.clone().unwrap_or_default();
             let document = Value::dict(BTreeMap::from([
                 ("collector".to_string(), Value::str(name)),
-                ("export".to_string(), Value::str(&dest)),
-                ("export_path".to_string(), Value::str(&path)),
+                ("export".to_string(), Value::str("local")),
                 ("fields".to_string(), Value::dict(fields)),
             ]));
             let doc = match crate::json::try_to_json(&document) {
@@ -209,45 +205,208 @@ impl Interp {
             }
             self.journal.record(
                 "collector.export",
-                &[("collector", name.clone()), ("dest", dest)],
+                &[("collector", name.clone()), ("dest", "local".to_string())],
             );
         }
     }
 
     // === monitor: conformal test martingale =================================
 
-    /// Observe a monitored function's return value; update its test martingale
-    /// and fire `on drifted:` / `on undecided:` reactions (§5.9).
-    pub(crate) fn run_monitors(&mut self, fn_name: &str, result: &Value) -> ExecResult<()> {
-        let Some(names) = self.monitors.get(fn_name).cloned() else {
+    /// Observe a monitored call (§5.9). Each `capture` channel is evaluated in
+    /// the call's scope with `result` bound (a bare name, at any depth, that is
+    /// a result field and bound nowhere else abbreviates `result.<name>`; one
+    /// that is both is a `MonitorError`); without `capture` the whole
+    /// result is the one channel. Every channel keeps its own conformal test
+    /// martingale at `alpha / channels` (a union bound, so the monitor's
+    /// false-alarm rate stays ≤ alpha). An absent (`None`) channel value makes
+    /// the observation undecided; a value with no scalar score (a struct, a
+    /// dict) is a typed `MonitorError` rather than a silent "undecided".
+    pub(crate) fn run_monitors(
+        &mut self,
+        fn_name: &str,
+        declaration: u32,
+        result: &Value,
+        call: &Ctx,
+    ) -> ExecResult<()> {
+        let Some(names) = self
+            .monitors
+            .get(&call.module)
+            .and_then(|targets| targets.get(&declaration))
+            .cloned()
+        else {
             return Ok(());
         };
         for m in names {
-            self.journal.record(
-                "monitor.observe",
-                &[("monitor", m.clone()), ("fn", fn_name.to_string())],
-            );
-            let alpha = self.monitor_alpha(&m);
-            match scalarize(result) {
-                None => {
-                    // Unscoreable observation → the test can't decide.
+            let policies_before = self.policies.len();
+            if let Some(module) = self.monitor_suites.get(&m).map(|info| &info.module) {
+                if let Some(attached) = self.module_policies.get(module) {
+                    self.policies.extend(attached.iter().cloned());
+                }
+            }
+            let observed = (|| {
+                self.journal.record(
+                    "monitor.observe",
+                    &[
+                        ("monitor", m.clone()),
+                        ("fn", format!("{}::{fn_name}", call.module)),
+                    ],
+                );
+                let alpha = self.monitor_alpha(&m);
+                let channels = self.monitor_channels(&m, result, call)?;
+                let k = channels.len().max(1) as f64;
+                let mut undecided = false;
+                let mut drifted = false;
+                for (index, (label, value)) in channels.into_iter().enumerate() {
+                    let key = format!("{m}#{index}");
+                    let score = match &value {
+                    Value::None => {
+                        undecided = true;
+                        continue;
+                    }
+                    Value::Embedding(vector) => self.centroid_distance(&key, vector),
+                    other => match scalarize(other) {
+                        Some(x) => x,
+                        None => {
+                            return Err(Flow::Error(RtError::new(
+                                "MonitorError",
+                                format!(
+                                    "monitor {m}: channel `{label}` is a {}, which has no scalar score; capture a numeric, bool, str, or embedding field",
+                                    other.type_name()
+                                ),
+                            )))
+                        }
+                    },
+                };
+                    drifted |= self.update_martingale(&key, score, alpha / k);
+                }
+                if drifted {
+                    self.journal.decision(
+                        "monitor.drift",
+                        &[("monitor", m.clone()), ("verdict", "drifted".to_string())],
+                    );
+                    self.run_monitor_reaction(&m, "drifted")?;
+                } else if undecided {
                     self.journal
                         .record("monitor.undecided", &[("monitor", m.clone())]);
                     self.run_monitor_reaction(&m, "undecided")?;
                 }
-                Some(x) => {
-                    let drifted = self.update_martingale(&m, x, alpha);
-                    if drifted {
-                        self.journal.decision(
-                            "monitor.drift",
-                            &[("monitor", m.clone()), ("verdict", "drifted".to_string())],
-                        );
-                        self.run_monitor_reaction(&m, "drifted")?;
-                    }
-                }
-            }
+                Ok(())
+            })();
+            self.policies.truncate(policies_before);
+            observed?;
         }
         Ok(())
+    }
+
+    /// The `(label, value)` channels of one observation.
+    fn monitor_channels(
+        &mut self,
+        monitor: &str,
+        result: &Value,
+        call: &Ctx,
+    ) -> ExecResult<Vec<(String, Value)>> {
+        let Some(info) = self.monitor_suites.get(monitor).cloned() else {
+            return Ok(vec![("result".to_string(), result.clone())]);
+        };
+        let captures = info.decl.body.iter().find_map(|stmt| match &stmt.kind {
+            StmtKind::Directive {
+                name: Directive::Capture,
+                args,
+                ..
+            } => Some(args.clone()),
+            _ => None,
+        });
+        let Some(captures) = captures else {
+            return Ok(vec![("result".to_string(), result.clone())]);
+        };
+        let scope = Ctx {
+            module: call.module.clone(),
+            env: call.env.child(),
+        };
+        scope.env.declare("result", result.clone());
+        let mut out = Vec::with_capacity(captures.len());
+        // A bare name in a channel expression — at any depth, so
+        // `len(lab_findings)` too — that is a field of a struct result
+        // abbreviates `result.<name>`. Collision rule: if that name is also
+        // bound where the channel is evaluated (a parameter or local of the
+        // call, a module name, a builtin), it is ambiguous and the monitor
+        // fails with a typed `MonitorError` naming both readings, instead of
+        // silently picking one; write `result.<name>` for the field.
+        let fields: BTreeMap<String, Value> = match result {
+            Value::Struct(record) => record.fields.borrow().clone(),
+            _ => BTreeMap::new(),
+        };
+        // Channel expressions are spans of the monitor's own module.
+        let at = Ctx {
+            module: info.module.clone(),
+            env: call.env.child(),
+        };
+        for expr in &captures {
+            let mut names = Vec::new();
+            crate::totality::walk_expr(expr, &mut |node| {
+                if let ExprKind::Name(name) = &node.kind {
+                    names.push((node.span, name.clone()));
+                }
+            });
+            for (span, name) in names {
+                let Some(field) = fields.get(&name) else {
+                    continue;
+                };
+                if name == "result" || scope.env.contains_local(&name) {
+                    continue; // already aliased by an earlier channel
+                }
+                // `crate::clauses` rejects this statically when the target is
+                // declared next to the monitor; a target imported from
+                // another module is caught here, at the capture.
+                if call.env.get(&name).is_some() || crate::prelude::is_prelude_name(&name) {
+                    return self.err_at(
+                        &at,
+                        span,
+                        "MonitorError",
+                        &format!(
+                            "monitor {monitor}: `{name}` in a capture channel is both a field of the result and a name in scope at the call (parameter, local, module name, or builtin) — write `result.{name}` for the field"
+                        ),
+                    );
+                }
+                scope.env.declare(&name, field.clone());
+            }
+            let label = self.span_text(&info.module, expr.span);
+            let value = self.eval(&scope, expr)?;
+            out.push((label, value));
+        }
+        Ok(out)
+    }
+
+    /// Distance of an embedding to its channel's running centroid (before the
+    /// centroid absorbs it): the nonconformity score of an embedding channel.
+    fn centroid_distance(&mut self, key: &str, vector: &[f64]) -> f64 {
+        let run = self
+            .monitor_state
+            .entry(key.to_string())
+            .or_insert_with(|| MonitorRun {
+                m: 1.0,
+                ..MonitorRun::default()
+            });
+        if run.centroid.len() != vector.len() {
+            run.centroid = vec![0.0; vector.len()];
+            run.seen = 0;
+        }
+        let distance = if run.seen == 0 {
+            0.0
+        } else {
+            run.centroid
+                .iter()
+                .zip(vector)
+                .map(|(c, v)| (c - v) * (c - v))
+                .sum::<f64>()
+                .sqrt()
+        };
+        run.seen += 1;
+        let n = run.seen as f64;
+        for (c, v) in run.centroid.iter_mut().zip(vector) {
+            *c += (v - *c) / n;
+        }
+        distance
     }
 
     /// Update monitor `m`'s power martingale with a new score `x`. Returns true on
@@ -257,9 +416,8 @@ impl Interp {
             .monitor_state
             .entry(m.to_string())
             .or_insert_with(|| MonitorRun {
-                scores: Vec::new(),
                 m: 1.0,
-                fired: false,
+                ..MonitorRun::default()
             });
         let n = run.scores.len();
         if n >= WARMUP {
@@ -291,7 +449,7 @@ impl Interp {
 
     /// The monitor's `test conformal_martingale(alpha=…)` significance level.
     fn monitor_alpha(&mut self, monitor: &str) -> f64 {
-        let Some(info) = self.suites.get(monitor).cloned() else {
+        let Some(info) = self.monitor_suites.get(monitor).cloned() else {
             return 0.01;
         };
         for stmt in &info.decl.body {
@@ -319,7 +477,7 @@ impl Interp {
 
     /// Run a monitor's `on drifted:` / `on undecided:` reaction block.
     fn run_monitor_reaction(&mut self, monitor: &str, which: &str) -> ExecResult<()> {
-        let Some(info) = self.suites.get(monitor).cloned() else {
+        let Some(info) = self.monitor_suites.get(monitor).cloned() else {
             return Ok(());
         };
         let ctx = self.ctx(&info.module);
@@ -432,7 +590,8 @@ fn name_of(e: &Expr) -> Option<String> {
     }
 }
 
-/// Project a value to a scalar for drift monitoring; None = unscoreable.
+/// Project a value to a scalar for drift monitoring; None = unscoreable. A
+/// list of numbers scores its mean; any other list scores its length.
 fn scalarize(v: &Value) -> Option<f64> {
     match v {
         Value::Bool(b) => Some(if *b { 1.0 } else { 0.0 }),
@@ -442,37 +601,14 @@ fn scalarize(v: &Value) -> Option<f64> {
         Value::List(l) => {
             let xs = l.borrow();
             let nums: Vec<f64> = xs.iter().filter_map(|x| x.as_f64()).collect();
-            if nums.is_empty() {
-                None
+            if nums.is_empty() || nums.len() != xs.len() {
+                Some(xs.len() as f64)
             } else {
                 Some(nums.iter().sum::<f64>() / nums.len() as f64)
             }
         }
         _ => None,
     }
-}
-
-/// The word following `key` in a collector field's source line (`mode series`).
-fn word_after(line: &str, key: &str) -> Option<String> {
-    let toks: Vec<&str> = line.split_whitespace().collect();
-    toks.iter()
-        .position(|t| *t == key)
-        .and_then(|i| toks.get(i + 1))
-        .map(|s| {
-            s.trim_matches(|c: char| !c.is_alphanumeric() && c != '_')
-                .to_string()
-        })
-}
-
-/// Parse the ring/limit retention cap from `retention ring(100_000)`.
-fn retention_cap(line: &str) -> usize {
-    if let Some(i) = line.find("ring(").or_else(|| line.find("limit(")) {
-        let rest = &line[i..];
-        if let (Some(a), Some(b)) = (rest.find('('), rest.find(')')) {
-            return rest[a + 1..b].replace('_', "").trim().parse().unwrap_or(0);
-        }
-    }
-    0
 }
 
 fn session(proto: &str, state: &str) -> Value {

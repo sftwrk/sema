@@ -1,0 +1,16 @@
+[
+  {
+    "id": "unsupported-cad",
+    "kind": "payment",
+    "counterparty": {
+      "id": "cp-primary",
+      "legal_name": "Synthetic Alpha",
+      "country_code": "AT",
+      "risk_tier": "low"
+    },
+    "currency": "CAD",
+    "minor_units": 125000,
+    "booked_epoch_s": 1700000000,
+    "memo": "ACH CREDIT ALPHA REF A1"
+  }
+]

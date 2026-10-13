@@ -11,6 +11,8 @@ readonly LICENSE_POLICY="security/license-policy.toml"
 readonly ATTRIBUTION_INVENTORY="security/third-party-licenses.tsv"
 
 readonly -a EXPECTED_LOCKS=(
+  .github/framework-oracles/uv.lock
+  .github/quarks-oracle/uv.lock
   .github/science-oracles/uv.lock
   Cargo.lock
   crates/sema-node/Cargo.lock
@@ -23,6 +25,7 @@ readonly -a EXPECTED_LOCKS=(
   packaging/pypi/uv.lock
   pilot/showcase/uv.lock
   sdk/python/uv.lock
+  tools/intelligence/package-lock.json
 )
 
 readonly -a CARGO_MANIFESTS=(
@@ -62,20 +65,50 @@ sha256_value() {
   fi
 }
 
+verify_submodule_boundaries() {
+  python3 - <<'PY'
+import configparser
+import subprocess
+from pathlib import Path
+expected = {"examples/biological-computer", "examples/magna-ev-digital-twin", "flymatter"}
+config = configparser.ConfigParser()
+config.read(".gitmodules")
+declared = {config[section]["path"] for section in config.sections()}
+if declared != expected or len(config.sections()) != len(expected):
+    raise SystemExit("security gate: declared submodule boundary drift")
+records = subprocess.check_output(["git", "ls-files", "--stage", "-z", "--", *sorted(expected)]).decode().split("\0")
+actual = {}
+for record in filter(None, records):
+    metadata, path = record.split("\t", 1)
+    mode, revision, stage = metadata.split()
+    if mode != "160000" or stage != "0" or path in actual:
+        raise SystemExit("security gate: submodule boundary is not an unconflicted gitlink")
+    actual[path] = revision
+if set(actual) != expected:
+    raise SystemExit("security gate: missing declared gitlink")
+PY
+}
+
+discover_locks() {
+  verify_submodule_boundaries
+  find . \
+    \( -path './.git' -o -path './.astro' -o -path './.sema' -o -path './node_modules' \
+    -o -path './target' -o -path './vendor' -o -path '*/node_modules' -o -path '*/target' \
+    -o -path './examples/biological-computer' -o -path './examples/magna-ev-digital-twin' \
+    -o -path './flymatter' \) -prune -o -type f \
+    \( -name Cargo.lock -o -name package-lock.json -o -name uv.lock \) -print \
+    | while IFS= read -r path; do printf '%s\n' "${path#./}"; done | LC_ALL=C sort
+}
+
 verify_lock_inventory() {
   local actual expected path
+  # Upstream crate lockfiles are archival provenance, not Sema resolution roots.
+  # Validate every vendored byte before excluding that exact source root.
+  python3 scripts/validate_rust_vendor.py || die "Rust vendor provenance changed"
   actual="$(mktemp)"
   expected="$(mktemp)"
   printf '%s\n' "${EXPECTED_LOCKS[@]}" | LC_ALL=C sort >"$expected"
-  while IFS= read -r path; do
-    printf '%s\n' "${path#./}"
-  done < <(
-    find . \
-      \( -path './.git' -o -path './.astro' -o -path './.sema' -o -path './node_modules' \
-      -o -path './target' -o -path '*/node_modules' -o -path '*/target' \) \
-      -prune -o -type f \
-      \( -name Cargo.lock -o -name package-lock.json -o -name uv.lock \) -print
-  ) | LC_ALL=C sort >"$actual"
+  discover_locks >"$actual"
   if ! cmp -s "$expected" "$actual"; then
     diff -u "$expected" "$actual" >&2 || true
     rm -f "$actual" "$expected"
@@ -115,12 +148,43 @@ discover_surface_files() {
       scripts/test-real-model-e2e.sh \
       scripts/test-release-examples.sh \
       scripts/test_install_windows.ps1 \
-      security/license-release-surfaces.toml
+      tools/intelligence/compiler.mjs \
+      tools/intelligence/install.mjs \
+      tools/intelligence/cli.mjs \
+      tools/intelligence/transport.mjs \
+      tools/intelligence/graph.mjs \
+      tools/intelligence/guidance.mjs \
+      docs-site/astro.config.mjs \
+      docs-site/scripts/search-index.mjs \
+      docs-site/scripts/validate-site.py \
+      docs-site/src/components/Search.astro \
+      docs-site/src/search/contract.mjs \
+      docs-site/src/search/search.worker.ts \
+      docs-site/src/styles/custom.css \
+      docs-site/nginx.conf \
+      security/rust-vendor.json \
+      scripts/validate_rust_vendor.py \
+      scripts/validate_workflow_structure.py \
+      scripts/test_publish_release.py \
+      security/license-release-surfaces.toml \
+      scripts/run_local_sast.py \
+      scripts/test_run_local_sast.py \
+      scripts/test_local_sast_engines.py \
+      security/sast/tools.lock.json \
+      security/sast/local-rules.json \
+      security/sast/dispositions.json \
+      security/sast/evidence.schema.json \
+      security/sast/licenses/local-rules-LICENSE \
+      security/sast/licenses/opengrep-LICENSE \
+      security/sast/licenses/semgrep-LICENSE \
+      security/sast/licenses/zizmor-LICENSE \
+      security/sast/licenses/trailofbits-LICENSE
     find crates -type f \( -path '*/src/*.rs' -o -name build.rs \) -print
     find scripts .github/workflows editors/vscode/src grammar/tree-sitter-sema/scripts \
-      packaging/pypi \
+      packaging/pypi tools/intelligence docs-site/scripts \
+      -type d -name node_modules -prune -o \
       -type f \( -name '*.yml' -o -name '*.yaml' -o -name '*.ts' -o -name '*.js' \
-      -o -name '*.py' -o -name '*.sh' \) -print
+      -o -name '*.mjs' -o -name '*.cjs' -o -name '*.py' -o -name '*.sh' \) -print
   } | LC_ALL=C sort -u | while IFS= read -r file; do
     if [ "${file##*/}" = "build.rs" ] \
       || [[ "${file##*/}" = install*.sh ]] \
@@ -153,8 +217,29 @@ discover_surface_files() {
       || [[ "$file" = crates/sema-runtime/src/realmodel.rs ]] \
       || [[ "$file" = crates/sema-runtime/src/semantic.rs ]] \
       || [[ "$file" = security/license-release-surfaces.toml ]] \
+      || [[ "$file" = security/sast/* ]] \
+      || [[ "$file" = scripts/*local_sast*.py ]] \
+      || [[ "$file" = security/rust-vendor.json ]] \
+      || [[ "$file" = scripts/validate_rust_vendor.py ]] \
       || [[ "$file" = scripts/release_sbom.py ]] \
+      || [[ "$file" = tools/intelligence/compiler.mjs ]] \
+      || [[ "$file" = tools/intelligence/install.mjs ]] \
+      || [[ "$file" = tools/intelligence/cli.mjs ]] \
+      || [[ "$file" = tools/intelligence/transport.mjs ]] \
+      || [[ "$file" = tools/intelligence/graph.mjs ]] \
+      || [[ "$file" = tools/intelligence/guidance.mjs ]] \
+      || [[ "$file" = scripts/collect_python_license_evidence.py ]] \
       || [[ "$file" = scripts/validate_non_rust_licenses.py ]] \
+      || [[ "$file" = scripts/validate_workflow_structure.py ]] \
+      || [[ "$file" = scripts/test_publish_release.py ]] \
+      || [[ "$file" = docs-site/astro.config.mjs ]] \
+      || [[ "$file" = docs-site/scripts/search-index.mjs ]] \
+      || [[ "$file" = docs-site/scripts/validate-site.py ]] \
+      || [[ "$file" = docs-site/src/components/Search.astro ]] \
+      || [[ "$file" = docs-site/src/search/contract.mjs ]] \
+      || [[ "$file" = docs-site/src/search/search.worker.ts ]] \
+      || [[ "$file" = docs-site/src/styles/custom.css ]] \
+      || [[ "$file" = docs-site/nginx.conf ]] \
       || grep -IEq "$pattern" "$file"; then
       printf '%s\n' "$file"
     fi
@@ -162,134 +247,7 @@ discover_surface_files() {
 }
 
 verify_workflow_structure() {
-  local dist_manifest_count file ref_name_count verify_release_count write_count
-  local -a workflow_files
-  # This expression rejects download-to-shell and PowerShell download-to-iex
-  # execution in every owned workflow or release/security script.
-  local remote_exec='curl[^|]*\|[[:space:]]*(sh|bash)|irm[^|]*\|[[:space:]]*iex'
-  if grep -ERn "$remote_exec" .github/workflows scripts; then
-    die "remote pipe-to-shell execution is forbidden"
-  fi
-  grep -RFn '${{ matrix.install_dist.run }}' .github/workflows >/dev/null \
-    && die "dynamic cargo-dist bootstrap returned"
-  workflow_files=()
-  for file in .github/workflows/*.yml .github/workflows/*.yaml; do
-    [ -f "$file" ] || continue
-    workflow_files[${#workflow_files[@]}]="$file"
-  done
-  [ "${#workflow_files[@]}" -gt 0 ] || die "no GitHub workflow files found"
-  # The first expression selects every `uses:` entry. Local `./...` workflows
-  # are allowed; the second expression requires every remote action to have a
-  # normal owner/repository[/path] identity and immutable lowercase commit SHA.
-  awk '
-    /^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]+/ {
-      value = $0
-      sub(/^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]+/, "", value)
-      sub(/[[:space:]]+#.*$/, "", value)
-      sub(/^"/, "", value)
-      sub(/"$/, "", value)
-      if (value ~ /^\.\//) next
-      if (value !~ /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.\/-]+)?@[0-9a-f]{40}$/) {
-        print FILENAME ":" FNR ": remote action is not pinned to a 40-digit commit" > "/dev/stderr"
-        invalid = 1
-      }
-    }
-    END { exit invalid }
-  ' "${workflow_files[@]}" \
-    || die "every remote GitHub Action must use an immutable commit"
-  grep -Fxq '  contents: read' .github/workflows/release.yml \
-    || die "release workflow must default to contents: read"
-  write_count="$(grep -Fc 'contents: write' .github/workflows/release.yml)"
-  [ "$write_count" -eq 1 ] || die "release workflow must have exactly one contents: write grant"
-  for permission in 'id-token: write' 'attestations: write' 'artifact-metadata: write'; do
-    permission_count="$(grep -Fc "$permission" .github/workflows/release.yml)"
-    [ "$permission_count" -eq 1 ] \
-      || die "release workflow must grant $permission exactly once"
-  done
-  attest_count="$(grep -Fc \
-    'uses: actions/attest@c32b4b8b198b65d0bd9d63490e847ff7b53989d4' \
-    .github/workflows/release.yml)"
-  [ "$attest_count" -eq 2 ] \
-    || die "release workflow must create exactly one provenance and one SBOM attestation"
-  subject_count="$(grep -Fc \
-    'subject-checksums: artifacts/sema-release-subjects.sha256' \
-    .github/workflows/release.yml)"
-  [ "$subject_count" -eq 2 ] \
-    || die "both release attestations must bind the immutable subject inventory"
-  grep -Fq 'sbom-path: artifacts/sema-release.spdx.json' .github/workflows/release.yml \
-    || die "release SBOM attestation must bind the published SPDX document"
-  for evidence in \
-    sema-build-provenance.sigstore.json \
-    sema-release-sbom.sigstore.json \
-    sema-release.spdx.json \
-    sema-release-subjects.sha256; do
-    grep -Fq "artifacts/$evidence" .github/workflows/release.yml \
-      || die "release evidence must be published: $evidence"
-    grep -Fxq "  \"$evidence\"," security/license-release-surfaces.toml \
-      || die "release evidence must be part of the exact hosted surface: $evidence"
-  done
-  if grep -Eq 'dist host .*--steps=(upload|release)' .github/workflows/release.yml; then
-    die "cargo-dist must not publish before final hosted-surface validation"
-  fi
-  release_create_count="$(grep -Fc 'gh release create --verify-tag' .github/workflows/release.yml)"
-  [ "$release_create_count" -eq 1 ] \
-    || die "release workflow must have exactly one verified publication command"
-  # These expressions recognize top-level job keys and require the sole write
-  # permission to occur within the host publishing job.
-  awk '
-    /^  host:$/ { in_host = 1; next }
-    /^  [A-Za-z0-9_-]+:$/ { in_host = 0 }
-    in_host && /contents: write/ { found = 1 }
-    END { exit(found ? 0 : 1) }
-  ' .github/workflows/release.yml \
-    || die "contents: write is not scoped to the host publishing job"
-  grep -Fxq '  scientific-machine-evidence:' .github/workflows/release.yml \
-    || die "release workflow must define the scientific machine-evidence job"
-  grep -Fq "needs.scientific-machine-evidence.result == 'success'" \
-    .github/workflows/release.yml \
-    || die "release publishing must fail closed on scientific machine evidence"
-  grep -Fq 'name: artifacts-scientific-machine-evidence' \
-    .github/workflows/release.yml \
-    || die "canonical scientific evidence must enter the hosted artifact set"
-  grep -Fq 'scientific_machine_evidence.py verify-release' \
-    .github/workflows/release.yml \
-    || die "host must revalidate packaged archives before publication"
-  verify_release_count="$(grep -Fc 'scientific_machine_evidence.py verify-release' \
-    .github/workflows/release.yml)"
-  [ "$verify_release_count" -eq 2 ] \
-    || die "host must verify both staged and final GitHub-release artifact directories"
-  grep -Fq -- '--evidence artifacts/domain_ops.construct_modular-machine-evidence-v2.json' \
-    .github/workflows/release.yml \
-    || die "GitHub Release upload directory must be revalidated immediately before publication"
-  grep -Fq 'domain_ops.construct_modular-machine-evidence-v2.*.report.json' \
-    .github/workflows/release.yml \
-    || die "archive-bound scientific raw reports must be retained with final evidence"
-  grep -Fq 'bash scripts/security-release-gate.sh --surface github-cargo-dist' \
-    .github/workflows/release-gate.yml \
-    || die "cargo-dist publication must use the exact reviewed non-Rust release surface"
-  dist_manifest_count="$(grep -Fc -- '--dist-manifest' .github/workflows/release.yml)"
-  [ "$dist_manifest_count" -eq 2 ] \
-    || die "both staged and hosted paths must validate an exact generated artifact manifest"
-  grep -Fq -- '--artifacts-dir artifacts' .github/workflows/release.yml \
-    || die "GitHub Release upload directory must match the exact artifact allowlist"
-  grep -Fq -- '--artifacts-dir target/distrib' .github/workflows/release.yml \
-    || die "cargo-dist prehost directory must match the exact artifact allowlist"
-  grep -Fq -- '--artifact-phase prehost' .github/workflows/release.yml \
-    || die "release assembly must validate the complete prehost artifact phase"
-  grep -Fq -- '--prepare-host' .github/workflows/release.yml \
-    || die "cargo-dist build manifests must be validated and normalized before hosting"
-  grep -Fq -- '--artifact-phase hosted' .github/workflows/release.yml \
-    || die "GitHub Release creation must validate the complete hosted artifact phase"
-  grep -Fq 'sema-installers.sha256' .github/workflows/release.yml \
-    || die "generated installer bytes must be checksum-bound across publication"
-  grep -Fq -- '--output-format=json --no-local-paths' .github/workflows/release.yml \
-    || die "published cargo-dist metadata must not retain runner-local paths"
-  ref_name_count="$(grep -Fc 'github.ref_name' .github/workflows/release.yml)"
-  [ "$ref_name_count" -eq 2 ] \
-    || die "release tags may appear only in inert outputs and environment values"
-  grep -Fq -- '--notes-file "$RUNNER_TEMP/notes.txt" -- "$RELEASE_TAG"' \
-    .github/workflows/release.yml \
-    || die "GitHub release creation must delimit the environment-provided tag"
+  python3 scripts/validate_workflow_structure.py || die "workflow security boundary drift"
 }
 
 verify_surface_inventory() {
@@ -396,9 +354,8 @@ verify_cargo_locks_and_attribution() {
     metadata="$(mktemp)"
     if cargo metadata --locked --all-features --format-version 1 \
       --manifest-path "$manifest" >"$metadata"; then
-      jq -r --arg manifest "$manifest" \
-        '.packages[] | select(.source != null) | [.name, .version, (.license // "<missing>")] | @tsv' \
-        "$metadata" >>"$actual"
+      python3 scripts/validate_rust_vendor.py --metadata "$metadata" \
+        >>"$actual" || status=1
     else
       status=1
     fi
@@ -466,7 +423,21 @@ run_osv() {
 }
 
 main() {
-  local mode="" surface="" status=0
+  local mode="" surface="" status=0 files file hash
+  if [ "$#" -eq 1 ]; then
+    case "$1" in
+      --list-locks) discover_locks; return ;;
+      --list-surfaces) discover_surface_files; return ;;
+      --surface-template)
+        files="$(discover_surface_files)" || die "source discovery failed"
+        while IFS= read -r file; do
+          hash="$(sha256_value "$file")" || die "cannot hash source surface $file"
+          printf '%s  %s\n' "$hash" "$file"
+        done <<<"$files"
+        return
+        ;;
+    esac
+  fi
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --structure-only)
@@ -479,7 +450,7 @@ main() {
         surface="$2"
         shift 2
         ;;
-      *) die "usage: $0 [--structure-only] [--surface NAME]" ;;
+      *) die "usage: $0 [--structure-only] [--surface NAME] | --list-locks | --list-surfaces | --surface-template" ;;
     esac
   done
   verify_lock_inventory

@@ -467,6 +467,11 @@ pub struct Journal {
     /// Reusable producer-body scratch. This is separate from `line_scratch`
     /// because the body remains borrowed while the record envelope is built.
     body_scratch: String,
+    /// The previous journaled event was a `clock.read` effect: a run of
+    /// consecutive clock reads (a polling loop) is recorded once, so polling
+    /// `clock.mono_ms()` cannot exhaust the journal quota. Any other event
+    /// clears it.
+    last_was_clock_read: bool,
     /// Canonical expression links retained only when immutable source capture
     /// was explicitly enabled. Missing or ambiguous spans never produce links.
     source_node_links: Option<SourceNodeLinks>,
@@ -634,6 +639,7 @@ impl Journal {
                 line_scratch: String::new(),
                 hash_scratch: Vec::new(),
                 body_scratch: String::new(),
+                last_was_clock_read: false,
                 source_node_links: None,
                 async_enabled: false,
                 async_writer: None,
@@ -730,6 +736,7 @@ impl Journal {
                 line_scratch: String::with_capacity(512),
                 hash_scratch: Vec::with_capacity(512),
                 body_scratch: String::with_capacity(96),
+                last_was_clock_read: false,
                 source_node_links: None,
                 async_enabled: false,
                 async_writer: None,
@@ -1552,6 +1559,10 @@ impl Journal {
                 "observe.record" => self.write_body(WriterBody::ObservePath, false),
                 "model.invoke" => self.write_body(WriterBody::ModelInvokePath, false),
                 "model.embed" => self.write_body(WriterBody::ModelEmbedPath, false),
+                // Consecutive clock reads with nothing journaled in between are
+                // one record (LANGUAGE §3.6): the effect carries no value, so
+                // repeats add no information, only quota pressure.
+                "clock.read" if self.last_was_clock_read => {}
                 _ => {
                     let mut body = std::mem::take(&mut self.body_scratch);
                     body.clear();
@@ -1561,6 +1572,7 @@ impl Journal {
                     body.push('"');
                     self.write(&body, false);
                     self.body_scratch = body;
+                    self.last_was_clock_read = path == "clock.read";
                 }
             }
         }
@@ -1586,6 +1598,7 @@ impl Journal {
     pub(crate) fn record_observe_boundary(&mut self) {
         #[cfg(not(feature = "no-journal"))]
         if !self.reject_terminal_write("observation boundary") && self.level != JournalLevel::Off {
+            self.last_was_clock_read = false;
             if self.async_writer.is_some() {
                 self.enqueue_observe_boundary();
             } else {
@@ -1612,6 +1625,7 @@ impl Journal {
         {
             return;
         }
+        self.last_was_clock_read = false;
         let query_end = query
             .char_indices()
             .nth(120)
@@ -2371,6 +2385,7 @@ impl Journal {
         if self.reject_terminal_write("journal write") {
             return;
         }
+        self.last_was_clock_read = false;
         let oversized = body.as_str().len() > MAX_EVENT_BODY_BYTES;
         if self.async_writer.is_some() && !oversized {
             self.enqueue(body, live);

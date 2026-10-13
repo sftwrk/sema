@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use sema_core::span::Span;
 
-use crate::circuit::{budget, CircuitFrame};
+use crate::circuit::{CircuitFrame, CircuitSpend};
 use crate::errors::{ExecResult, Flow, RtError};
 use crate::interp::{Ctx, Interp};
 use crate::observation::{redacted_status, stable_id, ObservationPayload, ObservationRecord};
@@ -300,31 +300,53 @@ impl Interp {
         _span: Span,
     ) -> ExecResult<Value> {
         let def = circuit.decl.callable.clone();
+        let owner = format!("circuit `{}`", def.name);
+        let spec = self
+            .declared_budget(
+                sema_core::budget::BudgetSite::Circuit,
+                &circuit.module,
+                &owner,
+                &def.body,
+            )
+            .map_err(|message| Flow::Error(RtError::new("BudgetError", message)))?;
         let fnval = FnVal {
             def: Rc::new(def.clone()),
             module: circuit.module.clone(),
             captured: None,
+            policies: Vec::new(),
         };
         if !self.circuit_stack.is_empty() {
-            self.push_circuit_budget(&def);
-            let mut result = self.call_fn(&fnval, args, kwargs, Vec::new());
-            let budget_error = self.budget_exceeded();
-            self.budget_stack.pop();
-            if let Some(reason) = budget_error {
-                result = self.err_at(
-                    &self.ctx(&circuit.module),
-                    def.span,
-                    "BudgetExceeded",
-                    &reason,
-                );
+            // A nested circuit is one invocation under its parent's frames:
+            // every key it declares — agent_calls and spawn_depth included —
+            // is enforced as min(declared, parent remaining) (§5.54).
+            if spec.is_empty() {
+                return self.call_fn(&fnval, args, kwargs, Vec::new());
             }
+            self.push_budget(spec, owner, None);
+            let result = self.call_fn(&fnval, args, kwargs, Vec::new());
+            self.budget_stack.pop();
             return result;
         }
         self.journal
             .run_id()
             .map_err(|message| Flow::Error(RtError::new("JournalUnavailable", message)))?;
-        let frame = CircuitFrame::start(&self.root, &def, self.journal.observations_enabled())
-            .map_err(|message| Flow::Error(RtError::new("CircuitStoreError", message)))?;
+        let (semantic_identity, sites) =
+            crate::replay_identity::project(&self.sources, &self.config)
+                .map_err(|message| Flow::Error(RtError::new("CircuitError", message)))?;
+        self.replay_sites = sites;
+        let frame = CircuitFrame::start(
+            &self.root,
+            &def,
+            self.journal.observations_enabled(),
+            &semantic_identity,
+        )
+        .map_err(|message| {
+            if let Some(detail) = message.strip_prefix("NeedsReconciliation: ") {
+                Flow::Error(RtError::new("NeedsReconciliation", detail))
+            } else {
+                Flow::Error(RtError::new("CircuitStoreError", message))
+            }
+        })?;
         let module_span = Some((circuit.module.as_str(), def.span));
         let observation_ids = self.journal.observations_enabled().then(|| {
             (
@@ -368,19 +390,39 @@ impl Interp {
             ],
         );
         self.circuit_stack.push(frame);
-        self.push_circuit_budget(&def);
+        let acc = self.push_budget(spec, owner, None);
+        {
+            let restored = self.circuit_stack.last().expect("frame pushed").restored;
+            let frame = self
+                .budget_stack
+                .last_mut()
+                .and_then(Rc::get_mut)
+                .expect("budget frame just pushed");
+            {
+                let mut fields = acc.fields.borrow_mut();
+                fields.insert(
+                    "total_calls".into(),
+                    Value::Int(restored.model_calls as i64),
+                );
+                fields.insert("total_tokens".into(), Value::Int(restored.tokens as i64));
+            }
+            frame.spend.model_calls.set(restored.model_calls);
+            frame.spend.tokens.set(restored.tokens);
+            frame.spend.agent_calls.set(restored.agent_calls);
+            frame.prior_seconds = restored.seconds;
+            let spend = CircuitSpend {
+                spend: frame.spend.clone(),
+                started: frame.started,
+                prior_seconds: restored.seconds,
+            };
+            self.circuit_stack
+                .last_mut()
+                .expect("frame pushed")
+                .attach_spend(spend);
+        }
         let supervise_watermark = self.supervise_observations.len();
         let mut result = self.call_fn(&fnval, args, kwargs, Vec::new());
-        let budget_error = self.budget_exceeded();
         self.budget_stack.pop();
-        if let Some(reason) = budget_error {
-            result = self.err_at(
-                &self.ctx(&circuit.module),
-                def.span,
-                "BudgetExceeded",
-                &reason,
-            );
-        }
         // Topology closure backstop: a supervise scope leaked past its own
         // hooks (for example by an aborted heal gauntlet caught outside this
         // circuit's statements) is terminally closed here, while its frame is
@@ -392,10 +434,10 @@ impl Interp {
         let mut frame = self.circuit_stack.pop().expect("circuit frame was pushed");
         let (status, reason) = match &result {
             Ok(_) => ("complete", String::new()),
-            Err(Flow::Error(error)) if error.kind() == "NeedsSignal" => {
+            Err(Flow::Error(error)) if error.suspension_kind() == Some("NeedsSignal") => {
                 ("awaiting_signal", error.message())
             }
-            Err(Flow::Error(error)) if error.kind() == "NeedsReconciliation" => {
+            Err(Flow::Error(error)) if error.suspension_kind() == Some("NeedsReconciliation") => {
                 ("suspended", error.message())
             }
             Err(Flow::Error(error)) => ("failed", error.message()),
@@ -405,21 +447,28 @@ impl Interp {
             .finish(status, &reason)
             .map_err(|message| Flow::Error(RtError::new("CircuitStoreError", message)))?;
         if let Some((circuit_id, circuit_node, circuit_span)) = observation_ids {
-            let (used, limit) = frame.observation_budget();
+            let spent = frame.spent();
+            for (resource, used, limit) in [
+                ("agent_calls", spent.agent_calls, spec.agent_calls),
+                ("model_calls", spent.model_calls, spec.model_calls),
+                ("tokens", spent.tokens, spec.tokens),
+            ] {
+                let Some(limit) = limit else { continue };
+                self.journal
+                    .record_observation(
+                        &circuit_id,
+                        module_span,
+                        ObservationPayload::None,
+                        ObservationRecord::Budget {
+                            node_id: circuit_node.clone(),
+                            resource,
+                            used,
+                            limit,
+                        },
+                    )
+                    .map_err(|message| Flow::Error(RtError::new("ObservationError", message)))?;
+            }
             let status = frame.observation_status().0;
-            self.journal
-                .record_observation(
-                    &circuit_id,
-                    module_span,
-                    ObservationPayload::None,
-                    ObservationRecord::Budget {
-                        node_id: circuit_node.clone(),
-                        resource: "agents",
-                        used,
-                        limit,
-                    },
-                )
-                .map_err(|message| Flow::Error(RtError::new("ObservationError", message)))?;
             let (status_payload, status_record) = if reason.is_empty() {
                 (
                     ObservationPayload::None,
@@ -868,13 +917,5 @@ impl Interp {
                 .map_err(|message| Flow::Error(RtError::new("ObservationError", message)))?;
         }
         Ok(())
-    }
-
-    fn push_circuit_budget(&mut self, def: &sema_core::ast::FnDef) {
-        self.budget_stack.push(crate::interp::BudgetFrame {
-            acc: Interp::new_usage_acc(),
-            cap_tokens: budget(def, "tokens").map(|value| value as i64),
-            cap_calls: budget(def, "model_calls").map(|value| value as i64),
-        });
     }
 }

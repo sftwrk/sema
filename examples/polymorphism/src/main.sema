@@ -110,7 +110,7 @@ test "is narrowing counts one Rule":
 test "Ord defaults provide less and eq":
     ensure default_methods_hold() == true
 
-def main() !{}:
+def main() !{observe.record}:
     ensure result == "latest=2.0 dearest=1799 cheaper=[1299, 999] top=high clamped=2.0 rendered=Report|----|- alpha|- beta rules=1"
     # Bounded generic over a user struct.
     latest = latest_version()

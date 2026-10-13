@@ -1,0 +1,4 @@
+paths:
+  inbound_dir: inbound/statements
+  ledger_snapshot: state/ledger/current.json
+  regulatory_out: out/regulatory

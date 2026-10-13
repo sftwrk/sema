@@ -1,0 +1,6 @@
+id,account_id,currency,minor_units,posted_epoch_s,raw
+currency-USD,001,USD,1,0,SYNTHETIC USD
+currency-EUR,001,EUR,1,0,SYNTHETIC EUR
+currency-GBP,001,GBP,1,0,SYNTHETIC GBP
+currency-CHF,001,CHF,1,0,SYNTHETIC CHF
+currency-JPY,001,JPY,1,0,SYNTHETIC JPY

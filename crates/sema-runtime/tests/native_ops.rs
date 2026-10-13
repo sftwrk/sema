@@ -75,10 +75,10 @@ fn fs_exists_and_list_and_remove() {
 #[test]
 fn fs_binary_csv_touch_and_recursive_directory_ops_are_real() {
     let out = run(
-        "def main() -> str !{fs.write, fs.read}:\n    fs.write_bytes(\"data/raw.bin\", [0, 1, 255])\n    raw = fs.read_bytes(\"data/raw.bin\")\n    fs.write(\"data/table.csv\", \"name,count\\nalpha,2\\nbeta,3\\n\")\n    rows = fs.read_csv(\"data/table.csv\")\n    fs.mkdir(\"data/nested/child\")\n    fs.touch(\"data/nested/child/empty\")\n    touched = fs.is_file(\"data/nested/child/empty\")\n    fs.remove(\"data/nested\")\n    removed = not fs.exists(\"data/nested\")\n    return str(raw[0]) + \"/\" + str(raw[2]) + \"/\" + rows[1][\"name\"] + \"/\" + str(rows[0][\"count\"]) + \"/\" + str(touched) + \"/\" + str(removed)\n",
+        "def main() -> str !{fs.write, fs.read}:\n    fs.write_bytes(\"data/raw.bin\", [0, 1, 255])\n    raw = fs.read_bytes(\"data/raw.bin\")\n    fs.write(\"data/table.csv\", \"name,count\\nalpha,2\\nbeta,3\\n\")\n    rows = fs.read_csv(\"data/table.csv\")\n    fs.mkdir(\"data/nested/child\")\n    fs.touch(\"data/nested/child/empty\")\n    touched = fs.is_file(\"data/nested/child/empty\")\n    fs.remove(\"data/nested\")\n    removed = not fs.exists(\"data/nested\")\n    return str(raw) + \"/\" + str(raw[0]) + \"/\" + str(raw[2]) + \"/\" + rows[1][\"name\"] + \"/\" + str(rows[0][\"count\"]) + \"/\" + str(touched) + \"/\" + str(removed)\n",
     )
     .unwrap();
-    assert_eq!(out, "0/255/beta/2/true/true");
+    assert_eq!(out, "bytes([0, 1, 255])/0/255/beta/2/true/true");
 }
 
 #[cfg(unix)]

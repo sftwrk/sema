@@ -1,0 +1,26 @@
+# Augmented assignment (§3.8): statement-only sugar for `target = target op e`.
+
+struct Counter:
+    n: int
+
+def bump(n: int) -> int !{}:
+    n += 1
+    return n
+
+def tally(xs: list[int]) -> int !{}:
+    mut total = 0
+    for x in xs:
+        total += x
+    total -= 1
+    total *= 2
+    total //= 3
+    total %= 7
+    mut ratio = 9.0
+    ratio /= 2.0
+    mut c = Counter(n=1)
+    c.n += 4
+    mut ys = [1, 2, 3]
+    ys[0] *= 10
+    ys[1:2] += [5]
+    neg = f(x=-1)
+    return total

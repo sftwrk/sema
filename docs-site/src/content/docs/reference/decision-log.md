@@ -6,7 +6,14 @@ description: A readable summary of Sema's language design decisions — why Pyth
 Sema's design is recorded as a numbered **decision log** (the "D-log") in the
 language specification. Each entry states a decision, the evidence behind it, and
 the alternatives it rejected. This page summarizes the load-bearing decisions,
-grouped by theme. For the full normative record — every entry with citations — see
+grouped by theme. **This is historical rationale, not an implementation-status
+or release-evidence matrix.** An entry records the decision at that time; later
+entries and current construct documentation may narrow or supersede it. In
+particular, historical effect derivations, concurrency/stream guarantees, heal
+budgets and recorded-only restart windows must not be read as current behavior.
+Use [Effects](/reference/effects-catalog/), [Budgets](/governance/budget/),
+[Supervision](/governance/supervise/), and the current language specification for
+operative rules. For the full numbered record — every entry with citations — see
 [Decision record](/reference/language-spec/08-decision-record/); for the motivation
 in prose, see [Why Sema](/start/why-sema/).
 
@@ -77,7 +84,7 @@ Why correctness is checked by default.
 
 | # | Decision | Why |
 |---|---|---|
-| D9 / D18 | **Split `native` (bind) vs `ported` (translate with a differential gate)**; foreign code uses typed `bridge` membranes by default (normal `.py`/`.ts`/`.c` files + `expose def` signatures), with inline `begin`/`end` blocks as small trusted glue. | Bind ecosystems, translate only self-contained code; guarantees hold only at typed membranes, which keep native toolchains while adding Sema's contracts, policy, and re-validation. |
+| D9 / D18 | **Split `native` (bind) vs `ported` (translate)**; a `ported def` body holds contracts only and a call with no admitted translation raises `PortedError` (no `differential` clause, D152); foreign code uses typed `bridge` membranes by default (normal `.py`/`.ts`/`.c` files + `expose def` signatures), with inline `begin`/`end` blocks as small trusted glue. | Bind ecosystems, translate only self-contained code; guarantees hold only at typed membranes, which keep native toolchains while adding Sema's contracts, policy, and re-validation. |
 | D57 / D58 / D59 / D60 | **Python bridge + native packages.** `python.call` runs real Python behind a persistent warm worker (non-JSON results become object handles); `sema add/remove/list` wraps uv for PyPI and installs native Sema packages by path/git. | Ecosystem access from day one is table stakes; a warm worker makes real classes/objects first-class Sema values. |
 | D47 / D56 / D61 | **Real, feature-gated model backends.** `sema-model` = pure-Rust local GGUF inference on candle (Metal/CPU); a real candle BERT embedder; both behind the `real-model` feature so default builds link no ML stack (the deterministic engine stays the explicit hermetic opt-in, never a silent fallback). | The mock needs a credible real counterpart; candle keeps it single-binary and Python-free; feature-gating preserves fast portable builds. |
 | D62 / D63 / D64 | **Documentation & debugging via reflection.** `sema doc` reflects signatures + docstrings to Markdown; the `trace` keyword reflects error frames into a self-repair packet; `sema repl` + `sema dap` share the real evaluator. | Docs must not drift (reflect them); a stack trace is already the agent's self-repair context; a separate debug interpreter would drift from the real one. |

@@ -18,6 +18,7 @@ pub enum StaticType {
     Rational,
     Float,
     Str,
+    Bytes,
     List,
     ListOf(Box<StaticType>),
     Dict,
@@ -31,6 +32,11 @@ pub enum StaticType {
         rank: Option<usize>,
     },
     Named(String),
+    /// A physical quantity (§5.55). `Some(dims)` is a statically known
+    /// dimension vector, never [`crate::units::DIMENSIONLESS`] — a
+    /// dimensionless result is a plain `float`; `None` is a quantity whose
+    /// dimension the checker could not establish (`x: Quantity`).
+    Quantity(Option<crate::units::Dims>),
     Trait(String),
     TraitList(String),
     TypeVar {
@@ -103,6 +109,7 @@ impl StaticType {
                         .collect(),
                 )
             }
+            (Self::Quantity(_), Self::Quantity(_)) => Self::Quantity(None),
             (left, right) => Self::union([left, right]),
         }
     }
@@ -157,6 +164,8 @@ impl StaticType {
                     || actual.conflicts_with(expected)
             }
             (Named(actual), Named(expected)) => actual != expected,
+            (Quantity(Some(actual)), Quantity(Some(expected))) => actual != expected,
+            (Quantity(_), Quantity(_)) => false,
             (Result(actual_ok, actual_err), Result(expected_ok, expected_err)) => {
                 actual_ok.conflicts_with(expected_ok) || actual_err.conflicts_with(expected_err)
             }
@@ -193,6 +202,7 @@ impl StaticType {
             Self::Rational => "rational".into(),
             Self::Float => "float".into(),
             Self::Str => "str".into(),
+            Self::Bytes => "bytes".into(),
             Self::List => "list".into(),
             Self::ListOf(item) => format!("list[{}]", item.display()),
             Self::Dict => "dict".into(),
@@ -213,6 +223,10 @@ impl StaticType {
                 None => format!("tensor[{}]", element.display()),
             },
             Self::Named(name) | Self::Trait(name) => name.clone(),
+            Self::Quantity(None) => "Quantity".into(),
+            Self::Quantity(Some(dims)) => {
+                format!("Quantity[{}]", crate::units::canonical_unit(*dims))
+            }
             Self::TraitList(name) => format!("list[{name}]"),
             Self::TypeVar { name, bounds } => match bounds.is_empty() {
                 true => name.clone(),

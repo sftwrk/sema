@@ -186,6 +186,58 @@ impl CsrMatrix {
         })
     }
 
+    /// Import already canonical CSR storage without converting through COO or
+    /// copying its arrays. This validates the same shape/finite/storage bounds.
+    pub fn from_csr(
+        rows: usize,
+        cols: usize,
+        indptr: Vec<usize>,
+        indices: Vec<usize>,
+        values: Vec<f64>,
+    ) -> Result<Self, LinalgError> {
+        if rows == 0 || cols == 0 {
+            return Err(shape("sparse matrices require a nonempty shape"));
+        }
+        if rows > MAX_SPARSE_DIMENSION
+            || cols > MAX_SPARSE_DIMENSION
+            || values.len() > MAX_SPARSE_NNZ
+        {
+            return Err(resource(
+                "CSR shape or entry count exceeds the sparse limit",
+            ));
+        }
+        if indptr.len() != rows + 1
+            || indptr.first() != Some(&0)
+            || indptr.last() != Some(&values.len())
+            || indices.len() != values.len()
+            || indptr.windows(2).any(|pair| pair[0] > pair[1])
+        {
+            return Err(shape(
+                "invalid CSR row pointers or mismatched storage lengths",
+            ));
+        }
+        for row in indptr.windows(2) {
+            let columns = &indices[row[0]..row[1]];
+            if columns.iter().any(|column| *column >= cols)
+                || columns.windows(2).any(|pair| pair[0] >= pair[1])
+            {
+                return Err(shape(
+                    "CSR column indices must be in range and strictly increasing per row",
+                ));
+            }
+        }
+        if values.iter().any(|value| !value.is_finite()) {
+            return Err(non_finite("CSR values"));
+        }
+        Ok(Self {
+            rows,
+            cols,
+            indptr,
+            indices,
+            values,
+        })
+    }
+
     pub fn rows(&self) -> usize {
         self.rows
     }

@@ -302,6 +302,13 @@ impl EvalCtx {
         let seeded = seed_var(first, dimension, operation)?;
         let saved = std::mem::take(&mut self.vars);
         self.vars = constant_vars();
+        self.vars.extend(
+            function
+                .captures
+                .iter()
+                .map(|(name, value)| (name.clone(), value.clone())),
+        );
+        let saved_scope = self.enter_function_scope(&function);
         for (parameter, argument) in function.params.iter().zip(&arguments) {
             self.set_var(parameter, argument.clone());
         }
@@ -311,6 +318,7 @@ impl EvalCtx {
         }
         let output = self.apply_dual(&function.body, &function.params, environment, dimension);
         self.vars = saved;
+        self.restore_function_scope(saved_scope);
         output.map(|value| (value, dimension))
     }
 
@@ -877,11 +885,18 @@ impl EvalCtx {
             }
             let saved = std::mem::take(&mut self.vars);
             self.vars = constant_vars();
+            self.vars.extend(
+                fv.captures
+                    .iter()
+                    .map(|(name, value)| (name.clone(), value.clone())),
+            );
+            let saved_scope = self.enter_function_scope(&fv);
             for (param, value) in &inner {
                 self.vars.insert(param.clone(), primal_value(value));
             }
             let out = self.apply_dual(&fv.body, &fv.params, inner, dim);
             self.vars = saved;
+            self.restore_function_scope(saved_scope);
             return out;
         }
         Err(MathError::NotDifferentiable {

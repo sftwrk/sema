@@ -1,0 +1,49 @@
+SEMA proprietary software license
+Version 2026-10-12
+
+Copyright 2026 Alpha Omega Labs, for its original contributions to SEMA.
+All rights reserved except as expressly granted below. Existing copyright
+notices and the rights of other authors are retained.
+
+Alpha Omega Labs publishes SEMA. This license applies to the first-party SEMA
+compiler, interpreter, runtime, standard library, CLI, language server, native
+bindings and SDK, and their first-party documentation, except where a file or
+component carries a separate license. It is the text identified by the SEMA
+package metadata as LicenseRef-Proprietary; it is not an open-source license.
+
+Subject to the SEMA Release and Evaluation Terms, version 2026-10-12, provided
+in TERMS.txt, you may install, run and make reasonable backup copies of SEMA
+for your own personal, educational, research and internal business purposes,
+including development and evaluation of your own programs. If you lawfully
+receive SEMA source, you may inspect and modify that source for those purposes
+within your own organization. Keep copyright and license notices in copies.
+No fee is charged for these permissions. These permissions do not expire
+solely because a newer release or newer terms are published.
+
+You may copy and adapt documentation examples and code snippets into your own
+programs and distribute those programs, provided you do not thereby distribute
+SEMA implementation code or other material for which you lack permission.
+This license does not claim ownership of your independently authored programs,
+inputs or outputs. It does not guarantee rights in third-party or model output.
+
+Except for these express permissions, a separate applicable license, or rights
+that cannot be restricted by law, you may not redistribute, sublicense, sell,
+or provide third-party hosted access to SEMA itself, or distribute modified
+SEMA implementation code. Written permission from the relevant rights holder
+is required for those uses. No trademark permission or endorsement is granted.
+
+The VS Code extension in editors/vscode has its own MIT license. That license
+does not license the separate SEMA executable it launches. Third-party code,
+models, datasets, fonts and other separately licensed material retain their
+own licenses and notices. This license does not narrow their permissions or
+replace their obligations. See NOTICE and the release's third-party notices.
+A parent checkout's Cortex Apache-2.0 license does not relicense SEMA.
+
+SEMA is preview/reference software. To the extent permitted by applicable law,
+it is supplied AS IS, without express or implied warranties, including
+merchantability, fitness for a particular purpose and non-infringement. To
+that same extent, Alpha Omega Labs is not liable for indirect, incidental,
+special or consequential loss arising from use or inability to use SEMA.
+Nothing excludes liability or consumer, accessibility, interoperability or
+other statutory rights that cannot lawfully be excluded or limited. See
+TERMS.txt for the complete release and evaluation terms and limitations.

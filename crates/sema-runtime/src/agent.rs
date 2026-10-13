@@ -113,18 +113,22 @@ impl Interp {
                 "generated agent tools must be ordinary SEMA functions",
             );
         }
-        let model_calls = int_field(spec, "model_calls")?;
-        let tokens = int_field(spec, "tokens")?;
-        if model_calls < 1
-            || model_calls > int_field(envelope, "max_model_calls")?
-            || tokens < 1
-            || tokens > int_field(envelope, "max_tokens")?
-        {
+        // One budget vocabulary (§5.54): the spec's `Budget` must sit inside
+        // the envelope's on every key the envelope caps.
+        let spec_budget =
+            crate::budget::record_budget(&field(spec, "budget")?).map_err(|message| {
+                crate::errors::Flow::Error(crate::errors::RtError::new("AgentSpecError", message))
+            })?;
+        let envelope_budget =
+            crate::budget::record_budget(&field(envelope, "budget")?).map_err(|message| {
+                crate::errors::Flow::Error(crate::errors::RtError::new("AgentSpecError", message))
+            })?;
+        if let Err(reason) = spec_budget.within(&envelope_budget) {
             return self.err_at(
                 ctx,
                 span,
                 "Denied",
-                "generated agent budget exceeds its envelope",
+                &format!("generated agent budget exceeds its envelope: {reason}"),
             );
         }
         let completion = text_field(spec, "completion")?;
@@ -139,14 +143,15 @@ impl Interp {
         let tool_names = selected_tools
             .iter()
             .filter_map(|tool| match tool {
-                Value::Fn(function) => Some(function.def.name.as_str()),
+                Value::Fn(function) => Some(format!("{}::{}", function.module, function.def.name)),
                 _ => None,
             })
             .collect::<Vec<_>>()
             .join(",");
         let semantic_source = format!(
-            "{name}|{input_type}|{output_type}|{sem}|{model}|{tool_names}|{completion}|{model_calls}|{tokens}"
+            "{name}|{input_type}|{output_type}|{sem}|{model}|{tool_names}|{completion}|{spec_budget:?}"
         );
+        let semantic_identity = crate::observation::sha256_hex(semantic_source.as_bytes());
 
         let dummy = Span::dummy();
         let tools_name = Expr {
@@ -179,10 +184,7 @@ impl Interp {
                 kind: StmtKind::Directive {
                     name: Directive::Budget,
                     args: Vec::new(),
-                    kwargs: vec![
-                        ("model_calls".to_string(), int_expr(model_calls)),
-                        ("tokens".to_string(), int_expr(tokens)),
-                    ],
+                    kwargs: spec_budget.clause_kwargs(),
                     body: None,
                 },
             },
@@ -226,8 +228,8 @@ impl Interp {
             dynamic_tools: selected_tools,
             policies: self.policies.clone(),
             completion,
-            validated: true,
-            semantic_source,
+            envelope_admitted: true,
+            semantic_identity,
         })))
     }
 }
@@ -247,16 +249,6 @@ fn text_field(value: &StructVal, name: &str) -> Result<String, crate::errors::Fl
         _ => Err(crate::errors::Flow::Error(crate::errors::RtError::new(
             "AgentSpecError",
             format!("field `{name}` must be str"),
-        ))),
-    }
-}
-
-fn int_field(value: &StructVal, name: &str) -> Result<i64, crate::errors::Flow> {
-    match field(value, name)? {
-        Value::Int(number) => Ok(number),
-        _ => Err(crate::errors::Flow::Error(crate::errors::RtError::new(
-            "AgentSpecError",
-            format!("field `{name}` must be int"),
         ))),
     }
 }
@@ -296,13 +288,6 @@ fn named_type(name: &str, span: Span) -> Type {
             path: vec![name.to_string()],
             args: Vec::new(),
         },
-    }
-}
-
-fn int_expr(value: i64) -> Expr {
-    Expr {
-        span: Span::dummy(),
-        kind: ExprKind::Lit(Lit::Int(value)),
     }
 }
 

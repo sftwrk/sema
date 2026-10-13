@@ -1,0 +1,77 @@
+"""Particles fixture (docs/PHYSICS.md §5): insulin-like monomers and dimers
+with WCA excluded volume and Doi dimerisation in a periodic box, and granules
+with Markov pool states, a docking supply and motor tracks in a sphere.
+
+Kernels receive SI numbers: r and radii in m, energies in J, rates in 1/s.
+"""
+
+import physics
+
+# WCA from the species radii: σ = (R_a + R_b)/2^(1/6), cutoff = contact (R_a + R_b).
+pub equation wca(r: f64, eps: f64, radius_a: f64, radius_b: f64) -> f64:
+    s := (radius_a + radius_b) / 2.0 ^ (1.0 / 6.0)
+    return 4.0 * eps * ((s / r) ^ 12 - (s / r) ^ 6)
+
+# Priming rate driven by the engine input `ca` (µM): k = 2 ca 1/s.
+pub equation priming(ca: f64) -> f64:
+    return 2.0 * ca
+
+def molecular() -> dict !{}:
+    sim = physics.particles(box=physics.periodic(60nm, 60nm, 60nm), dynamics=physics.brownian(310K, 1ns), seed=7, frame_unit="nm", stride=2)
+    mono = sim.species("monomer", 1.5nm, diffusion=Quantity(2.16e-10, "m^2/s"))
+    dimer = sim.species("dimer", 2.0nm, diffusion=Quantity(1.63e-10, "m^2/s"))
+    sim.pair("*", "*", energy=wca, params={"eps": Quantity(4.28e-21, "J")}, cutoff="contact")
+    lam = physics.doi_rate(Quantity(1.0e8, "1/(M*s)"), Quantity(2.16e-10, "m^2/s"), Quantity(2.16e-10, "m^2/s"), 3nm)
+    k_back = physics.doi_k_on(lam, Quantity(2.16e-10, "m^2/s"), Quantity(2.16e-10, "m^2/s"), 3nm)
+    sim.fuse("monomer", "monomer", "dimer", lam, 3nm, name="dimerise")
+    sim.split("dimer", ["monomer", "monomer"], Quantity(5.0e5, "1/s"), 3nm, name="dissociate")
+    sim.conserve("insulin", {"monomer": 1, "dimer": 2})
+    ids = sim.place("monomer", 400)
+    sim.step(50)
+    obs = sim.observe()
+    frame = sim.snapshot()
+    decoded = physics.decode(frame)[0]
+    pos = sim.read("position")
+    return {
+        "mono_code": mono,
+        "dimer_code": dimer,
+        "placed": len(ids),
+        "lambda_per_s": lam.value_in("1/s"),
+        "k_roundtrip_M": k_back.value_in("m^3/s") * 6.02214076e23 * 1000.0,
+        "insulin_residual": obs["residual.insulin"],
+        "insulin": obs["conserved.insulin"],
+        "steps": obs["steps"],
+        "frame_kind": decoded["kind"],
+        "frame_step": decoded["step"],
+        "pos_unit": decoded["channels"]["position"]["unit"],
+        "pos_rows": shape(pos)[0],
+        "has_events": len(decoded["events"]) > 0,
+    }
+
+def granules() -> dict !{}:
+    cell = physics.particles(box=physics.sphere(5um), dynamics=physics.brownian(310K, 10ms), seed=3, frame_unit="um", inputs={"ca": 0.1})
+    cell.species("granule", 150nm, diffusion=Quantity(1.0e-15, "m^2/s"))
+    cell.sites("channels", [[4.6um, 0um, 0um], [0um, 4.6um, 0um]])
+    cell.states("granule", ["reserve", "docked", "primed"], [("docked", "primed", priming, {"site": "channels", "within": 600nm}), ("primed", "docked", Quantity(1.0, "1/s"))], immobile=["docked", "primed"])
+    cell.supply("granule", "docked", Quantity(200.0, "1/s"), guard={"membrane": 300nm})
+    track = cell.tracks([[[0um, 0um, 0um], [4um, 0um, 0um]]], speed=Quantity(1.0e-6, "m/s"), on_rate=Quantity(1.0, "1/s"), off_rate=Quantity(0.5, "1/s"), species="granule", capture=300nm)
+    cell.place("granule", 300)
+    cell.place("granule", 8, region={"center": [4.4um, 0um, 0um], "radius": 600nm})
+    cell.set_input("ca", 20.0, at=500ms)
+    cell.step(100)
+    obs = cell.observe()
+    journal = cell.journal()
+    gone = cell.remove([0, 1, 2])
+    return {
+        "track": track,
+        "docked_or_primed": obs["count.granule.docked"] + obs["count.granule.primed"],
+        "supplied": obs["supply.granule.docked"],
+        "primed_events": obs["transitions.granule.docked->primed"],
+        "ca": obs["input.ca"],
+        "journal": len(journal),
+        "removed": gone,
+        "left": cell.observe()["particles"],
+    }
+
+def main() -> dict !{}:
+    return {"molecular": molecular(), "granules": granules()}

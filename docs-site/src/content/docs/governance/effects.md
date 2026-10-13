@@ -35,7 +35,9 @@ behavior buried in a function body.
 
 The row is the `!{...}` clause after the return type:
 
-```sema
+**Non-runnable sketch.** Application-boundary sketch, not runnable: Statement, Fact, parse_statement and render_facts belong to the surrounding ledger application; no parser or model backend is supplied here.
+
+```text
 def import_statement(path: Path) -> Statement !{fs.read}:
     raw = fs.read_text(path)
     return parse_statement(raw)
@@ -63,7 +65,9 @@ endpoint. Colon-namespaced spellings (`net:model-egress`) and bare-namespace ali
 The most important row is the empty one. A function typed `!{}` **provably performs
 no effects at all** — no model call, no I/O, no clock, no randomness:
 
-```sema
+**Non-runnable sketch.** Domain algorithm sketch, not runnable: this form assumes BankLine, Money.zero and Money addition from the application domain. It illustrates pure accumulation, not a standalone numeric library.
+
+```text
 def total_amount(lines: list[BankLine]) -> Money !{}:
     mut acc = Money.zero
     for line in lines:
@@ -112,14 +116,16 @@ is reserved for a later revision.
 
 ## Calling an operation is checked; declaring a capability is open
 
-Rows are **extensible**: an effect row may name any capability, so `!{fs.raed}`
-*parses* — the row grammar does not enforce a fixed vocabulary. But **calling** an
-operation resolves like any builtin. A call to an unrecognized op raises `NameError`
-at the call site rather than silently journaling an effect and returning `None`:
+Rows are **extensible** for genuinely custom capability namespaces. Known builtin
+namespaces are closed: `!{fs.raed}` parses, but project checking rejects the
+unknown operation and suggests `fs.read`. This deliberately rejected fixture
+contains no filesystem call, so the diagnostic tests the row itself:
+
+**Intentional rejection — [`governance-effects-rejected-operation`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Project checking must reject this source with ``effect `fs.raed` in `broken()` names an unknown operation on the built-in namespace `fs` (canonical: read, write); did you mean `fs.read`?``.
 
 ```sema
-def broken() -> str !{fs.raed}:      # the ROW typo parses (rows are extensible)
-    return fs.raed("data/x.txt")     # the CALL errors: NameError, fs has no `raed`
+def broken() -> str !{fs.raed}:
+    return "unreachable"
 ```
 
 Every effect namespace — `fs`, `net`, `code`, `proc`, `observe`, `memory`, `event`,
@@ -142,7 +148,9 @@ An effect row is a *lower bound on the callee's authority that flows into the
 caller's row*. When `f` calls `g`, everything in `g`'s row is part of what `f` may
 reach, so `f`'s inferred row is the union of its own operations and its callees':
 
-```sema
+**Non-runnable sketch.** Effect-row signature sketch, not runnable: Config, Result, read_config and classify are application boundaries; the ellipsis is intentional pseudocode, not Sema syntax.
+
+```text
 def read_config(p: Path) -> Config !{fs.read}: ...
 
 def load_and_call(p: Path) -> Result !{fs.read, model.invoke}:
@@ -199,6 +207,8 @@ reproducible — real wall time is `clock.wall_ms`/`clock.wall_s`/`clock.mono_ms
 Effects are one dimension of a broader honesty story. Every obligation — a type, a
 contract clause, a semantic predicate, a policy conformance — carries a status in the
 extended gradual-verification lattice, from strongest to weakest:
+
+**Non-runnable sketch.** Non-runnable diagram or explanatory notation.
 
 ```
 proved  >  checked  >  statistical(α)  >  best_effort  >  unchecked

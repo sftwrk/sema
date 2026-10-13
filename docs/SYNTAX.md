@@ -2,7 +2,9 @@
 
 > Status: authoring reference for the design corpus. `LANGUAGE.md` remains the
 > semantic authority; this file makes the surface syntax concrete enough for
-> example review and future `sema spec check` fixtures.
+> example review and project-mode `sema check` / strict-run fixtures.
+
+Examples are classified at each fence: **complete executable project**, **named-real-context fragment** (compose only with its named project, never invent missing helpers), **exact rejection** (with the expected admission diagnostic), or **non-runnable signature/sketch/foreign code**. A `text` fence is not a Sema program. Model examples explicitly distinguish configured real backends from opt-in deterministic mock tests; neither a declaration nor a successful parse proves execution, model quality, calibration, or an assurance grade.
 
 ## 1. File Shape
 
@@ -10,7 +12,9 @@ Sema uses Python-style indentation and soft keywords. A file is a module; a file
 contain imports, models, structs, enums, traits, policies, functions, operators, events,
 subscribers, monitors, protocols, and supervision scopes.
 
-```sema
+**Non-runnable signature/sketch.** Module layout only: package paths, abbreviated hash and ellipsis are placeholders, not an executable project. See the complete configuration project in §14.
+
+```text
 from package.module import Name
 import package.other as other
 
@@ -39,7 +43,9 @@ long out-of-line declarations. These descriptors become part of canonical
 flattening, diagnostics, generated schemas, constrained decoding, contract
 blame, policy decisions, stack traces, and self-repair context.
 
-```sema
+**Non-runnable signature/sketch.** Schema declaration with a semantic judge obligation, not a program with inputs and a configured judge.
+
+```text
 struct CustomerInput:
     sem "Customer intake record received from a public boundary"
     name: str sem "Customer display name, not a legal identity proof"
@@ -49,6 +55,8 @@ struct CustomerInput:
 ```
 
 Field syntax:
+
+**Non-runnable signature/sketch.** Field-production signature. Type, predicate and normalizer are grammar roles, not concrete values.
 
 ```text
 name: Type sem "meaning" where predicate coerce by normalizer
@@ -66,13 +74,15 @@ name: Type sem "meaning" where predicate coerce by normalizer
 
 Example accepting a textual age at a boundary:
 
-```sema
+**Non-runnable signature/sketch.** Boundary normalization signature. normalizer must be an explicit configured model; no model binding or input fixture is supplied here.
+
+```text
 struct IntakeProfile:
     age: int sem "Human age; accepts numerals or spelled-out English" where 0 <= value <= 130 coerce by parse_age
 
 simulate def parse_age(raw: str) -> int by normalizer:
     sem "Extract the age expressed by raw text as a whole number of years"
-    budget tokens=32, time="1s"
+    budget tokens=32, time=1s
     ensure 0 <= result <= 130
     check semantics("result is the age expressed by raw", raw, result, alpha=0.01)
 ```
@@ -98,7 +108,9 @@ Boundary behavior:
 
 Contracts are part of public signatures and the verification cache key.
 
-```sema
+**Non-runnable signature/sketch.** Contract-only signature; not a function implementation. A real normalize body must compute and return normalized scores.
+
+```text
 def normalize(scores: list[f32]) -> list[f32]:
     require len(scores) > 0
     ensure all(0.0 <= s <= 1.0 for s in result)
@@ -110,9 +122,12 @@ evidence and can make a verification result amber rather than green.
 
 Statement-position clauses are the assertion vocabulary — including the
 semantic assert (LANGUAGE.md §5.4/D35). There is no `assert` keyword: the
-token is reserved and rejected with a fix-it to `ensure`/`check`.
+token is reserved and a statement-position `assert` is a parse error whose
+fix-it names `ensure` (hard) and `check` (soft).
 
-```sema
+**Non-runnable signature/sketch.** Mid-body contract shape. Route, draft_route and a calibrated judge are application context.
+
+```text
 def triage(note: str) -> Route !{model.invoke}:
     plan = draft_route(note)
     ensure plan.eta_minutes <= 30                       # sound mid-body assertion
@@ -145,11 +160,15 @@ function may perform, and what its callers inherit (§3.6). Reading rules:
   A module-private callable proved pure needs no annotation. `simulate`/`by`,
   `ported def ... from`, and `provide` derive their row elsewhere and are exempt.
 
-```sema
+**Non-runnable signature/sketch.** Effect-row signatures. AdverseEvent/Seriousness and the real sema_lang_sdk.stt Python module are application dependencies; Python dispatch needs ffi.call, not proc.run.
+
+```text
+import python
+
 pub def is_serious(e: AdverseEvent) -> bool !{}:        # exported: the row is contract
     return e.seriousness == Seriousness.death
 
-def transcribe(p: str) -> str !{proc.run, fs.read}:    # exactly these caps
+def transcribe(p: str) -> str !{ffi.call, fs.read}:    # exactly these caps
     return python.call("sema_lang_sdk.stt", "transcribe", [p])
 ```
 
@@ -161,7 +180,9 @@ effects, contracts, policy, monitors, and honest graded postconditions.
 
 Deterministic overload:
 
-```sema
+**Non-runnable signature/sketch.** Money operator signature; the application must declare Money and its currency representation.
+
+```text
 operator +(left: Money, right: Money) -> Money:
     require left.currency == right.currency
     return Money(currency=left.currency, minor_units=left.minor_units + right.minor_units)
@@ -169,10 +190,12 @@ operator +(left: Money, right: Money) -> Money:
 
 Semantic overload:
 
-```sema
+**Non-runnable signature/sketch.** Model-backed operator signature. Book/Paper/editor are explicit application dependencies, not implicit builtins.
+
+```text
 simulate operator +(book: Book, paper: Paper) -> Book !{model.invoke, model.embed} by editor:
     sem "Integrate the paper into the book at the correct conceptual locations"
-    budget tokens=4096, time="12s"
+    budget tokens=4096, time=12s
     ensure result.title == book.title
     check semantics("all claims from paper are present in result with coherent context", paper, result, alpha=0.01)
     check semantics("result preserves the book's unrelated content", book, paper, result, alpha=0.01)
@@ -180,10 +203,12 @@ simulate operator +(book: Book, paper: Paper) -> Book !{model.invoke, model.embe
 
 Removal is the same mechanism:
 
-```sema
+**Non-runnable signature/sketch.** Model-backed removal signature with the same Book/Paper/editor dependencies as addition.
+
+```text
 simulate operator -(book: Book, paper: Paper) -> Book !{model.invoke, model.embed} by editor:
     sem "Remove or redact the paper's claims from the book while preserving unrelated material"
-    budget tokens=4096, time="12s"
+    budget tokens=4096, time=12s
     check semantics("no substantive claim from paper remains in result", paper, result, alpha=0.01)
     check semantics("unrelated book content remains coherent", book, paper, result, alpha=0.01)
 ```
@@ -199,23 +224,17 @@ Dispatch rules:
   its blocking contracts pass; semantic `check` clauses add evidence and can
   require monitor coverage.
 
-Custom operator tokens are prototype-gated. Existing precedence classes are used
-first (`+`, `-`, `*`, `/`, `%`, `&`, `|`, `^`, `<<`, `>>`). A future custom token form
-is reserved:
-
-```sema
-operator infix "⊖" precedence additive (left: Book, right: Paper) -> Book:
-    ...
-```
-
-The reserved form prevents ad-hoc parser drift while keeping room for domain
-operators after grammar user testing.
+Operators overload the existing precedence classes only (`+`, `-`, `*`, `/`, `%`,
+`&`, `|`, `^`, `<<`, `>>`). Custom infix tokens (`operator infix "⊖" precedence …`)
+are rejected: nothing could invoke them.
 
 ## 5. Models
 
 Models are pinned values. No model reference may float to provider defaults.
 
-```sema
+**Non-runnable signature/sketch.** Pinned-model signature. The abbreviated digest and calibration label are illustrative and cannot be used as real model identity.
+
+```text
 model judge = model(
     "minicheck-770m",
     rev="sha256:...",
@@ -230,7 +249,9 @@ Changing a judge or calibration changes program semantics.
 
 Policies grant typed capabilities and deny dangerous effects by construction.
 
-```sema
+**Non-runnable signature/sketch.** Policy signature. generated_text/document/summarize are representative application call claims, not executable business operations in this block.
+
+```text
 policy NoExec:
     allow:
         model.invoke, model.embed
@@ -248,12 +269,23 @@ Policies meet across nested scopes. A callee cannot widen authority inherited
 from its caller. The compact block form is sugar for repeated one-line rules,
 and the formatter may expand or collapse it without changing semantics.
 
+- Vocabulary: `allow`, `forbid`, `examples:` (`allow:`/`deny:` groups),
+  `justification "…"` (quoted in every denial). A `deny` rule (write `forbid`),
+  `where` predicates, `budget` rows, and unknown words are check/load errors.
+- Attachment: `sema.toml [policy] root = "P"` (program), `policy attach P`
+  (calls of callables defined in that module plus its top-level statements),
+  `@P` (declaration), `with policy(P):` (block). Module and decorator policies
+  are pushed before parameter binding, so defaults and `@inject`ed values run
+  under them.
+
 ## 7. Bridge Declarations
 
 `bridge` declares a typed membrane over existing foreign code. Normal native
 files stay normal native files; Sema names only the exposed contract surface.
 
-```sema
+**Non-runnable foreign/signature sketch.** Foreign-bridge declarations with abbreviated digest and external files/types. The actual library and full checksum are required for loading; this is not a complete interop project.
+
+```text
 bridge python.inline text_features from "foreign/python/text_features.py":
     expose:
         def extract_text_features(doc: DocumentInput) -> TextFeatures !{ffi.call}:
@@ -277,6 +309,8 @@ bridge c.abi simd_distance from "foreign/c/simd_distance.h":
 
 Inline blocks are allowed for small adapter glue:
 
+**Complete executable project — `syntax-python-title-bridge`.** Save the Sema block as `src/main.sema` in a project with `sema.toml`; an empty manifest is sufficient. Prerequisites: the supported CPython worker; begin python/end python is foreign Python inside a Sema bridge, never an independent Sema fence. Its assertions are acceptance criteria, not a claim of a run in this document.
+
 ```sema
 bridge python.isolated title_glue:
     expose def normalize_title(raw: str) -> str !{ffi.call}:
@@ -286,6 +320,11 @@ bridge python.isolated title_glue:
         def normalize_title(raw):
             return " ".join(raw.split())
     end python
+
+def main() -> str !{ffi.call}:
+    title = title_glue.normalize_title("  Sema   reference  ")
+    ensure title == "Sema reference"
+    return title
 ```
 
 Bridge rules:
@@ -308,10 +347,12 @@ Bridge rules:
 `simulate def` and `simulate operator` bind a typed interface to a model-backed
 implementation. The body declares semantics, examples, budgets, and contracts.
 
+**Named-real-context fragment — `syntax-summarize`.** Compose with the Article/Summary/Sentiment declarations, writer model, and main in [LANGUAGE §5.5](./LANGUAGE.md#55-sem-descriptors-and-simulate--generative-interfaces). Use that example’s explicit mock manifest only for shape tests; real generation/judging needs configured providers.
+
 ```sema
 simulate def summarize(article: Article) -> Summary by writer:
     sem "Summarize for a professional dashboard"
-    budget tokens=512, time="2s"
+    budget tokens=512, time=2s
     ensure len(result.topics) >= 1
     check semantics("headline is supported by article body", article, result, alpha=0.01)
 ```
@@ -323,17 +364,23 @@ from names, types, descriptors, examples, and contracts.
 
 Monitors watch distribution assumptions behind statistical claims.
 
-```sema
+**Non-runnable signature/sketch.** Monitor attachment signature for summarize in §8; runtime calibration and observation evidence are separate prerequisites.
+
+```text
 monitor summary_drift on summarize:
     capture result.embedding, result.topics
-    baseline from assure
     test conformal_martingale(alpha=0.01)
     on drifted: alert("summary distribution drifted")
     on undecided: log.debug("insufficient evidence")
 ```
 
-`baseline from assure` is a compiled prior. Production burn-in must arm the
-runtime null before strong `degrade` or `heal` actions are honest.
+- Vocabulary: `on <function>` (required), `capture`, `test conformal_martingale(alpha=…)`
+  (alpha a float literal in (0, 0.5], default 0.01), `on drifted:`, `on undecided:`.
+  `baseline`, other tests or verdicts, and a struct-returning target without
+  `capture` are check errors.
+- `capture a, b, len(xs)` evaluates per observation with `result` bound; a bare
+  struct-field name abbreviates `result.<name>`, and raises `MonitorError` if the
+  name is also bound at the call. One martingale per channel at alpha/k.
 
 Monitors compute statistics and yield three-valued verdicts; they are not the event
 system. Typed domain signals with per-delivery handlers are `event`/`subscriber`
@@ -344,31 +391,38 @@ system. Typed domain signals with per-delivery handlers are `event`/`subscriber`
 
 Healing is structural and patch-scoped.
 
-```sema
-supervise pipeline:
-    restart limit=2, window="60s"
-    fallback last_good_snapshot()
-    heal budget=1, window="6h", scope=patch:
-        require passes(pre_patch_assure)
-        require passes(new_obligations)
-        require replay(failing_trace)
-        require monitors.conforming_after_burnin
-        rollout shadow -> canary -> full
+**Non-runnable signature/sketch.** Supervision signature. last_good_snapshot, gates_hold and ingest must be real application functions; no passing safety gate is invented here. The complete LANGUAGE §5.11 example instead exercises explicit rejection and fallback.
+
+```text
+def run_pipeline() -> str !{model.invoke, code.patch, observe.record}:
+    supervise pipeline:
+        restart limit=2, window=60s
+        fallback last_good_snapshot()
+        heal attempts=1, window=6h:
+            require gates_hold()
+            rollout shadow -> canary -> full
+        return ingest()
+    return "recovered"
 ```
 
 The healer has `code.patch` only for the blamed region and no endorsement power.
+`restart`/`fallback`/`heal` are direct lines of `supervise:` only; `restart` takes
+`limit=`/`window=`, `heal` takes `attempts=`/`window=` (no `scope=`, no `budget=`),
+and a `heal:` block holds only `require` and `rollout` lines. Kwargs on the
+`supervise` line itself and top-level `supervise Name:` suites are rejected.
 
 ## 11. Interop
 
 Use `native import` for mature ecosystem bindings and `ported def` for
 toolchain-deterministic translation of self-contained algorithmic code.
 
-```sema
+**Non-runnable signature/sketch.** Interop declaration shape. python.isolated.pdf and vendor/lev.py must exist in the host project; this excerpt does not install them.
+
+```text
 native import python.isolated.pdf as pdf
 
 ported def levenshtein(a: str, b: str) -> int from "vendor/lev.py":
     ensure result >= 0
-    differential against source
 ```
 
 Generated or untrusted foreign code must use isolated worker or component tiers.
@@ -378,7 +432,9 @@ Generated or untrusted foreign code must use isolated worker or component tiers.
 Interpolated literals are typed templates with provenance, not plain string
 concatenation.
 
-```sema
+**Non-runnable signature/sketch.** Validated string expression shape. case_id/summary and the semantic judge belong to the calling application.
+
+```text
 message = validate f"Case {case_id}: {summary}":
     sem "Analyst-facing case notice"
     ensure len(value) <= 240
@@ -398,7 +454,9 @@ Rules:
 `match` supports structural cases, exact literals, regex cases, captures, and
 guards:
 
-```sema
+**Non-runnable signature/sketch.** Pattern-match fragment shape, not standalone source. PaymentMemo/FeeMemo/ChargebackMemo/UnknownMemo and parse_money are domain declarations; returns require an enclosing function.
+
+```text
 match memo:
     case re"^ACH CREDIT (?P<counterparty>[A-Z0-9 .-]+) REF (?P<ref>[A-Z0-9-]+)$":
         return PaymentMemo(counterparty=counterparty, reference=ref)
@@ -422,7 +480,9 @@ Regex rules:
 
 SQL interpolation returns `SqlQuery`, not `str`.
 
-```sema
+**Non-runnable signature/sketch.** SQL template shape. tenant/counterparty/time inputs and sql helpers are host application dependencies.
+
+```text
 query = validate sql"""
     select id, amount_minor, currency, memo
     from ledger_entries
@@ -452,7 +512,9 @@ SQL rules:
 and preserves roles, slots, placeholders, token estimates, trust labels, and
 source spans.
 
-```sema
+**Non-runnable signature/sketch.** Prompt signatures. Book/Paper/Audience and claim data are application context, not prelude types.
+
+```text
 template editor_system() -> Prompt[Book]:
     sem "Stable context for a careful book editor"
     role system:
@@ -483,6 +545,7 @@ Template rules:
 - Template bodies use ordinary Sema control flow: `if`, `for`, `match`,
   `validate`, and function calls.
 - `text` emits a prompt fragment. It may use `f"..."` or literal strings.
+  `role` and `text` are legal only in a `template` body.
 - Placeholders type-check before rendering.
 - Untrusted values cannot flow into `system` or `developer` roles unless they
   pass validation or an explicit policy grant.
@@ -490,93 +553,103 @@ Template rules:
 
 `context` declares a state machine over prompt slots:
 
-```sema
+**Non-runnable signature/sketch.** Context transition signatures composed with application editor_system/integrate_task/redact_task templates. Missing templates are not inferred.
+
+```text
 context LibraryEditorContext:
-    model library_editor
     state idle | integrating | redacting
-    slot base role system = editor_system()
+    slot base = editor_system()
     transition idle -> integrating on integrate(book: Book, paper: Paper):
-        replace slot task role user = integrate_task(book, paper)
+        replace slot task = integrate_task(book, paper)
         ensure tokens(self) <= 8192
     transition integrating -> redacting on redact(book: Book, paper: Paper):
-        replace slot task role user = redact_task(book, paper)
-        drop slot critique
+        replace slot task = redact_task(book, paper)
 ```
 
 Context rules:
 
-- Slots have role, provenance, token budget, and retention policy.
-- Only `replace`, `append`, and `drop` mutate slots.
-- Transitions are typed by state and event.
+- A slot's roles come from its template value; `role <r>` on a `slot` or
+  `replace slot` line is rejected (it was never read).
+- The context starts in its first declared `state`; transitions are checked
+  against declared states.
+- A transition body holds only `replace slot …`, `ensure`, and `check` lines.
+- A context has no `model` line: the model is the `by` binding of the
+  `simulate def` that uses it.
 - Retained context uses `memory.retain`; retrieval uses `memory.query`.
-- Model calls consume `Prompt[T]` values through `use template ...`, or bind to a
-  context instance's transition through `use context ...` (instance lifecycle per
-  LANGUAGE.md §5.14 — container-scoped by default, explicit instances are values).
-- A slot may declare `retention <expr>` and `budget ...` after its role.
+- Model calls consume prompt values through `use template ...`. The reference
+  `use context C.event(args)` creates a fresh initial-state context and rejects
+  a wrong source state before slot/transition effects; persistent instances are not implemented.
 
 ## 14. Native Config And Injection
 
 `args` declares the command-line surface as typed data:
 
+**Named-real-context fragment — `syntax-model-config`.** Concatenate the three Sema blocks in §14, in order, as `src/main.sema`; use an empty `sema.toml`. The final main asserts injected identity and configuration. No model backend is needed because the example never invokes it.
+
 ```sema
 args LedgerCli:
-    config: Path = option("--config", default="config/ledger.yaml")
-    tenant: str = option("--tenant")
+    tenant: str = option("--tenant", default="demo")
     dry_run: bool = flag("--dry-run")
-    overrides: list[ConfigPatch] = option("--set")
 ```
 
 `config` merges declared sources into a typed tree. Every value keeps its source
 provenance and must pass contracts before startup continues.
 
+**Named-real-context fragment — `syntax-model-config`.** Concatenate the three Sema blocks in §14, in order, as `src/main.sema`; use an empty `sema.toml`. The final main asserts injected identity and configuration. No model backend is needed because the example never invokes it.
+
 ```sema
 config LedgerConfig:
-    source yaml LedgerCli.config
-    source env prefix "FINOPS_"
-    source cli LedgerCli.overrides
-    tenant: str sem "Tenant id used for ledger reads and report routing"
+    tenant: str = LedgerCli.tenant
     paths:
-        inbound_dir: Path = "inbound/statements"
-        ledger_snapshot: Path = "state/ledger/current.json"
+        inbound_dir: str = "inbound/statements"
+        ledger_snapshot: str = "state/ledger/current.json"
     model:
-        temperature: f32 = 0.1 where 0.0 <= value <= 2.0
-        top_p: f32 = 0.9 where 0.0 < value <= 1.0
-    require tenant == LedgerCli.tenant
+        temperature: float = 0.1 where 0.0 <= value <= 2.0
+        max_tokens: int = 4096 where value > 0
 ```
 
 `container`, `component`, `provide`, and `inject` declare the dependency graph:
 
+**Named-real-context fragment — `syntax-model-config`.** Concatenate the three Sema blocks in §14, in order, as `src/main.sema`; use an empty `sema.toml`. The final main asserts injected identity and configuration. No model backend is needed because the example never invokes it.
+
 ```sema
+model anomaly_base = model("anomaly-writer")
+
+provide anomaly_writer(cfg: LedgerConfig) -> Model lifetime singleton:
+    return anomaly_base.with(cfg.model)
+
 component LedgerRuntime:
-    lifetime scoped(run)
+    lifetime singleton
     inject:
         cfg: LedgerConfig
-        writer: ModelClient named "anomaly_writer"
-    def statement_files() -> list[Path] !{fs.read}:
-        return list_files(cfg.paths.inbound_dir)
-
-provide anomaly_writer(cfg: LedgerConfig) -> ModelClient lifetime singleton:
-    return models.anomaly_writer.with(cfg.model)
+        writer: Model named "anomaly_writer"
+    def statement_dir() -> str !{}:
+        return self.cfg.paths.inbound_dir
 
 container LedgerApp:
     args LedgerCli
     config LedgerConfig
-    bind ModelClient named "anomaly_writer" = anomaly_writer(LedgerConfig)
-    bind LedgerRuntime lifetime scoped(run)
-    expose main
+    bind Model named "anomaly_writer" = anomaly_writer(LedgerConfig)
+    bind LedgerRuntime
 
 @LedgerApp
-def main() -> None:
+def main() -> dict[str, any] !{}:
     runtime = inject LedgerRuntime
+    ensure runtime.cfg.tenant == LedgerCli.tenant
+    ensure runtime.writer.id == "anomaly-writer"
+    ensure runtime.statement_dir() == "inbound/statements"
+    return {"tenant": runtime.cfg.tenant, "inbound_dir": runtime.statement_dir(),
+            "model_id": runtime.writer.id, "dry_run": LedgerCli.dry_run}
 ```
 
 Injection rules:
 
 - `inject` resolves by `(type, qualifier)` in the active container.
 - Ambiguous or missing bindings are compile errors for static entrypoints.
-- Lifetimes are `transient`, `scoped(name)`, or `singleton`.
-- A singleton cannot capture scoped state unless it receives an explicit
-  factory.
+- The only lifetime is `singleton` (`provide`, component `lifetime`, `bind …
+  lifetime`): the first result is reused; different arguments raise
+  `SingletonConflict`. `transient`/`scoped(...)` and container `expose` are rejected.
+- A container's `config C` line instantiates `C` on container entry.
 - Config values are immutable during a run unless the declaration opts into
   policy-visible `config.reload` or `config.watch`.
 
@@ -585,17 +658,21 @@ Injection rules:
 `collector` declares typed side-channel aggregation for plotting, experiment
 tracking, tracing, and instrumentation.
 
-```sema
+**Non-runnable signature/sketch.** Collector signature. MatchCandidate and ReconciliationDecision are application-owned types.
+
+```text
 collector ReconcileMetrics:
     candidate_score: f32 mode series retention ring(100_000)
     candidate: MatchCandidate mode bag retention ring(10_000)
     decision: ReconciliationDecision mode bag retention ring(50_000)
-    export local path="out/metrics/reconciliation.arrow"
+    export local
 ```
 
 `|>` is the tap pipe. It records the left value and returns that same value:
 
-```sema
+**Non-runnable signature/sketch.** Tap-expression shape; bank/entry/candidate_score are application context and the enclosing row needs observe.record.
+
+```text
 score = candidate_score(bank, entry) |> ReconcileMetrics.candidate_score(
     bank_line_id=bank.id,
     ledger_entry_id=entry.id,
@@ -607,31 +684,29 @@ Tap rules:
 - `left |> Collector.channel(args...)` has the same type and trust label as
   `left`.
 - The channel type must accept the left value type.
-- Taps add `observe.record`; exporters add `observe.export`.
+- Taps add `observe.record`.
 - Hot-path recording is bounded and non-interfering by default.
-- Collector modes are `series`, `histogram`, `stack`, `set`, `counts`, `bag`,
-  and `last`.
+- Modes are `series`, `set` (dedup), `bag`, and `last` (newest only);
+  retentions are `ring(N)` (evict oldest) and `limit(N)` (refuse past N, counted
+  as `dropped`). `stack`/`histogram`/`counts`/`sample(...)` are rejected.
+- `export local` is the only export (no sinks, no `path=`): the run writes
+  `.sema/collectors/<Name>.json` with per-field `mode`, `count`, `dropped`, `values`.
 - `|>` is reserved syntax, not user-overloadable operator sugar.
 
 ## 16. Native Parallelism
 
-`parallel` is the explicit data-parallel form for collection transforms,
-searches, reductions, and streams. `parallel [...]` is the compact comprehension
-form when ordered parallel map is all that is needed.
+`parallel` is the explicit data-parallel form for finite collection transforms,
+searches, and reductions. `parallel [...]` is the compact comprehension form when ordered
+parallel map is all that is needed. `parallel stream` is parsed but rejected, not a Stream producer.
 
-```sema
-worker ReconcileWorkers:
-    lane best_effort
-    workers auto
-    batch min=32, max=512
-    merge ordered
-    on_error fail_fast
+**Non-runnable signature/sketch.** Finite parallel expression inventory. lines/decide/xs come from the enclosing program; LANGUAGE §5.17 supplies a complete Line fixture.
 
-decisions = parallel lines map line => decide_match(line, ledger) by ReconcileWorkers
-exact = parallel ledger find entry => exact_amount_match(bank, entry) ordered
-total = parallel lines reduce Money.zero with (acc, line) => acc + line.amount ordered
-events = parallel stream reports map report => extract_incident(report) unordered
-scores = parallel [candidate_score(bank, entry) for entry in ledger]
+```text
+decisions = parallel lines map line => decide(line) limit 8 chunk 32
+large = parallel lines find line => line.amount > 10
+total = parallel lines reduce 0 with (acc, line) => acc + line.amount
+kept = parallel xs filter x => 100 // x > 1 on_error skip
+scores = parallel [decide(line) for line in lines]
 ```
 
 Parallel rules:
@@ -641,14 +716,21 @@ Parallel rules:
 - Captures are immutable by default. Mutable shared state must be an explicit
   `Atomic[T]`, `Mutex[T]`, a collector tap, an event emission, or a declared
   reducer (there is no user-facing channel type in v0.1 — LANGUAGE.md Q12).
-- `ordered` is the deterministic default for maps, filters, and reductions.
-  `unordered` is legal for streams or proven associative/commutative reduces.
-- Child tasks inherit policy, trust labels, collectors, container bindings, and
-  cancellation from the parent scope.
-- `worker` profiles tune lane, worker count, batch size, queue bounds, merge,
-  budgets, and error behavior without changing program meaning.
-- `on_error fail_fast` cancels siblings on first failure; `collect` returns
-  typed result values; `skip` requires an optional output or monitor record.
+- The reference executor runs `parallel xs <op> f` sequentially in input order;
+  `ordered`/`unordered`/`stable`, `limit n`, and `chunk n` are satisfied by
+  construction (values must be positive integers). The only real concurrency is
+  `parallel [agent(x) for x in xs]`, sized by `[scheduler] max_agent_parallel`.
+- There are no worker profiles: `parallel … by <profile>` is a parse error and a
+  `worker` suite is a check/load error.
+- `on_error fail_fast` (default) raises `ParallelError` on the first failure;
+  `collect` (`map` only) returns one `Ok`/`Err` per item in order; `skip`
+  (`map`/`filter`) drops a failing item and journals `parallel.skip`.
+- Deferred `spawn` work is owned by a callable or explicit `scope`; successful exit drains
+  children in creation order. `task.join() -> Result[T, TaskError]` is the only result API;
+  inspect `.cause` or use `join()?`. `join`, `cancel`, and `status` take zero arguments.
+- Exhausted `supervise` fallback is an implicit return from the enclosing callable, evaluated once.
+- `loop until ... max_iters n` requires a non-negative integer cap and raises
+  `LoopExhausted{limit, iterations}` if no condition/break succeeds before exhaustion.
 
 ## 17. Events
 
@@ -656,39 +738,45 @@ Parallel rules:
 effect; `subscriber` is the static registration counterpart to `monitor`.
 Canonical semantics: LANGUAGE.md §5.19.
 
+**Complete executable project — `syntax-events`.** Save the Sema block as `src/main.sema` in a project with `sema.toml`; an empty manifest is sufficient. Create an empty `out/review.txt` in the fixture project before running (the parent directory must exist). Its assertions are acceptance criteria, not a claim of a run in this document.
+
 ```sema
 event IncidentQuarantined:
     sem "An ingested item was blocked by a semantic guard"
-    incident: Incident
-    evidence: SemanticsViolation
-    key incident.region
+    incident: str
+    severity: int where value > 0
+    tag: str = "triage"
 
-def quarantine(i: Incident, v: SemanticsViolation) -> None !{event.emit, fs.write}:
-    audit_store(i, v)
-    emit IncidentQuarantined(incident=i, evidence=v)
+def quarantine(incident: str, severity: int) -> None !{event.emit, fs.write("out/**")}:
+    emit IncidentQuarantined(incident=incident, severity=severity)
 
 subscriber quarantine_review on IncidentQuarantined:
-    sem "Queue quarantined incidents for analyst review"
-    where event.incident.severity >= Severity.high
-    queue ring(4096), on_full=block
-    handle event !{db.write}:
-        review_queue.push(event.incident, event.evidence)
+    sem "Record quarantined incidents for analyst review"
+    handle event !{fs.write("out/**")}:
+        fs.write_text("out/review.txt", f"{event.tag}: {event.incident}")
+
+def main() -> str !{event.emit, fs.read, fs.write("out/**")}:
+    quarantine("sample-incident", 2)
+    recorded = fs.read_text("out/review.txt")
+    ensure recorded == "triage: sample-incident"
+    return recorded
 ```
 
 Event rules:
 
-- Event fields carry `sem`/`where`/`coerce by` like struct fields; the payload is a
-  boundary contract at the emit site, blame on the emitter.
-- Subscribers are static declarations; the compiler sees the full delivery graph and
-  warns on dead events and statically detectable emit cycles.
-- `where` filters are effect-free; `handle` declares its own effect row and runs under
-  the subscriber's policy, never the emitter's.
+- An `event` holds fields and `sem` only. `emit` rejects unknown and missing
+  required fields (`TypeError`), fills defaults (evaluated in the event's module),
+  and checks field `where` refinements (`ContractViolation`, nothing delivered).
+- A subscriber holds `sem` plus exactly one `handle [name] [!{row}]:`; `where`,
+  `queue`, and extra handlers are rejected.
+- `handle e !{row}:` confines the handler like a function row: `!{}` is pure,
+  scoped entries keep their scope, `!{*}` is the wildcard; with no row the handler
+  runs under the emitter's frame. Row entries take positional scopes only
+  (`fs.write(path="x")` is a parse error).
 - Payload trust label = meet of field labels at emission; emitting endorses nothing.
-- Queues are bounded; `on_full` is `block` (default), `drop_oldest`, or `fail`; drops
-  are journaled, never silent.
-- Delivery is journal-integrated, per-emitter FIFO per subscriber (per `key` when
-  declared), exactly-once per subscriber within a run; handlers are structured
-  children of the owning scope.
+- Delivery is synchronous and journal-integrated, in subscriber declaration
+  order; a handler failure is journaled `subscriber.error` and never reaches the
+  emitter.
 - Prelude lifecycle events (`Alert`, `MonitorVerdictChanged`, `HealEvent`,
   `ContainerStarted`, `PolicyDenied`) use this same construct.
 
@@ -698,7 +786,9 @@ No unwinding exceptions, no `raise`. Failures are typed `Error`-trait values in
 `Result[T, E]` or sums; `expect`/`except` scrutinizes them; `?` propagates.
 Canonical semantics: LANGUAGE.md §5.20.
 
-```sema
+**Non-runnable signature/sketch.** Error-handling signature/fragment. Statement/IngestError, parsers, reconciliation and path are application dependencies.
+
+```text
 def import_statement(path: Path) -> Result[Statement, IngestError] !{fs.read}:
     raw = fs.read_text(path)?
     stmt = parse_statement(raw)?
@@ -707,7 +797,7 @@ def import_statement(path: Path) -> Result[Statement, IngestError] !{fs.read}:
 expect rows = load_rows(path):
     reconcile(rows)
 except ContractViolation as v:
-    quarantine(path, evidence=v)
+    quarantine({"subject": path, "evidence": v})
 ```
 
 Rules:
@@ -729,7 +819,9 @@ journaled), `.map_err(f)` (error-type conversion at membranes),
 `.context("...")` (readable frame on the propagation trace). Nested `expect`
 beyond two levels is a style lint.
 
-```sema
+**Non-runnable signature/sketch.** Error-combinator signature. Ledger/Report/ReportError, rendering and rate adapters must be defined in a real host application.
+
+```text
 def snapshot(path: Path) -> Result[Report, ReportError] !{fs.read, model.embed}:
     raw    = fs.read_text(path).context("loading ledger snapshot")?
     ledger = parse[Ledger](raw).map_err(ReportError.malformed)?
@@ -746,6 +838,11 @@ Summary of LANGUAGE.md §3.1/§3.8/§3.9 for example authoring:
   struct boundary.
 - Bindings are immutable by default; `mut x = ...` opts into rebinding/mutation.
   Structs and collections are reference-semantic: assignment aliases the aggregate.
+- Augmented assignment `x += e` (also `-=`, `*=`, `/=`, `//=`, `%=`) is
+  statement-only sugar for `x = x + e`: it needs `mut x` (or a parameter/loop
+  variable) and raises `ImmutableBindingError` otherwise. Targets are a name,
+  attribute, index, or slice (`c.n += 1`, `xs[i] *= 2`; the target is evaluated
+  twice); `(a, b) += …`, `mut x += 1`, and `x: int += 1` are parse errors.
 - `for x in xs:` iterates anything `Iterable` (including `Stream[T]`).
 - Methods are `def` inside `struct`/`enum` bodies; traits declare required
   signatures (bodyless `def`), **default methods** (`def` with a body, grafted
@@ -769,14 +866,32 @@ Summary of LANGUAGE.md §3.1/§3.8/§3.9 for example authoring:
 
 ## 20. Scoped Resources
 
-`with <expr> as x:` is the one scoped-binding construct — resources (`Scoped`
-trait), `with policy(...)`, and scoped model rebinding are the same production.
-Release is deterministic, reverse-order, journaled; there are no destructors.
-Canonical semantics: LANGUAGE.md §5.21.
+`with <expr> as x:` binds resources with a zero-argument `release()` and explicit
+effect row. `with policy(...)` and `with budget(...)` are explicit scope forms;
+ordinary nonresource values are rejected rather than treated as aliases. Release
+is deterministic, reverse-order, journaled; there are no destructors or affine escape
+guarantees. Scoped model-assignment rebinding is not implemented. Canonical semantics:
+LANGUAGE.md §5.21.
+
+**Complete executable project — `syntax-resource-release`.** Save the Sema block as `src/main.sema` in a project with `sema.toml`; an empty manifest is sufficient. Its assertions are acceptance criteria, not a claim of a run in this document.
 
 ```sema
-with db.connect(cfg.ledger_dsn) as conn:
-    rows = conn.query(query)
+struct Lease:
+    name: str
+    def release() -> None !{fs.write}:
+        fs.append("released.txt", self.name)
+        return None
+
+def use_lease() -> str !{fs.write}:
+    with Lease(name="closed") as lease:
+        return lease.name
+
+def main() -> str !{fs.read, fs.write}:
+    fs.write_text("released.txt", "")
+    name = use_lease()
+    ensure name == "closed"
+    ensure fs.read_text("released.txt") == "closed"
+    return name
 ```
 
 ## 21. Schemas And Structured Decode
@@ -797,8 +912,8 @@ parse → catch → re-prompt → merge round-trip. Canonical semantics: LANGUAG
   checkable `law`. The same wire mapping serves `state`, journal, event
   payloads, and bridge lowering. Distinct from `flatten(v)` (embedding
   rendering, sorted keys).
-- `simulate def ... -> T by m:` has decode built in; the optional
-  `repair retries=..., patch=fields|full` clause tunes it.
+- `simulate def ... -> T by m:` has decode built in; its `budget` clause bounds
+  the repair pass. There is no `repair` clause (rejected: nothing read it).
 - Repair ladder: R0 syntax → R1 shape (missing/unknown fields) → R2 types,
   `coerce by`, `where` refinements → R3 invariants plus calibrated
   `ensure semantics(...)`. Only the defects are fed back (minimal-diff field
@@ -809,7 +924,9 @@ parse → catch → re-prompt → merge round-trip. Canonical semantics: LANGUAG
   typed `DecodeError` / `SimulationFailed` carrying the full repair transcript,
   plus the prelude event `RepairExhausted`.
 
-```sema
+**Non-runnable signature/sketch.** Clinical schema/extraction signature. parse_age and extractor must be real declared normalizer/model bindings; this is not a validated clinical application.
+
+```text
 struct Patient:
     sem "Structured patient record extracted from clinical notes"
     name: str sem "Patient legal name in Japanese script"
@@ -819,7 +936,7 @@ struct Patient:
 
 simulate def extract(note: str) -> Patient by extractor:
     sem "Extract structured patient data from the clinical note"
-    repair retries=3, patch=fields
+    budget model_calls=4, tokens=512
     ensure semantics("name is written in Japanese script", result.name, alpha=0.02)
 
 def import_record(raw: str) -> Result[Patient, DecodeError]:
@@ -837,7 +954,9 @@ and gated by the same mutation-adequacy lint as synthesized tests. Red-verdict
 counterexamples materialize back into `test` declarations
 (`sema assure --materialize`).
 
-```sema
+**Non-runnable signature/sketch.** Authored-test syntax. incident_fixture/resources_fixture/dispatch are the real system-under-test dependencies, not passing stubs supplied here.
+
+```text
 test "dispatch prefers the nearest qualified resource":
     incident = incident_fixture(severity=Severity.high)
     plan     = dispatch([incident], resources_fixture())?
@@ -868,16 +987,36 @@ keywords. Canonical semantics: LANGUAGE.md §5.23/D36.
   replay-exact. `run` sites cap at `checked`/`best_effort` — never inside
   `proved`.
 
-```sema
-simulate def synthesize_scorer(spec: str) -> Code[(Candidate) -> f32 !{model.embed}]
-        by coder:
-    sem "Generate a Sema scoring function for the described ranking policy"
+**Complete executable project — `syntax-generated-scorer`.** Save the Sema block as `src/main.sema` in a project with `sema.toml`; use the manifest/context described below. Prerequisites: a real-model-enabled CLI and compatible GGUF/tokenizer assets installed at the manifest paths; generation is not mocked. Its assertions are acceptance criteria, not a claim of a run in this document.
 
-def rank(spec: str, candidates: list[Candidate])
-        -> Result[list[f32], list[CompileDiag]]
-        !{model.invoke, code.exec("scoring-sandbox"), model.embed}:
-    scorer = compile(synthesize_scorer(spec))?
-    return Ok(parallel candidates map c => scorer.run(c))
+```sema
+model coder = model("scorer-writer")
+
+struct Candidate:
+    quality: f64
+
+simulate def synthesize_scorer(spec: str) -> str !{model.invoke} by coder:
+    sem "Return only complete Sema source, without Markdown: a typed def score(value: f64) -> f64 !{} that implements the requested policy."
+    budget model_calls=4, tokens=2048
+    ensure len(result) > 0
+
+def rank(spec: str, candidates: list[Candidate]) -> list[f64] !{model.invoke, code.exec("scoring-sandbox")}:
+    source = synthesize_scorer(spec)
+    scorer = compile(source, sandbox="scoring-sandbox")?
+    return parallel candidates map c => scorer.run(c.quality)
+
+def main() -> list[f64] !{model.invoke, code.exec("scoring-sandbox")}:
+    ranked = rank("Return value * 2.0.", [Candidate(quality=2.0), Candidate(quality=3.0)])
+    ensure ranked == [4.0, 6.0]
+    return ranked
+```
+
+**Named-real-context fragment — `syntax-generated-scorer/sema.toml` (TOML configuration, not standalone Sema).**
+
+```toml
+[models]
+generate = "models/scorer.gguf"
+tokenizer = "models/scorer-tokenizer.json"
 ```
 
 ## 24. Services
@@ -889,15 +1028,16 @@ arguments `serialize`, results `parse[T]` with the full repair ladder, blame
 crosses the wire, responses endorse `untrusted → validated` by passing it.
 Canonical semantics: LANGUAGE.md §5.24/D38.
 
-```sema
+**Non-runnable signature/sketch.** Service interface/implementation design sketch. endpoints/Candidate/Ranked and concrete bodies are deployment context; ellipsis is not executable Sema.
+
+```text
 service Ranker at endpoints.ranker:        # symbolic endpoint; URL in config/deploy
     sem "Candidate ranking; stateless, deterministic"
     def score(c: Candidate) -> f32
     def rank(cs: list[Candidate], k: int) -> Ranked
-    budget deadline="250ms"
+    budget time=250ms
 
-def shortlist(cs: list[Candidate]) -> Result[Ranked, ServiceError]
-        !{net.connect("ranker")}:
+def shortlist(cs: list[Candidate]) -> Result[Ranked, ServiceError] !{net.connect("ranker")}:
     return Ranker.rank(cs, k=10)
 
 impl Ranker:                               # providing the interface is an impl
@@ -918,18 +1058,22 @@ container Prod:
   consume it like any local failure (`Interrupted` = a wire stream broken
   mid-flow, §25).
 - `@idempotent` methods retry with backoff under `budget`; others are
-  at-most-once. Wire defects vs a Sema peer → one defect-list round-trip;
-  `repair` clauses are legal only for generative peers.
-- Multi-turn exchanges: `use protocol <Name>` (session types, §5.12 lineage).
+  at-most-once. Wire defects vs a Sema peer → one defect-list round-trip.
+- A service body has no `use protocol` line (a `ServiceDefinitionError`);
+  multi-turn session checking is the `protocol.*` ops (LANGUAGE.md §5.12).
 
 ## 25. Streams And Pipelines
 
-`Stream[T]` is the first-class type for data that must never be resident all at
-once. The unit doctrine: the element type is the unit of *meaning*; the unit of
-*transport* (framing, batching, chunking) is runtime-owned and invisible.
-Canonical semantics: LANGUAGE.md §5.25/D39.
+`Stream[T]` is the transport design for data that must never be resident all at once.
+The unit doctrine makes the element the unit of meaning and framing runtime-owned.
+The reference `stream def` executor currently collects eagerly: bounded residency,
+lazy pulls, affine escape checks and the adapters below are design obligations, not
+guarantees of that executor. `parallel stream` is rejected. Canonical semantics:
+LANGUAGE.md §5.25/D39. The following sketch describes the intended transport.
 
-```sema
+**Non-runnable signature/sketch.** Lazy transport design sketch, not an implementation promise. open_csv/Row/Money/follow/feed/normalize and the audio service are design dependencies; current stream-def collection is eager.
+
+```text
 stream def rows(path: Path) -> Stream[Row] !{fs.read}:   # generator: lazy, pull-driven
     with open_csv(path) as f:
         while f.has_next():
@@ -941,22 +1085,20 @@ def totals(path: Path) -> Money !{fs.read}:
         sum = sum + batch_total(batch)
     return sum
 
-clean = follow(feed)                                     # pipeline: open, pipe, transform
+clean = (follow(feed)                                    # pipeline design: not a prelude API
     .filter(a => a.lang == "en", label="english")
     .distinct(within=10_000, label="dedupe")
     .map(normalize)
-    .window(size=256, stride=256)
+    .window(size=256, stride=256))
 
 service Transcriber at endpoints.stt:
-    def feed(a: Stream[Result[Window[AudioFrame], ServiceError]])
-        -> Stream[Result[Segment, ServiceError]]
-    budget deadline="30s"                                # bounds inter-element gaps
+    def feed(a: Stream[Result[Window[AudioFrame], ServiceError]]) -> Stream[Result[Segment, ServiceError]]
+    budget time=30s                                        # bounds inter-element gaps
 ```
 
-- Three producers, one type: `stream def` generators, `parallel stream` stages
-  (§16), service streaming methods. One consumer protocol: `for` / adapters /
-  downstream stages.
-- Adapters (lazy, O(window)): `map`/`filter`/`flat_map`/`scan`/`take`/
+- Stream generators and service transports are separate surfaces; the reference executor
+  does not implement `parallel stream` stages and rejects that spelling explicitly (§16).
+- Intended transport adapters (not the eager reference executor’s API): `map`/`filter`/`flat_map`/`scan`/`take`/
   `take_while`/`distinct(within=)`/`batch(n)`/`window(size=, stride=, by=)`/
   `lift()`/`buffer(n)`/`collect()`. Grouping/sorting are bounded-scope: on
   `list` and inside windows/batches only — fix-it says "window first".
@@ -964,7 +1106,7 @@ service Transcriber at endpoints.stt:
   law: a broken stream yields exactly one terminal `Err`, never a silent stop.
   Wire rule: streams crossing `service` boundaries must carry
   `Result[U, E]` elements with `ServiceError` convertible into `E`.
-- Stream values are affine scoped resources: consumed once, cancelled at scope
+- In the transport design, stream values are affine scoped resources: consumed once, cancelled at scope
   exit, cancellation crosses the wire. Not `async` — no colored functions.
 - `decode[Stream[U]]` = element-granular structured decode: each element runs
   the full §21 ladder as it completes; a failed element is an in-band `Err`.
@@ -977,7 +1119,9 @@ Debugging is a view over the journal: post-mortem omniscient, deterministic
 (model calls replay from the record), one snapshot format for humans and
 models. Canonical semantics: LANGUAGE.md §5.26/D40.
 
-```sema
+**Non-runnable signature/sketch.** Debug marker shape inside an intentionally omitted reconciliation body; ellipsis is not runnable Sema.
+
+```text
 def reconcile(lines: list[BankLine]) -> Report !{model.embed}:
     breakpoint                                 # marker; inert unless a session attaches
     scores = parallel [score(l) for l in lines]
@@ -998,7 +1142,7 @@ def reconcile(lines: list[BankLine]) -> Report !{model.embed}:
   session-side (`sema debug break --stage dedupe`), no code edits.
 - Time travel: `sema debug replay --to <anchor|span|stage>`; backwards stepping
   is a cursor move. State edits fork a debug-tainted branch, excluded from
-  verification evidence, monitor baselines, and RLVR export.
+  verification evidence, monitor history, and RLVR export.
 
 ## 27. Logging And Console
 
@@ -1007,7 +1151,9 @@ replayable, interceptable, and routed purely by configuration. No new grammar �
 `log.*`/`print` are prelude calls, `@log`/`@trace` use the existing decorator
 production. Canonical semantics: LANGUAGE.md §5.27/D41.
 
-```sema
+**Non-runnable signature/sketch.** Logging/decorator signatures; domain bodies and escalation event are omitted. Ellipses are not implementations.
+
+```text
 def reconcile(lines: list[BankLine]) -> Report !{model.embed, observe.record}:
     log.info("reconcile started", count=len(lines))   # namespace = module, automatic
     log.debug(f"first line {lines[0].id}")            # rendering deferred to sinks
@@ -1019,9 +1165,10 @@ def score(l: BankLine) -> f32 !{model.embed, observe.record}: ...
 @trace                     # journal span; sema top + OTel exporter project it
 def settle(batch: list[Report]) -> None !{db.write, observe.record}: ...
 
-subscriber intercept on log.Record where level >= warn:   # interception = §17 events
+subscriber intercept on log.Record:      # interception = §17 events
     handle r !{event.emit}:
-        emit ops.Escalation(record=r)
+        if r.level in ["warn", "error"]:
+            emit ops.Escalation(record=r)
 ```
 
 - Levels: `trace | debug | info | warn | error` + `print` + `alert` (the
@@ -1049,22 +1196,27 @@ dense linear algebra). Unicode and ASCII spellings are token-equivalent.
 Canonical semantics: LANGUAGE.md §5.28/D42; operator inventory:
 FUNDAMENTAL_MATHEMATICAL_OPERATORS.md.
 
+**Complete executable project — `syntax-ridge-loss`.** Save the Sema block as `src/main.sema` in a project with `sema.toml`; an empty manifest is sufficient. Its assertions are acceptance criteria, not a claim of a run in this document.
+
 ```sema
-equation ridge_loss(w: Vec[f64], X: Matrix[f64], y: Vec[f64], lam: f64) -> f64:
-    n := rows(X)                                   # := is definitional
-    L(w) := (1/n) * Σ_{i ∈ 0..n} (⟨X[i], w⟩ - y[i])^2 + lam * ‖w‖_2^2
+equation ridge_loss(w: Vec[f64], X: Matrix[f64], y: Vec[f64], lam: f64, n: int) -> f64:
+    L(v) := (1/n) * Σ_{i ∈ 0..n} (⟨X[i], v⟩ - y[i])^2 + lam * ‖v‖_2^2
     return L(w)
 
-equation fit(X: Matrix[f64], y: Vec[f64]) -> Approx[Vec[f64]]:
-    return argmin_{w ∈ Reals(cols(X))} ridge_loss(w, X, y, 0.01) s.t. ‖w‖_1 ≤ 10.0
+equation fit(X: Matrix[f64], y: Vec[f64], n: int, width: int) -> Approx[Vec[f64]]:
+    return argmin_{w ∈ Reals(width)} ridge_loss(w, X, y, 0.01, n) s.t. ‖w‖_1 ≤ 10.0
 
-def step(w: Vec[f64], lr: f64) -> Vec[f64] !{}:   # row explicit: an `equation` callee is opaque to inference
-    equation:                                      # inline form; bindings flow out
-        g := ∇ridge_loss(w, data.X, data.y, 0.01)
-    return w - lr * g
+def step(w: Vec[f64], X: Matrix[f64], y: Vec[f64], lr: f64, n: int) -> any !{}:
+    equation:
+        g := ∇ridge_loss(w, X, y, 0.01, n)
+        next_w := w - lr * g
+    return next_w
 
-equation feasible(plan: list[Route], cap: f64) -> bool:
-    return ∀ r ∈ plan : load(r) ≤ cap ∧ ∃ d ∈ r.drivers : certified(d)
+def main() -> any !{}:
+    equation:
+        objective := ridge_loss([1.0, 2.0], [[1.0, 0.0], [0.0, 1.0]], [0.0, 0.0], 0.1, 2)
+    ensure objective == 3.0
+    return objective
 ```
 
 - Families: quantifiers `∀/∃/∃!` (`forall`/`exists`); big ops `Σ Π ⋃ ⋂ ∫`
@@ -1084,6 +1236,39 @@ equation feasible(plan: list[Route], cap: f64) -> bool:
   section.
 - Sub-grammar artifact: `grammar/math.ebnf`.
 
+## 28a. Quantities And Units
+
+Native units of measure (LANGUAGE.md §5.55). A unit glued to a number is a
+quantity literal; compound units go through a unit-expression string or
+`Quantity[...]` type; equations take plain numbers.
+
+**Complete executable project — `syntax-quantities`.** Save the Sema block as `src/main.sema` in a project with `sema.toml`; an empty manifest is sufficient. Its assertions are acceptance criteria, not a claim of a run in this document.
+
+```sema
+from std.units import kT, celsius
+
+def flux(d: Quantity[m^2/s], gradient: Quantity[M/m]) -> Quantity[mol/(m^2*s)] !{}:
+    return d * gradient * -1.0
+
+def main() -> list[any] !{}:
+    d = Quantity(2.16e-10, "m^2/s")            # unit expression: * · space / ^int ()
+    r = 2.5nm + 3Å                             # prints in the left unit: 2.8 nm
+    v = -70mV                                  # unary minus on a literal
+    k_on = Quantity(1e8, "M^-1*s^-1") * 5uM    # 500 1/s (no Hz rendering)
+    t = celsius(37.0)                          # 310.15 K (Celsius is affine, never a unit)
+    ensure abs(r.value_in("nm") - 2.8) < 0.000000001
+    ensure abs(k_on.value_in("1/s") - 500.0) < 0.000000001
+    ensure abs(t.to_celsius() - 37.0) < 0.000000001
+    return [d.to("um^2/s"), d.value_in("um^2/s"), r, v, k_on, kT(t), t.to_celsius(), 9.81m / 1s^2]
+```
+
+- Symbols: exact symbol first (`m` metre, `M` molar, `min`, `mol`, `cd`,
+  `Pa`, `h`), else one SI prefix + unit (`mM`, `Mm`, `ms`, `kDa`, `µM`/`uM`).
+- `+ - < ==` need one dimension (`DimensionError: cannot add length (m) to
+  time (s)`); `* /` combine; dimensionless results are floats.
+- `math.sqrt` halves exponents; other `math` functions need a plain number.
+- Equations: pass `x.value_in("nm")`, rebuild with `Quantity(y, "nm")`.
+
 ## 29. Native Agents And Durable Circuits
 
 `agent` and `circuit` are soft declaration keywords; they remain legal ordinary
@@ -1092,7 +1277,9 @@ typed I/O and `by`; its effects are derived from the model and `use tools` list.
 A circuit is function-shaped ordinary SEMA whose calls, `parallel`, `spawn`, values,
 branches, and loops define a durable work graph.
 
-```sema
+**Non-runnable signature/sketch.** Agent/circuit signatures. Brief/Evidence/Goal/Report, model and tool/writer definitions belong to an enclosing research project, not implicit prelude bindings.
+
+```text
 agent researcher(brief: Brief) -> Evidence by models.researcher:
     sem "Collect attributable evidence"
     use tools [search, fetch]
@@ -1100,15 +1287,26 @@ agent researcher(brief: Brief) -> Evidence by models.researcher:
     ensure len(result.sources) > 0
 
 circuit synthesize(goal: Goal) -> Report !{model.invoke, agent.spawn}:
-    budget agents=12, spawn_depth=2, model_calls=48, tokens=120_000
+    budget agent_calls=12, spawn_depth=2, model_calls=48, tokens=120_000
     evidence = parallel [researcher(question) for question in goal.questions]
     return (spawn writer(evidence)).join()?
 ```
+
+Budgets use one vocabulary everywhere (`agent`/`circuit`/`simulate def` clauses,
+`with budget(...)`, the `std.agents` `Budget` record): `model_calls`, `tokens`,
+`agent_calls`, `spawn_depth`, and `time` (a duration literal such as `90s`;
+`simulate def` takes only `model_calls`/`tokens`/`time`). An absent key is
+uncapped; exhaustion raises `BudgetExceeded{dimension, limit, spent}` before the
+call or spawn; nested caps are `min(child, parent remaining)`. At `assure silver`
+agents need `model_calls`, agent-invoking constructs need `agent_calls`, spawning
+ones need `spawn_depth`. Table: LANGUAGE.md §5.54 "Budgets".
 
 `compile(source, under=envelope)` admits a generated agent only inside the
 envelope. Its `.run(input)` site needs both `code.exec` and `agent.spawn`.
 
 ## 30. Grammar Excerpt
+
+**Non-runnable foreign/signature sketch.** EBNF grammar, a foreign meta-language specification rather than executable Sema.
 
 ```ebnf
 file            = { statement } ;
@@ -1116,11 +1314,12 @@ statement       = import_stmt | ported_import | native_import | def | ported_def
                 | agent_decl | circuit_decl
                 | operator_decl | bridge_decl | template_decl | context_decl
                 | args_decl | config_decl | container_decl | component_decl | provide_decl
-                | collector_decl | worker_decl | struct | enum_decl | trait_decl | impl_decl
+                | collector_decl | struct | enum_decl | trait_decl | impl_decl
                 | model_decl | policy_decl | policy_attach | service_decl
-                | monitor_decl | protocol_decl | supervise | event_decl | subscriber_decl
+                | monitor_decl | protocol_decl | event_decl | subscriber_decl
                 | sem_decl | assure_decl | test_decl
-                | match_stmt | with_stmt | expect_stmt | scope_block | yield_stmt
+                | match_stmt | with_stmt | expect_stmt | supervise_stmt | solve_stmt
+                | scope_block | yield_stmt
                 | breakpoint_stmt | simple_stmt ;
 
 import_stmt     = [ "pub"? ] ( "import" qualified_name [ "as" IDENT ]
@@ -1150,7 +1349,7 @@ agent_decl      = { decorator } [ "pub"? ] "agent" IDENT [ type_params ]
                   "(" [ params ] ")" "->" type "by" expr ":" agent_block ;
 agent_block     = NEWLINE INDENT { "sem"? STRING NEWLINE
                   | "use" "tools" list_expr NEWLINE
-                  | "use" ( "template" | "context" | "protocol" ) call_expr NEWLINE
+                  | "use" ( "template" | "context" ) call_expr NEWLINE
                   | "budget" kwargs NEWLINE | contract_clause } DEDENT ;
 circuit_decl    = { decorator } [ "pub"? ] "circuit" IDENT [ type_params ]
                   "(" [ params ] ")" "->" type [ "!" effect_row ] ":" block ;
@@ -1159,20 +1358,16 @@ param           = [ "*" | "**" ] IDENT [ ":" type ] [ "=" expr ] ;   (* *args / 
 operator_decl   = { decorator } [ "simulate" ] "operator" operator_head
                   "(" [ params ] ")" [ "->" type ] [ "!" effect_row ]
                   [ "by" expr ] ":" block ;
-operator_head   = operator_token
-                | "infix" STRING "precedence" precedence_class ;
+operator_head   = operator_token ;
 operator_token  = "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<"
                 | ">>" | "==" | "~=" ;
-precedence_class= "additive" | "multiplicative" | "comparison" | "logical" ;
 block           = simple_stmt { ";" simple_stmt } NEWLINE          (* inline suite *)
                 | NEWLINE INDENT { contract_clause | statement } DEDENT ;
 contract_clause = ( "require" | "ensure" | "invariant" ) expr NEWLINE
                 | "check" expr NEWLINE
                 | "sem"? STRING NEWLINE
-                | "budget" kwargs NEWLINE
-                | "repair" kwargs NEWLINE               (* simulate def bodies only, §5.22 *)
-                | "use" ( "template" call_expr | "context" call_expr
-                        | "protocol" qualified_name ) NEWLINE ;
+                | "budget" kwargs NEWLINE     (* top-level line of agent/circuit/simulate def only *)
+                | "use" ( "template" | "context" ) call_expr NEWLINE ;
 
 effect_row      = "{" [ effect { "," effect } ] "}" ;   (* `!{}` = pure; `!{*}` = all *)
 effect          = "*"                                    (* all-effects wildcard, §3.6 *)
@@ -1208,11 +1403,13 @@ comprehension   = "[" expr "for" pattern "in" expr [ "if" expr ] "]"
 list_comp       = "[" expr "for" pattern "in" expr [ "if" expr ] "]" ;
 mut_bind        = "mut" IDENT [ ":" type ] "=" expr NEWLINE ;
                   (* plain bindings admit the same optional ":" type annotation *)
+aug_assign      = ( IDENT | mutation_target ) ( "+=" | "-=" | "*=" | "/=" | "//=" | "%=" )
+                  expr NEWLINE ;      (* sugar for target = target op expr, §3.8 *)
 
 template_decl   = "template" IDENT "(" [ params ] ")" "->" prompt_type ":"
                   template_block ;
 template_block  = NEWLINE INDENT { template_item | contract_clause | statement } DEDENT ;
-template_item   = "role" role_name ":" template_block | "text" text_expr NEWLINE
+template_item   = "role" role_name ":" template_block | "text" text_expr NEWLINE   (* template bodies only *)
                 | "use" "template" call_expr NEWLINE ;
 text_expr       = STRING | "f" STRING ;
 role_name       = "system" | "developer" | "user" | "assistant" | "tool" | "data"
@@ -1220,15 +1417,12 @@ role_name       = "system" | "developer" | "user" | "assistant" | "tool" | "data
 prompt_type     = "Prompt" "[" type "]" ;
 
 context_decl    = "context" IDENT ":" NEWLINE INDENT { context_item } DEDENT ;
-context_item    = "model" expr NEWLINE
-                | "state" IDENT { "|" IDENT } NEWLINE
-                | "slot" IDENT "role" role_name [ "retention" expr ]
-                  [ "budget" kwargs ] "=" expr NEWLINE
+context_item    = "state" IDENT { "|" IDENT } NEWLINE   (* first state is initial *)
+                | "slot" IDENT "=" expr NEWLINE
                 | "transition" IDENT "->" IDENT "on" call_sig ":"
                   context_block ;
-context_block   = NEWLINE INDENT { context_action | contract_clause | statement } DEDENT ;
-context_action  = ( "replace" | "append" | "drop" ) "slot" IDENT
-                  [ "role" role_name ] [ "=" expr ] NEWLINE ;
+context_block   = NEWLINE INDENT { "replace" "slot" IDENT "=" expr NEWLINE
+                  | "ensure" expr NEWLINE | "check" expr NEWLINE } DEDENT ;
 
 sem_decl        = "sem"? qualified_name "=" STRING NEWLINE ;
 model_decl      = "model"? IDENT "=" "model" "(" args ")" NEWLINE ;
@@ -1249,8 +1443,7 @@ config_source   = ( "yaml" | "json" | "toml" ) expr [ "optional" ]
 container_decl  = "container" IDENT ":" NEWLINE INDENT { container_item } DEDENT ;
 container_item  = "args" IDENT NEWLINE
                 | "config" IDENT NEWLINE
-                | "bind" type [ "named" STRING ] [ "=" expr ] [ "lifetime" lifetime ] NEWLINE
-                | "expose" IDENT NEWLINE ;
+                | "bind" type [ "named" STRING ] [ "=" expr ] [ "lifetime" lifetime ] NEWLINE ;
 component_decl  = "component" IDENT ":" NEWLINE INDENT { component_item } DEDENT ;
 component_item  = "lifetime" lifetime NEWLINE
                 | "inject" ":" NEWLINE INDENT { inject_field } DEDENT
@@ -1258,32 +1451,24 @@ component_item  = "lifetime" lifetime NEWLINE
 inject_field    = IDENT ":" type [ "named" STRING ] [ "=" expr ] NEWLINE ;
 provide_decl    = "provide" IDENT "(" [ params ] ")" "->" type
                   [ "lifetime" lifetime ] ":" block ;
-lifetime        = "transient" | "singleton" | "scoped" "(" IDENT ")" ;
+lifetime        = "singleton" ;
 inject_expr     = "inject" type [ "named" STRING ] ;
 
 collector_decl  = "collector" IDENT ":" NEWLINE INDENT { collector_item } DEDENT ;
-collector_item  = IDENT ":" type [ "mode" collector_mode ] [ "retention" expr ] NEWLINE
-                | "export" qualified_name kwargs NEWLINE
-                | "strict" NEWLINE ;
-collector_mode  = "series" | "histogram" | "stack" | "set" | "counts" | "bag"
-                | "last" ;
+collector_item  = IDENT ":" type [ "mode" collector_mode ] [ "retention" retention ] NEWLINE
+                | "export" "local" NEWLINE ;
+collector_mode  = "series" | "set" | "bag" | "last" ;
+retention       = ( "ring" | "limit" ) "(" INT ")" ;     (* N > 0 *)
 tap_expr        = expr "|>" collector_sink ;
 collector_sink  = qualified_name [ "(" [ args ] ")" ] ;
 
-worker_decl     = "worker" IDENT ":" NEWLINE INDENT { worker_item } DEDENT ;
-worker_item     = "lane" IDENT NEWLINE
-                | "workers" ( "auto" | expr ) NEWLINE
-                | "batch" kwargs NEWLINE
-                | queue_clause
-                | "merge" parallel_merge NEWLINE
-                | "on_error" parallel_error NEWLINE
-                | "budget" kwargs NEWLINE ;
+(* no worker profiles: concurrency is `[scheduler] max_agent_parallel` (D153) *)
 parallel_expr   = "parallel" expr parallel_op lambda_expr [ parallel_opts ]
                 | "parallel" expr "reduce" expr "with" lambda_expr [ parallel_opts ]
                 | "parallel" "stream" expr "map" lambda_expr [ parallel_opts ]
                 | "parallel" list_comp ;
 parallel_op     = "map" | "filter" | "find" | "any" | "all" ;
-parallel_opts   = [ "by" expr ] [ parallel_merge ] [ "limit" expr ]
+parallel_opts   = [ parallel_merge ] [ "limit" expr ]
                   [ "chunk" expr ] [ "on_error" parallel_error ] ;
 parallel_merge  = "ordered" | "unordered" | "stable" ;
 parallel_error  = "fail_fast" | "collect" | "skip" ;
@@ -1316,48 +1501,45 @@ semantics_pred  = "semantics" "(" STRING { "," expr } [ "," kwargs ] ")" ;
 policy_decl     = "policy" IDENT ":" NEWLINE INDENT { policy_rule } DEDENT ;
 policy_attach   = "policy" "attach" IDENT NEWLINE ;     (* module-level attachment, §5.8 *)
 policy_rule     = policy_single | policy_group | example_single | example_group
-                | "budget" IDENT comparator expr NEWLINE
                 | "justification" STRING NEWLINE ;
-policy_single   = "allow" effect_list [ "except" except_list ] [ "where" expr ] NEWLINE
-                | "forbid" [ "cap" ] effect_list [ "except" except_list ]
-                  [ "where" expr ] NEWLINE ;
+policy_single   = "allow" effect_list [ "except" except_list ] NEWLINE
+                | "forbid" [ "cap" ] effect_list [ "except" except_list ] NEWLINE ;
 policy_group    = "allow" ":" NEWLINE INDENT
-                  { effect_list [ "except" except_list ] [ "where" expr ] NEWLINE } DEDENT
+                  { effect_list [ "except" except_list ] NEWLINE } DEDENT
                 | "forbid" [ "cap" ] ":" NEWLINE INDENT
-                  { effect_list [ "except" except_list ] [ "where" expr ] NEWLINE } DEDENT ;
+                  { effect_list [ "except" except_list ] NEWLINE } DEDENT ;
 effect_list     = effect { "," effect } ;
 except_list     = ( effect | STRING ) { "," ( effect | STRING ) } ;
-comparator      = "<=" | "<" | "==" ;
+(* no `deny` rule, `where` predicate, or `budget` row: check/load errors (D152) *)
 example_single  = "example" ( "allow" | "deny" ) ":" expr NEWLINE ;
 example_group   = "examples" ":" NEWLINE INDENT { example_case } DEDENT ;
 example_case    = ( "allow" | "deny" ) ":" NEWLINE INDENT { expr NEWLINE } DEDENT ;
 
 monitor_decl    = "monitor"? IDENT "on" qualified_name ":" NEWLINE INDENT
-                  "capture" expr_list NEWLINE
-                  "baseline" ( "from" IDENT | STRING ) NEWLINE
-                  "test" expr NEWLINE
-                  { "on" IDENT ":" block } DEDENT ;
+                  [ "capture" expr_list NEWLINE ]
+                  [ "test" "conformal_martingale" "(" [ "alpha" "=" FLOAT ] ")" NEWLINE ]
+                  { "on" ( "drifted" | "undecided" ) ":" block } DEDENT ;
 
-supervise       = "supervise"? IDENT ":" NEWLINE INDENT
-                  [ "restart" kwargs NEWLINE ] [ "fallback" expr NEWLINE ]
-                  [ "heal" kwargs ":" heal_block ] { statement } DEDENT ;
+supervise_stmt  = "supervise" IDENT ":" NEWLINE INDENT   (* statement inside a def body *)
+                  { "restart" kwargs NEWLINE              (* limit=, window= *)
+                  | "fallback" expr NEWLINE
+                  | "heal" kwargs ":" heal_block          (* attempts=, window= *)
+                  | statement } DEDENT ;
 heal_block      = NEWLINE INDENT { "require" expr NEWLINE }
                   [ "rollout" IDENT { "->" IDENT } NEWLINE ] DEDENT ;
+solve_stmt      = "solve" [ "all" ] ":" NEWLINE INDENT
+                  { "var" IDENT "in" expr NEWLINE | "constraint" expr NEWLINE } DEDENT ;
 
 event_decl      = [ "pub"? ] "event"? IDENT ":" NEWLINE INDENT
-                  { field_decl | sem_decl | contract_clause
-                  | "key" qualified_name NEWLINE } DEDENT ;
+                  { field_decl [ "=" expr ] | sem_decl | "sem"? STRING NEWLINE } DEDENT ;
 emit_stmt       = "emit" qualified_name "(" [ args ] ")" NEWLINE ;
 subscriber_decl = "subscriber"? IDENT "on" qualified_name ":" NEWLINE INDENT
-                  [ "sem"? STRING NEWLINE ] [ "where" expr NEWLINE ]
-                  [ queue_clause ]
-                  "handle" IDENT [ "!" effect_row ] ":" block DEDENT ;
-queue_clause    = "queue" expr [ "," "on_full" "=" IDENT ] NEWLINE ;
+                  [ "sem"? STRING NEWLINE ]
+                  "handle" [ IDENT ] [ "!" effect_row ] ":" block DEDENT ;
 
 ported_def      = "ported"? "def" IDENT "(" [ params ] ")" [ "->" type ]
                   "from" STRING ":" ported_block ;
-ported_block    = NEWLINE INDENT { contract_clause
-                  | "differential" "against" IDENT NEWLINE } DEDENT ;
+ported_block    = NEWLINE INDENT { contract_clause } DEDENT ;
 ported_import   = "ported"? "import" STRING "as" IDENT NEWLINE ;
 native_import   = "native"? "import" ( qualified_name | STRING ) [ "as" IDENT ] NEWLINE ;
 bridge_decl     = "bridge" bridge_mode IDENT [ "from" STRING ] ":" NEWLINE
@@ -1379,8 +1561,7 @@ assure_decl     = "assure"? ( "bronze" | "silver" | "gold" ) NEWLINE ;
 test_decl       = "test"? STRING ":" block ;            (* verification entry point, §5.7 *)
 service_decl    = [ "pub"? ] "service"? IDENT "at" expr ":" NEWLINE INDENT
                   { def_sig | sem_decl | "sem"? STRING NEWLINE
-                  | "budget" kwargs NEWLINE
-                  | "use" "protocol" qualified_name NEWLINE } DEDENT ;
+                  | "budget" kwargs NEWLINE } DEDENT ;
 yield_stmt      = "yield" expr NEWLINE ;                (* stream def bodies only, §5.25 *)
 breakpoint_stmt = "breakpoint"? [ "when" ( semantics_pred | expr ) ] NEWLINE ;  (* §5.26 *)
 equation_decl   = "equation"? IDENT "(" [ params ] ")" [ "->" type ] ":" eq_block ;

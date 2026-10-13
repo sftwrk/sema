@@ -183,17 +183,22 @@ impl EvalCtx {
         }
         let initial = equation_vector(self.eval(&args[1])?, "initial orbit state")?;
         let steps = equation_usize(self.eval(&args[2])?, "orbit step count")?;
+        let native = self.native_callback(&callback)?;
         let mut callback_error = None;
         let result = orbit(
             |state| {
                 equation_vector(
-                    self.apply(&callback, vec![MathValue::Vector(state.to_vec())])
-                        .map_err(|error| {
-                            callback_error = Some(error);
-                            DiscreteError::Callback {
-                                msg: "orbit callback failed".into(),
-                            }
-                        })?,
+                    self.apply_callback(
+                        &callback,
+                        native.as_ref(),
+                        vec![MathValue::Vector(state.to_vec())],
+                    )
+                    .map_err(|error| {
+                        callback_error = Some(error);
+                        DiscreteError::Callback {
+                            msg: "orbit callback failed".into(),
+                        }
+                    })?,
                     "orbit callback result",
                 )
                 .map_err(|error| {

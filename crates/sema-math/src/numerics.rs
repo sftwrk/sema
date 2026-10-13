@@ -11,6 +11,7 @@ use num_traits::ToPrimitive;
 use sema_core::math_ast::{MathExpr, MathKind};
 
 use crate::eval::{EvalCtx, R};
+use crate::native::{LaneParam, NativeCallable, ResultShape};
 use crate::value::{FuncVal, MathError, MathValue};
 
 const MAX_ODE_DIMENSION: usize = 256;
@@ -96,22 +97,39 @@ impl EvalCtx {
         let rtol = ode_scalar(self.eval(&args[4])?, "rtol")?;
         let atol = ode_scalar(self.eval(&args[5])?, "atol")?;
         let max_steps_value = self.eval(&args[6])?;
-        let max_steps = max_steps_value
-            .exact_rational()
-            .filter(|value| value.is_integer())
-            .and_then(|value| value.to_u32())
-            .ok_or_else(|| MathError::ShapeError {
-                expected: "max_steps as an exact integer in the supported u32 range".into(),
-                got: max_steps_value.type_name().into(),
-            })?;
+        let max_steps = integer_steps(&max_steps_value).ok_or_else(|| MathError::ShapeError {
+            expected: "max_steps as an exact integer in the supported u32 range".into(),
+            got: max_steps_value.type_name().into(),
+        })?;
 
+        // A kernel-able f64-lane right-hand side runs natively; the result is
+        // bit-identical to interpreting it (crate::native), so this is purely
+        // a speed-up. Anything that does not fit the `(t, y, p...)` layout
+        // goes through `apply_callback`, which applies the same rule per call.
+        let native = self.native_callback(&callback)?;
+        let mut lanes = vec![LaneParam::Scalar, LaneParam::Vector];
+        lanes.resize(callback_arity, LaneParam::Scalar);
+        let direct = native
+            .clone()
+            .filter(|kernel| direct_vector_kernel(&callback, kernel.as_ref(), &lanes));
+        let mut scalars = Vec::with_capacity(1 + parameters.len());
         let mut callback_error = None;
         let mut derivative = |t: f64, y: &[f64]| {
+            if let Some(kernel) = &direct {
+                if y.len() >= kernel.min_vector_lens()[0] {
+                    scalars.clear();
+                    scalars.push(t);
+                    scalars.extend_from_slice(&parameters);
+                    let mut out = vec![0.0; kernel.result_shape().len()];
+                    kernel.call(&scalars, &[y], &mut out);
+                    return Ok(out);
+                }
+            }
             let mut callback_args = Vec::with_capacity(callback_arity);
             callback_args.push(MathValue::Num(t));
             callback_args.push(MathValue::Vector(y.to_vec()));
             callback_args.extend(parameters.iter().copied().map(MathValue::Num));
-            let value = match self.apply(&callback, callback_args) {
+            let value = match self.apply_callback(&callback, native.as_ref(), callback_args) {
                 Ok(value) => value,
                 Err(error) => {
                     callback_error = Some(error);
@@ -204,23 +222,37 @@ impl EvalCtx {
         let rtol = ode_scalar(self.eval(&args[5])?, "rtol")?;
         let atol = ode_scalar(self.eval(&args[6])?, "atol")?;
         let max_steps_value = self.eval(&args[7])?;
-        let max_steps = max_steps_value
-            .exact_rational()
-            .filter(|value| value.is_integer())
-            .and_then(|value| value.to_u32())
-            .ok_or_else(|| MathError::ShapeError {
-                expected: "max_steps as an exact integer in the supported u32 range".into(),
-                got: max_steps_value.type_name().into(),
-            })?;
+        let max_steps = integer_steps(&max_steps_value).ok_or_else(|| MathError::ShapeError {
+            expected: "max_steps as an exact integer in the supported u32 range".into(),
+            got: max_steps_value.type_name().into(),
+        })?;
+        let native = self.native_callback(&callback)?;
+        let mut lanes = vec![LaneParam::Scalar, LaneParam::Vector, LaneParam::Vector];
+        lanes.resize(callback_arity, LaneParam::Scalar);
+        let direct = native
+            .clone()
+            .filter(|kernel| direct_vector_kernel(&callback, kernel.as_ref(), &lanes));
+        let mut scalars = Vec::with_capacity(1 + parameters.len());
         let mut callback_error = None;
         let solution = dae_backward_euler(
             |t, y, ydot| {
+                if let Some(kernel) = &direct {
+                    let need = kernel.min_vector_lens();
+                    if y.len() >= need[0] && ydot.len() >= need[1] {
+                        scalars.clear();
+                        scalars.push(t);
+                        scalars.extend_from_slice(&parameters);
+                        let mut out = vec![0.0; kernel.result_shape().len()];
+                        kernel.call(&scalars, &[y, ydot], &mut out);
+                        return Ok(out);
+                    }
+                }
                 let mut callback_args = Vec::with_capacity(callback_arity);
                 callback_args.push(MathValue::Num(t));
                 callback_args.push(MathValue::Vector(y.to_vec()));
                 callback_args.push(MathValue::Vector(ydot.to_vec()));
                 callback_args.extend(parameters.iter().copied().map(MathValue::Num));
-                let value = match self.apply(&callback, callback_args) {
+                let value = match self.apply_callback(&callback, native.as_ref(), callback_args) {
                     Ok(value) => value,
                     Err(error) => {
                         callback_error = Some(error);
@@ -264,6 +296,31 @@ impl EvalCtx {
             MathValue::Int(i64::from(solution.steps_rejected)),
         ]))
     }
+}
+
+/// `max_steps`: an exact integer, or an integral `f64` (the form a literal
+/// takes inside an f64-lane equation), within `u32`.
+fn integer_steps(value: &MathValue) -> Option<u32> {
+    if let MathValue::Num(x) = value {
+        return (x.fract() == 0.0 && *x >= 0.0 && *x <= f64::from(u32::MAX)).then_some(*x as u32);
+    }
+    value
+        .exact_rational()
+        .filter(|value| value.is_integer())
+        .and_then(|value| value.to_u32())
+}
+
+/// Whether a native callback can be called directly with `(scalars,
+/// vectors)` slices and its result read as a dense real vector without
+/// rebuilding the interpreter value: the lane layout matches, the result is a
+/// list/vector, and the return annotation cannot change the numbers.
+fn direct_vector_kernel(f: &FuncVal, kernel: &dyn NativeCallable, lanes: &[LaneParam]) -> bool {
+    kernel.params() == lanes
+        && crate::native::plain_vector_result(f)
+        && matches!(
+            kernel.result_shape(),
+            ResultShape::List(_) | ResultShape::Vector(_)
+        )
 }
 
 fn ode_callback(context: &mut EvalCtx, expression: &MathExpr) -> R<Rc<FuncVal>> {

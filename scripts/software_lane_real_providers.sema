@@ -1,0 +1,16 @@
+import python
+
+# Actual supported capability-provider routing. No native Candle vision/Whisper
+# qualification is claimed: repository-id native backends are disabled until
+# separately admitted manifest-bound capabilities exist.
+@provides("caption")
+pub def real_caption(path: str) -> str !{proc.run, fs.read, ffi.call}:
+    return python.call("sema_lang_sdk.vision", "caption", [path])
+
+@provides("transcribe")
+pub def real_transcribe(path: str) -> str !{proc.run, fs.read, ffi.call}:
+    return python.call("sema_lang_sdk.stt", "transcribe", [path])
+
+@provides("embed")
+pub def real_embed(text: str) -> list[f64] !{proc.run, fs.read, ffi.call}:
+    return python.call("software_lane_real_backend", "embed", [text])

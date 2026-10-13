@@ -10,6 +10,30 @@ name = "sema_lang_native"
 # cdylib → a collision-resistant CPython extension (`import sema_lang_native`).
 crate-type = ["cdylib", "rlib"]
 
+[features]
+default = []
+real-model = ["sema-runtime/real-model"]
+
 [dependencies]
 sema-runtime = { path = "../sema-runtime" }
 pyo3 = { version = "=0.29.0", features = ["extension-module"] }
+
+# This standalone graph does not inherit the workspace's source patches.
+[patch.crates-io]
+gemm-017 = { package = "gemm", path = "../../vendor/gemm-0.17.1" }
+gemm-018 = { package = "gemm", path = "../../vendor/gemm-0.18.2" }
+gemm-c32-017 = { package = "gemm-c32", path = "../../vendor/gemm-c32-0.17.1" }
+gemm-c32-018 = { package = "gemm-c32", path = "../../vendor/gemm-c32-0.18.2" }
+gemm-c64-017 = { package = "gemm-c64", path = "../../vendor/gemm-c64-0.17.1" }
+gemm-c64-018 = { package = "gemm-c64", path = "../../vendor/gemm-c64-0.18.2" }
+gemm-common-017 = { package = "gemm-common", path = "../../vendor/gemm-common-0.17.1" }
+gemm-common-018 = { package = "gemm-common", path = "../../vendor/gemm-common-0.18.2" }
+gemm-f16-017 = { package = "gemm-f16", path = "../../vendor/gemm-f16-0.17.1" }
+gemm-f16-018 = { package = "gemm-f16", path = "../../vendor/gemm-f16-0.18.2" }
+gemm-f32-017 = { package = "gemm-f32", path = "../../vendor/gemm-f32-0.17.1" }
+gemm-f32-018 = { package = "gemm-f32", path = "../../vendor/gemm-f32-0.18.2" }
+gemm-f64-017 = { package = "gemm-f64", path = "../../vendor/gemm-f64-0.17.1" }
+gemm-f64-018 = { package = "gemm-f64", path = "../../vendor/gemm-f64-0.18.2" }
+metal-027 = { package = "metal", path = "../../vendor/metal-0.27.0" }
+metal-029 = { package = "metal", path = "../../vendor/metal-0.29.0" }
+tokenizers = { path = "../../vendor/tokenizers-0.20.4" }

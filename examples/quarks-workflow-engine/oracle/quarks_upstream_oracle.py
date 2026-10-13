@@ -33,10 +33,9 @@ Scenarios (the wave-1 acceptance matrix):
 Pinned upstream revision (verified against ``git rev-parse HEAD``):
     6ec748e25c00d89a2a66ff4d6228a0cb333c32c1
 
-Oracle toolchain (recorded 2026-07-10, see the lane report):
-    python 3.14.3 (uv venv from /opt/homebrew/bin/python3.14), pydantic 2.13.0,
-    pydantic-settings 2.14.0, pyyaml 6.0.3, jinja2 3.1.6, structlog 25.5.0,
-    pydantic-ai-slim 1.14.1.
+Oracle toolchain: the locked uv project `.github/quarks-oracle` — python 3.14,
+    pydantic 2.13.0, pydantic-settings 2.15.0, pyyaml 6.0.3, jinja2 3.1.6,
+    structlog 25.5.0, pydantic-ai-slim 1.107.7 (transitives owned by uv.lock).
 """
 
 from __future__ import annotations

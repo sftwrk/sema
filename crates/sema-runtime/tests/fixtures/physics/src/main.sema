@@ -1,0 +1,50 @@
+import physics
+from model import make_network, chain_edges, make_field
+
+# Exercise network + field + run/snapshot + decode/bundle; return a summary
+# the Rust integration test asserts on.
+def main() -> any !{}:
+    net = make_network(8)
+    net.couple("v", chain_edges(8), 50pS, 10pF)
+    net.set_input("i_ext", 0.5, at=5ms)
+    net.step(200)
+    advanced = net.advance(10ms)
+    frame = net.snapshot(["v", "drive", "drive_integral", "i_ext", "id"])
+    decoded = physics.decode(frame)[0]
+    obs = net.observe()
+    journal = net.journal()
+    v = net.read("v")
+    net.run(1ms / 1s)
+    running = net.status()
+    net.pause()
+    net.stop()
+    field = make_field()
+    source = field.source("glucose", Quantity(1.0e-18, "mol/s"), point=[16um, 16um, 16um])
+    field.dirichlet("glucose", 5mM, voxels=[[0, 0, 0]])
+    field.step(50)
+    fobs = field.observe()
+    centre = field.sample("glucose", [[16um, 16um, 16um], [2um, 30um, 30um]])
+    plane = field.slice("glucose", 2, 4)
+    both = physics.bundle([frame, field.snapshot(["glucose", "mask"], stride=2)])
+    frames = physics.decode(both)
+    return {
+        "kind": decoded["kind"],
+        "count": decoded["count"],
+        "channels": len(decoded["channels"]),
+        "v_unit": decoded["channels"]["v"]["unit"],
+        "steps": obs["steps"],
+        "advanced": advanced,
+        "journal": len(journal),
+        "applied_step": journal[0]["step"],
+        "v_max": v.max(),
+        "running": running,
+        "status": net.status(),
+        "frame_bytes": len(frame),
+        "bundle_frames": len(frames),
+        "field_kind": frames[1]["kind"],
+        "residual": fobs["residual.glucose"],
+        "source": source,
+        "centre_above_corner": centre[0] > centre[1],
+        "plane_mean_mM": plane.mean(),
+        "same_frame": frames[0] == decoded,
+    }

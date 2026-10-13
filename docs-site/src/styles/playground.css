@@ -14,7 +14,7 @@
 html, body { height: 100%; margin: 0; }
 body {
   display: grid;
-  grid-template-rows: 3.7rem minmax(0, 1fr) 1.55rem;
+  grid-template-rows: 3.7rem minmax(0, 1fr) auto;
   overflow: hidden;
   color: var(--ide-text);
   background: var(--ide-bg);

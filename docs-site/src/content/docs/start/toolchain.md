@@ -10,8 +10,10 @@ invocation for each.
 
 Running `sema` with no arguments prints the command list:
 
+**Non-runnable signature.** Command synopsis; angle-bracket alternatives are not a command to execute.
+
 ```
-usage: sema <tokens|parse|check|run|circuit|debug|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>
+usage: sema <tokens|parse|check|lint|run|vm|circuit|debug|lean|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>
 ```
 
 Most commands take a **project directory** (the folder containing `src/`). `check`
@@ -23,8 +25,8 @@ also accepts individual files.
 |---|---|
 | `sema check <project>` | Static checks: parse, arity, struct fields, effect discipline, unrecognized-directive and policy-example warnings. Run after every edit. |
 | `sema run <project>` | Execute `main()`. `SEMA_STRICT=1` fails hard on degradations; `SEMA_VM=1` runs the bytecode VM. |
-| `sema circuit <run\|resume\|list\|show\|cancel>` | Durable runs: `run` executes like `sema run`; the rest manage recorded runs under `.sema/runs/`. |
-| `sema debug <serve\|run\|replay>` | Localhost token-protected run-inspector web UI; `replay` verifies determinism against a recorded run. |
+| `sema circuit <run\|resume\|signal\|checkpoints\|fork\|list\|show\|cancel>` | Durable execution, signals, checkpoints, forks and recorded-run administration under `.sema/runs/`. |
+| `sema debug <serve\|run\|replay\|anchor\|lifecycle\|recover>` | Run inspection/replay and authenticated anchoring, retention and recovery. See the CLI reference for required run paths and key files. |
 | `sema assure <project> [--grade bronze\|silver\|gold]` | The verification engine: runs `test` blocks, fuzzes `ensure` properties for counterexamples, and (at `gold`) mutation-tests. |
 | `sema doc <project> [--out DIR] [--html] [--skills]` | Reflected documentation from signatures + docstrings. |
 | `sema repl [project]` | Interactive console. |
@@ -32,7 +34,10 @@ also accepts individual files.
 | `sema tokens <files…>` | Dump the lexer's token stream. |
 | `sema infer …` | Run a real local model (requires the `real-model` build). |
 | `sema add / remove / list` | Package management (PyPI and native Sema packages). |
-| `sema lsp` / `sema dap` | The language server and debug adapter for editors. |
+| `sema lsp` / `sema dap` | The language server and debug adapter for editors; `sema lsp index <project>` exposes the non-executing project graph. |
+| `sema lint <project> [--deny-warnings]` | Structural documentation and maintainability guidance; selected rules may be enforced by project policy. |
+| `sema vm coverage` | Reports which constructs execute on the bytecode VM or interpreter fallback. |
+| `sema lean manifest <canonical-toolchain-bin/lean>` | Describes the bounded external Lean toolchain; requires a real installed executable. |
 
 :::note[Tests and formatting]
 There is no separate `sema test` command — **authored tests run through
@@ -52,6 +57,8 @@ misplaced clause surfaces here rather than doing nothing at runtime), and
 **policy-example verification** (a policy whose declared `examples:` contradict its
 rules is an error). It does not execute your program.
 
+**Non-runnable foreign/configuration example.** Shell command recipe, not Sema source; run only after supplying the project paths, installed tools and external resources described in the surrounding instructions.
+
 ```bash
 sema check myproject
 sema check src/main.sema src/domain.sema   # or individual files
@@ -64,6 +71,8 @@ A clean run reports no diagnostics.
 Runs the project's `main()` on the tree-walking interpreter, the reference
 semantics.
 
+**Non-runnable foreign/configuration example.** Shell command recipe, not Sema source; run only after supplying the project paths, installed tools and external resources described in the surrounding instructions.
+
 ```bash
 sema run myproject
 ```
@@ -75,6 +84,8 @@ Two environment variables change its behavior:
   and to stderr (`[sema:warn] …`), and keeps going. On, each such degradation
   aborts loudly — use it when verifying, in tests, and in CI.
 
+  **Non-runnable foreign/configuration example.** Shell command recipe, not Sema source; run only after supplying the project paths, installed tools and external resources described in the surrounding instructions.
+
   ```bash
   SEMA_STRICT=1 sema run myproject
   ```
@@ -84,6 +95,8 @@ Two environment variables change its behavior:
   in its body is supported and otherwise falls back transparently to the
   tree-walker, and every value operation delegates to the same runtime helpers —
   so results are identical; it is a performance path, not a different language.
+
+  **Non-runnable foreign/configuration example.** Shell command recipe, not Sema source; run only after supplying the project paths, installed tools and external resources described in the surrounding instructions.
 
   ```bash
   SEMA_VM=1 sema run myproject
@@ -111,6 +124,8 @@ Grades set the depth, selected with `--grade` (default `silver`):
 - **silver** — tests plus fuzzed properties; requires explicit effect rows.
 - **gold** — adds the mutation-adequacy threshold.
 
+**Non-runnable foreign/configuration example.** Shell command recipe, not Sema source; run only after supplying the project paths, installed tools and external resources described in the surrounding instructions.
+
 ```bash
 sema assure myproject --grade silver
 sema assure myproject --grade gold
@@ -130,6 +145,8 @@ return types, effect rows, decorators, struct fields with their `sem`
 descriptors, enum variants); your docstring prose contributes Markdown, LaTeX
 (`$…$`), and `sema` code examples.
 
+**Non-runnable foreign/configuration example.** Shell command recipe, not Sema source; run only after supplying the project paths, installed tools and external resources described in the surrounding instructions.
+
 ```bash
 sema doc myproject                 # print reflected Markdown
 sema doc myproject --out docs/     # write to a directory
@@ -147,6 +164,8 @@ the models that read it.
 An interactive session for evaluating expressions and inspecting definitions.
 Passing a project directory loads its modules first.
 
+**Non-runnable foreign/configuration example.** Shell command recipe, not Sema source; run only after supplying the project paths, installed tools and external resources described in the surrounding instructions.
+
 ```bash
 sema repl                # a bare session
 sema repl myproject      # with the project's definitions in scope
@@ -157,6 +176,8 @@ sema repl myproject      # with the project's definitions in scope
 Low-level tools for understanding how Sema reads your source. `sema parse
 --ast` prints the parse tree; without `--ast` it reports parse success or errors.
 `sema tokens` dumps the lexer's token stream.
+
+**Non-runnable foreign/configuration example.** Shell command recipe, not Sema source; run only after supplying the project paths, installed tools and external resources described in the surrounding instructions.
 
 ```bash
 sema parse src/main.sema --ast
@@ -169,6 +190,8 @@ Runs a real local model directly (GGUF generation on GPU/CPU). It requires the
 `real-model` build (`cargo build --release --features real-model`); a default
 build prints how to enable it.
 
+**Non-runnable foreign/configuration example.** Shell command recipe, not Sema source; run only after supplying the project paths, installed tools and external resources described in the surrounding instructions.
+
 ```bash
 sema infer --gguf model.gguf --tokenizer tokenizer.json --prompt "Hello" --max 64
 ```
@@ -178,6 +201,8 @@ sema infer --gguf model.gguf --tokenizer tokenizer.json --prompt "Hello" --max 6
 `sema add` installs both PyPI packages (into `.sema/venv`) and native Sema
 packages (from a path or `git+<url>`), `sema remove` uninstalls, and `sema list`
 shows what is installed. See [Project Layout](/start/project-layout/) for details.
+
+**Non-runnable foreign/configuration example.** Shell command recipe, not Sema source; run only after supplying the project paths, installed tools and external resources described in the surrounding instructions.
 
 ```bash
 sema add numpy
@@ -192,6 +217,8 @@ sema remove numpy
   diagnostics, hovers, and completion.
 - **`sema dap`** runs the debug adapter over stdio, so any DAP-speaking editor can
   drive a Sema debug session.
+
+**Non-runnable foreign/configuration example.** Shell command recipe, not Sema source; run only after supplying the project paths, installed tools and external resources described in the surrounding instructions.
 
 ```bash
 sema lsp
@@ -209,4 +236,4 @@ properties.
 
 - [Verification](/neurosymbolic/verification/) — the full model behind `assure`:
   contracts, properties, mutation adequacy, and the guarantee lattice.
-- [CLI reference](/reference/cli/) — the generated, exhaustive command reference.
+- [CLI reference](/reference/cli/) — the maintained command reference.

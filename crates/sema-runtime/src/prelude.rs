@@ -38,21 +38,24 @@ fn sha256_value(value: &Value) -> Result<String, String> {
     let mut digest = Sha256::new();
     match value {
         Value::Str(text) if text.len() <= MAX_HASH_VALUE_BYTES => digest.update(text.as_bytes()),
+        Value::Bytes(bytes) if bytes.len() <= MAX_HASH_VALUE_BYTES => {
+            digest.update(bytes.as_slice())
+        }
         Value::List(values) if values.borrow().len() <= MAX_HASH_VALUE_BYTES => {
             for value in values.borrow().iter() {
                 let Value::Int(byte) = value else {
-                    return Err("crypto.sha256 expects str or list[int] bytes".into());
+                    return Err("crypto.sha256 expects str, bytes, or list[int] bytes".into());
                 };
                 digest.update([u8::try_from(*byte)
                     .map_err(|_| "crypto.sha256 byte values must be in 0..255")?]);
             }
         }
-        Value::Str(_) | Value::List(_) => {
+        Value::Str(_) | Value::Bytes(_) | Value::List(_) => {
             return Err(format!(
                 "crypto.sha256 input exceeds the {MAX_HASH_VALUE_BYTES}-byte limit"
             ))
         }
-        _ => return Err("crypto.sha256 expects str or list[int] bytes".into()),
+        _ => return Err("crypto.sha256 expects str, bytes, or list[int] bytes".into()),
     }
     Ok(format!("{:x}", digest.finalize()))
 }
@@ -326,7 +329,7 @@ pub(crate) const NAMESPACES: &[&str] = &[
 /// swapped in behind the name.
 pub const STDLIB_MODULES: &[&str] = &[
     "math", "lean", "smt", "cas", "latex", "io", "http", "stream", "skills", "mcp", "tools",
-    "python",
+    "python", "physics",
 ];
 
 pub fn is_stdlib_module(name: &str) -> bool {
@@ -344,6 +347,9 @@ pub(crate) const MATH_TENSOR_FORWARD_NAMES: &[&str] = &[
     "matmul", "zeros", "ones", "eye", "arange", "tensor", "dot", "mean", "sum",
 ];
 
+/// Native-kernel members of the `math.` namespace (§5.28 "Native kernels").
+pub(crate) const MATH_KERNEL_NAMES: &[&str] = &["kernel", "kernel_batch_f32"];
+
 /// `math.` namespace constants (§5.32), resolved at attribute time — reading
 /// `math.pi` yields the float directly, so constants never enter call dispatch.
 pub(crate) const MATH_CONSTANTS: &[(&str, f64)] = &[
@@ -355,7 +361,7 @@ pub(crate) const MATH_CONSTANTS: &[(&str, f64)] = &[
 ];
 
 /// Curated free builtins.
-const BUILTINS: &[&str] = &[
+pub(crate) const BUILTINS: &[&str] = &[
     "len",
     "abs",
     "divmod",
@@ -390,14 +396,9 @@ const BUILTINS: &[&str] = &[
     "interval",
     "real_ball",
     "Quantity",
-    "quantity",
-    "to_quantity",
-    "convert_unit",
-    "to_unit",
     "dimension",
     "dimension_check",
     "simplify_unit",
-    "equivalent_unit",
     "base_units",
     "derived_units",
     "unit_prefix",
@@ -494,6 +495,7 @@ const BUILTINS: &[&str] = &[
     "exists",
     "exists_unique",
     "list",
+    "bytes",
     "tensor",
     "matmul",
     "sparse",
@@ -555,7 +557,6 @@ const BUILTINS: &[&str] = &[
     "Err",
     "option",
     "flag",
-    "embed",
     "file_sha256",
     "json_read",
     "json_decode",
@@ -577,7 +578,6 @@ const BUILTINS: &[&str] = &[
     "checked",
     "conformal_martingale",
     "alert",
-    "flag",
     "quarantine",
     "publish",
     "replay",
@@ -597,6 +597,14 @@ pub(crate) fn is_builtin(name: &str) -> bool {
 
 pub fn is_prelude_name(name: &str) -> bool {
     name == "None" || NAMESPACES.contains(&name) || BUILTINS.contains(&name)
+}
+
+/// Every name `is_prelude_name` accepts — the candidate list for "did you
+/// mean" hints on an undefined name.
+pub(crate) fn prelude_names() -> impl Iterator<Item = &'static str> {
+    std::iter::once("None")
+        .chain(NAMESPACES.iter().copied())
+        .chain(BUILTINS.iter().copied())
 }
 
 pub fn prelude_value(name: &str) -> Value {
@@ -619,6 +627,19 @@ pub fn call_builtin(
 ) -> ExecResult<Value> {
     if let Some((ns, op)) = name.split_once('.') {
         return call_namespaced(interp, ctx, ns, op, args, kwargs, span);
+    }
+    let signature = crate::native_registry::builtin_member(name).or_else(|| {
+        (name.starts_with("signal[") && name.ends_with(']'))
+            .then(|| crate::native_registry::builtin_member("signal"))
+            .flatten()
+    });
+    let Some(signature) = signature else {
+        return interp.err_at(ctx, span, "NameError", &format!("unknown builtin '{name}'"));
+    };
+    if let Err(message) =
+        signature.validate_arguments(args.len(), kwargs.iter().map(|(name, _)| name.as_str()))
+    {
+        return interp.err_at(ctx, span, "TypeError", &message);
     }
     // Same authority as the namespaced path: one table, one entry point.
     let demand =
@@ -719,6 +740,7 @@ pub fn call_builtin(
             | Some(Value::Str(_))
             | Some(Value::FiniteSet(_))
             | Some(Value::Embedding(_)) => Ok(Value::Int(seq_len(args.first()) as i64)),
+            Some(Value::Bytes(b)) => Ok(Value::Int(b.len() as i64)),
             Some(other) => interp.err_at(
                 ctx,
                 span,
@@ -949,7 +971,7 @@ pub fn call_builtin(
                 Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
             }
         }
-        constructor @ ("Quantity" | "quantity" | "to_quantity") => {
+        constructor @ "Quantity" => {
             if !kwargs.is_empty() || args.len() != 2 {
                 return interp.err_at(
                     ctx,
@@ -979,28 +1001,6 @@ pub fn call_builtin(
                 Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
             }
         }
-        converter @ ("convert_unit" | "to_unit") => {
-            if !kwargs.is_empty() || args.len() != 2 {
-                return interp.err_at(
-                    ctx,
-                    span,
-                    "TypeError",
-                    &format!("{converter} expects a quantity and unit name"),
-                );
-            }
-            let Value::Str(unit) = &args[1] else {
-                return interp.err_at(
-                    ctx,
-                    span,
-                    "TypeError",
-                    &format!("{converter} unit must be a string"),
-                );
-            };
-            match crate::domains::convert_quantity(&args[0], unit) {
-                Ok(value) => Ok(value),
-                Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
-            }
-        }
         inspector @ ("dimension" | "simplify_unit") => {
             if !kwargs.is_empty() || args.len() != 1 {
                 return interp.err_at(
@@ -1020,7 +1020,7 @@ pub fn call_builtin(
                 Err(error) => interp.err_at(ctx, span, error.kind, &error.message),
             }
         }
-        comparator @ ("dimension_check" | "equivalent_unit") => {
+        comparator @ "dimension_check" => {
             if !kwargs.is_empty() || args.len() != 2 {
                 return interp.err_at(
                     ctx,
@@ -1405,23 +1405,54 @@ pub fn call_builtin(
         "floor" => call_integer_round(interp, ctx, "floor", &args, kwargs.len(), span),
         "ceil" => call_integer_round(interp, ctx, "ceil", &args, kwargs.len(), span),
         "sorted" => {
-            let mut items = as_list(args.first());
-            match classify_order(&items) {
-                Ok(OrdKind::Text) => items.sort_by(|a, b| str_ref(a).cmp(&str_ref(b))),
-                Ok(OrdKind::Bool) => items.sort_by_key(Value::truthy),
-                Ok(_) => {
-                    items.sort_by(|a, b| a.numeric_cmp(b).unwrap_or(std::cmp::Ordering::Equal))
-                }
-                Err((x, y)) => {
-                    return interp.err_at(
-                        ctx,
-                        span,
-                        "TypeError",
-                        &format!("'<' not supported between instances of '{x}' and '{y}'"),
-                    )
+            if args.len() != 1 {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    "sorted() expects exactly one positional argument (the iterable)",
+                );
+            }
+            let mut key_fn = None;
+            let mut reverse = false;
+            for (name, value) in &kwargs {
+                match (name.as_str(), value) {
+                    ("key", Value::None) => key_fn = None,
+                    ("key", f) => key_fn = Some(f.clone()),
+                    ("reverse", Value::Bool(flag)) => reverse = *flag,
+                    ("reverse", other) => {
+                        return interp.err_at(
+                            ctx,
+                            span,
+                            "TypeError",
+                            &format!("sorted() reverse= must be a bool, got {}", other.type_name()),
+                        )
+                    }
+                    (other, _) => {
+                        return interp.err_at(
+                            ctx,
+                            span,
+                            "TypeError",
+                            &format!("sorted() got an unexpected keyword argument `{other}` (accepted: key, reverse)"),
+                        )
+                    }
                 }
             }
-            Ok(Value::list(items))
+            let items = as_list(args.first());
+            let keys = match &key_fn {
+                Some(f) => {
+                    let mut keys = Vec::with_capacity(items.len());
+                    for item in &items {
+                        keys.push(interp.call_value(ctx, f, vec![item.clone()], Vec::new(), span)?);
+                    }
+                    keys
+                }
+                None => items.clone(),
+            };
+            match sort_order(&keys, reverse) {
+                Ok(order) => Ok(Value::list(order.into_iter().map(|i| items[i].clone()).collect())),
+                Err((kind, message)) => interp.err_at(ctx, span, &kind, &message),
+            }
         }
         "sort_by_score_desc" => {
             // Descending by `.score`, stable tie-break on ascending `.id` — a
@@ -1472,10 +1503,10 @@ pub fn call_builtin(
             Ok(Value::list(out))
         }
         "tokens" => {
-            // Token *count* (matches the `.tokens` attribute and `tokens(x) <= N`
-            // budget checks across the corpus), a ~4-chars-per-token estimate.
+            // Token count in the one unit every meter and budget uses (§5.54):
+            // the loaded model's tokenizer, else ceil(bytes / 4).
             let s = args.first().map(Value::text).unwrap_or_default();
-            Ok(Value::Int((s.len() as i64) / 4 + 1))
+            Ok(Value::Int(interp.count_tokens(&s)))
         }
         "enumerate" => {
             let items = as_list(args.first());
@@ -1899,11 +1930,6 @@ pub fn call_builtin(
             let out = interp.agent_generate_observed(ctx, span, &prompt, max, || {
                 deterministic_completion(&prompt)
             })?;
-            // A `with budget(...)` scope that this call pushed over its cap fails
-            // loudly (§3.6) rather than silently overspending.
-            if let Some(reason) = interp.budget_exceeded() {
-                return interp.err_at(ctx, span, "BudgetExceeded", &reason);
-            }
             Ok(Value::str(out))
         }
         // Batched generation (§5.50): one warm local instance + concurrent remote
@@ -1919,8 +1945,8 @@ pub fn call_builtin(
             }
             let max = model_max_tokens(interp, ctx, span, args.get(1), 128)?;
             let outs = interp.generate_batch(ctx, span, &prompts, max)?;
-            if let Some(reason) = interp.budget_exceeded() {
-                return interp.err_at(ctx, span, "BudgetExceeded", &reason);
+            if let Some(breach) = interp.budget_overrun() {
+                return Err(interp.breach_at(ctx, span, &breach));
             }
             Ok(Value::list(outs.into_iter().map(Value::str).collect()))
         }
@@ -1928,15 +1954,25 @@ pub fn call_builtin(
             use std::io::Write;
             let prompt = args.first().map(Value::text).unwrap_or_default();
             validate_model_prompt(interp, ctx, span, &prompt)?;
-            let max = model_max_tokens(interp, ctx, span, args.get(1), 128)?;
+            let requested = model_max_tokens(interp, ctx, span, args.get(1), 128)?;
             authorize_configured_model(interp, ctx, span, "generate", "generate")?;
+            let max = interp
+                .preflight_model_call(&prompt, requested)
+                .map_err(|breach| interp.breach_at(ctx, span, &breach))?;
             let mut chunks: Vec<Value> = Vec::new();
             let debug = interp.debug_protocol_active();
             let mut streamed = String::new();
             let generated = interp.agent_generate_stream(
                 &prompt,
                 max,
-                || deterministic_completion(&prompt),
+                || {
+                    let text = deterministic_completion(&prompt);
+                    if max < requested {
+                        crate::budget::truncate_to_tokens(text, max)
+                    } else {
+                        text
+                    }
+                },
                 |piece| {
                     if debug {
                         streamed.push_str(piece);
@@ -1949,6 +1985,9 @@ pub fn call_builtin(
             );
             if let Err(error) = generated {
                 return interp.model_err_at(ctx, span, &error);
+            }
+            if let Some(breach) = interp.budget_overrun() {
+                return Err(interp.breach_at(ctx, span, &breach));
             }
             if debug {
                 streamed.push('\n');
@@ -2033,6 +2072,23 @@ pub fn call_builtin(
             Ok(Value::None)
         }
         "list" => Ok(Value::list(as_list(args.first()))),
+        "bytes" => {
+            if args.len() > 1 || !kwargs.is_empty() {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    "bytes takes at most one argument: bytes or a list of ints in 0..=255",
+                );
+            }
+            match args.first() {
+                None => Ok(Value::Bytes(Rc::new(Vec::new()))),
+                Some(value) => match crate::byteseq::from_value(value, "bytes()") {
+                    Ok(bytes) => Ok(Value::Bytes(bytes)),
+                    Err((kind, message)) => interp.err_at(ctx, span, kind, &message),
+                },
+            }
+        }
         "FiniteSet" => {
             if !kwargs.is_empty() {
                 return interp.err_at(
@@ -2379,6 +2435,19 @@ pub(crate) fn call_namespaced(
     kwargs: Vec<(String, Value)>,
     span: Span,
 ) -> ExecResult<Value> {
+    let Some(signature) = crate::native_registry::namespace_member(ns, op) else {
+        let message = if ns == "math" {
+            format!("unknown math.{op}")
+        } else {
+            format!("unknown operation '{ns}.{op}' — not a recognized {ns} operation")
+        };
+        return interp.err_at(ctx, span, "NameError", &message);
+    };
+    if let Err(message) =
+        signature.validate_arguments(args.len(), kwargs.iter().map(|(name, _)| name.as_str()))
+    {
+        return interp.err_at(ctx, span, "TypeError", &message);
+    }
     // SQL and subprocess boundaries classify concrete resources themselves;
     // checking only the API verb here would discard scoped authority.
     let precise_resource_gate = ns == "db" || ns == "proc" || ns == "code" && op == "exec";
@@ -2461,9 +2530,14 @@ pub(crate) fn call_namespaced(
                 if !interp.dbg_output("stdout", &format!("{text}\n")) {
                     println!("{text}");
                 }
-                interp
-                    .journal
-                    .record("log", &[("level", level.to_string()), ("msg", msg)]);
+                interp.journal.record(
+                    "log",
+                    &[
+                        ("level", level.to_string()),
+                        ("msg", msg),
+                        ("fields", fields),
+                    ],
+                );
                 Ok(Value::None)
             }
             // Real path algebra, filesystem, environment, memory, process, network,
@@ -2476,6 +2550,8 @@ pub(crate) fn call_namespaced(
             ("smt", op) => interp.smt_op(ctx, op, args, kwargs, span),
             ("cas", op) => interp.cas_op(ctx, op, args, kwargs, span),
             ("latex", op) => interp.latex_op(ctx, op, args, kwargs, span),
+            // Native physics engines (docs/PHYSICS.md, D160).
+            ("physics", op) => interp.physics_op(ctx, op, args, kwargs, span),
             ("proc", op) => interp.proc_op(ctx, op, args, span),
             ("code", op) => interp.code_op(ctx, op, args, span),
             ("ui", op) => interp.ui_op(ctx, op, args, span),
@@ -2507,15 +2583,40 @@ pub(crate) fn call_namespaced(
                         .find(|(k, _)| k == name)
                         .map(|(_, v)| v.clone())
                 };
-                let query = args
-                    .get(1)
-                    .cloned()
-                    .or_else(|| kw("by"))
-                    .or_else(|| kw("criteria"))
-                    .or_else(|| kw("instruction"))
-                    .or_else(|| kw("pattern"))
-                    .or_else(|| kw("question"))
-                    .unwrap_or(Value::str(""));
+                if matches!(op, "cluster" | "dedup") {
+                    if args
+                        .get(1)
+                        .or_else(|| {
+                            kwargs
+                                .iter()
+                                .find(|(name, _)| name == "threshold")
+                                .map(|(_, value)| value)
+                        })
+                        .is_some_and(|value| value.as_f64().is_none())
+                    {
+                        return interp.err_at(
+                            ctx,
+                            span,
+                            "TypeError",
+                            "semantic similarity threshold must be numeric",
+                        );
+                    }
+                }
+                let instruction = || {
+                    kw("by")
+                        .or_else(|| kw("criteria"))
+                        .or_else(|| kw("instruction"))
+                        .or_else(|| kw("pattern"))
+                        .or_else(|| kw("question"))
+                };
+                let query = match op {
+                    "choose" | "classify" => instruction(),
+                    "filter" | "rank" | "map" | "extract" | "summarize" | "query" | "select" => {
+                        args.get(1).cloned().or_else(instruction)
+                    }
+                    _ => None,
+                }
+                .unwrap_or_else(|| Value::str(""));
                 let (canon, extra): (&str, Vec<Value>) = match op {
                     "filter" => ("filter", Vec::new()),
                     "rank" => ("rank", Vec::new()),
@@ -2568,6 +2669,10 @@ pub(crate) fn call_namespaced(
                 };
                 interp.semantic_op(ctx, canon, subject, query, extra, span)
             }
+            ("math", "kernel") => interp.math_kernel(ctx, &args, kwargs.len(), span),
+            ("math", "kernel_batch_f32") => {
+                interp.math_kernel_batch_f32(ctx, &args, kwargs.len(), span)
+            }
             // Rust std math, elementwise over scalars and tensors (§5.32).
             ("math", func) => {
                 let scientific = math_fn(func).is_some()
@@ -2581,6 +2686,12 @@ pub(crate) fn call_namespaced(
                         "TypeError",
                         &format!("math.{func} does not accept keyword arguments"),
                     );
+                }
+                if math_rejects_quantity(func, args.len()) {
+                    if let Some(quantity) = args.iter().find(|value| is_quantity(value)) {
+                        let error = crate::domains::quantity_math_error(func, quantity);
+                        return interp.err_at(ctx, span, error.kind, &error.message);
+                    }
                 }
                 if is_integer_math_fn(func) {
                     return call_integer_math(interp, ctx, func, &args, span);
@@ -2789,8 +2900,16 @@ pub(crate) fn call_namespaced(
                         )
                     }
                 };
-                eprintln!("[sema] http.serve listening on http://{host}:{port}");
+                // `bind` has already put the socket in the listening state, so a
+                // client that connects once it sees this line is queued, never
+                // refused. Report the bound address (port 0 picks a free port),
+                // after flushing the program's own output so lines stay ordered.
+                let bound = listener
+                    .local_addr()
+                    .map_or_else(|_| format!("{host}:{port}"), |a| a.to_string());
                 use std::io::Write as _;
+                let _ = std::io::stdout().flush();
+                eprintln!("[sema] http.serve listening on http://{bound}");
                 for stream in listener.incoming() {
                     let Ok(mut stream) = stream else { continue };
                     if stream
@@ -2815,70 +2934,93 @@ pub(crate) fn call_namespaced(
                     map.insert("body".into(), Value::str(body));
                     map.insert("headers".into(), Value::dict(headers));
                     let req = Value::dict(map);
-                    let (status, content_type, extra_headers, resp_body) =
-                        match interp.call_value(ctx, &handler, vec![req], Vec::new(), span) {
-                            Ok(Value::Dict(d)) => {
-                                let d = d.borrow();
-                                // A `status` that is not a number is a handler
-                                // bug. Defaulting it to 200 shipped an error body
-                                // under a success code, so a monitored service
-                                // looked healthy while every response was wrong.
-                                let status = match d.get("status") {
-                                    None => 200,
-                                    Some(v) => match v.as_f64() {
-                                        // Integral and in range, or it is a bug:
-                                        // 200.9 truncating to 200 would let a
-                                        // computed status quietly land on success.
-                                        Some(x) if (100.0..=599.0).contains(&x) && x.fract() == 0.0 => {
-                                            x as u16
-                                        }
-                                        _ => {
-                                            eprintln!(
+                    let (status, content_type, extra_headers, resp_body) = match interp.call_value(
+                        ctx,
+                        &handler,
+                        vec![req],
+                        Vec::new(),
+                        span,
+                    ) {
+                        Ok(Value::Dict(d)) => {
+                            let d = d.borrow();
+                            // A `status` that is not a number is a handler
+                            // bug. Defaulting it to 200 shipped an error body
+                            // under a success code, so a monitored service
+                            // looked healthy while every response was wrong.
+                            let status = match d.get("status") {
+                                None => 200,
+                                Some(v) => match v.as_f64() {
+                                    // Integral and in range, or it is a bug:
+                                    // 200.9 truncating to 200 would let a
+                                    // computed status quietly land on success.
+                                    Some(x) if (100.0..=599.0).contains(&x) && x.fract() == 0.0 => {
+                                        x as u16
+                                    }
+                                    _ => {
+                                        eprintln!(
                                                 "[sema] http handler returned a non-status `status`: {}",
                                                 v.text()
                                             );
-                                            500
-                                        }
-                                    },
-                                };
-                                let content_type = d
-                                    .get("content_type")
-                                    .map(Value::text)
-                                    .unwrap_or_else(|| "application/json".to_string());
-                                // A handler returns text in `body`, or bytes as
-                                // base64 in `body_b64` for a PDF or an image,
-                                // which cannot survive a UTF-8 string.
-                                let mut status = status;
-                                let rb = match d.get("body_b64").map(Value::text) {
-                                    Some(b64) if !b64.is_empty() => {
-                                        match base64::engine::general_purpose::STANDARD
-                                            .decode(b64.trim())
-                                        {
-                                            Ok(bytes) => bytes,
-                                            Err(_) => {
-                                                // An undecodable body used to ship
-                                                // as a zero-byte 200 under the
-                                                // handler's content type: a client
-                                                // downloading a PDF got an empty
-                                                // file and a success code.
-                                                eprintln!(
-                                                    "[sema] handler returned an invalid base64 body"
-                                                );
-                                                status = 500;
-                                                b"{\"error\":\"invalid response body\"}".to_vec()
-                                            }
+                                        500
+                                    }
+                                },
+                            };
+                            // A `bytes` body (a physics frame, an image)
+                            // ships as-is and defaults to octet-stream.
+                            let bytes_body = match d.get("body") {
+                                Some(Value::Bytes(b)) => Some(Rc::clone(b)),
+                                _ => None,
+                            };
+                            let content_type = d
+                                .get("content_type")
+                                .map(Value::text)
+                                .filter(|t| !t.is_empty() || bytes_body.is_none())
+                                .unwrap_or_else(|| {
+                                    if bytes_body.is_some() {
+                                        "application/octet-stream".to_string()
+                                    } else {
+                                        "application/json".to_string()
+                                    }
+                                });
+                            // A handler returns text or `bytes` in `body`, or
+                            // bytes as base64 in `body_b64` (the older form)
+                            // for a PDF or an image, which cannot survive a
+                            // UTF-8 string.
+                            let mut status = status;
+                            let rb = match d.get("body_b64").map(Value::text) {
+                                Some(b64) if !b64.is_empty() => {
+                                    match base64::engine::general_purpose::STANDARD
+                                        .decode(b64.trim())
+                                    {
+                                        Ok(bytes) => bytes,
+                                        Err(_) => {
+                                            // An undecodable body used to ship
+                                            // as a zero-byte 200 under the
+                                            // handler's content type: a client
+                                            // downloading a PDF got an empty
+                                            // file and a success code.
+                                            eprintln!(
+                                                "[sema] handler returned an invalid base64 body"
+                                            );
+                                            status = 500;
+                                            b"{\"error\":\"invalid response body\"}".to_vec()
                                         }
                                     }
-                                    _ => d
+                                }
+                                _ => match &bytes_body {
+                                    Some(b) => b.to_vec(),
+                                    None => d
                                         .get("body")
                                         .map(Value::text)
                                         .unwrap_or_default()
                                         .into_bytes(),
-                                };
-                                let mut hs: Vec<(String, String)> = Vec::new();
-                                if let Some(Value::Dict(h)) = d.get("headers") {
-                                    let header_map = h.borrow();
-                                    let headers = match header_map.string_entries() {
+                                },
+                            };
+                            let mut hs: Vec<(String, String)> = Vec::new();
+                            if let Some(Value::Dict(h)) = d.get("headers") {
+                                let header_map = h.borrow();
+                                let headers =
+                                    match header_map.string_entries() {
                                         Ok(headers) => headers,
                                         Err(_) => return interp.err_at(
                                             ctx,
@@ -2887,41 +3029,48 @@ pub(crate) fn call_namespaced(
                                             "HTTP response headers require string dictionary keys",
                                         ),
                                     };
-                                    for (k, v) in headers {
-                                        hs.push((k.to_string(), v.text()));
-                                    }
+                                for (k, v) in headers {
+                                    hs.push((k.to_string(), v.text()));
                                 }
-                                (status, content_type, hs, rb)
                             }
-                            // A handler must return a response dict. Anything
-                            // else was stringified and shipped as a 200, so a
-                            // handler that fell off the end returned "None" with
-                            // a success code and a JSON content type.
-                            Ok(v) => {
-                                eprintln!(
-                                    "[sema] http handler returned {} instead of a response dict",
-                                    v.type_name()
-                                );
-                                (
-                                    500u16,
-                                    "application/json".to_string(),
-                                    Vec::new(),
-                                    b"{\"error\":\"handler returned a non-response value\"}".to_vec(),
-                                )
-                            }
-                            // A handler that raises used to produce a bare 500
-                            // with nothing written anywhere, which makes a live
-                            // service undebuggable. Name it on the way out.
-                            Err(err) => {
-                                eprintln!("[sema] http handler failed: {err:?}");
-                                (
-                                    500u16,
-                                    "application/json".to_string(),
-                                    Vec::new(),
-                                    b"{\"error\":\"handler failed\"}".to_vec(),
-                                )
-                            }
-                        };
+                            (status, content_type, hs, rb)
+                        }
+                        // A bare `bytes` value is a 200 binary response.
+                        Ok(Value::Bytes(b)) => (
+                            200u16,
+                            "application/octet-stream".to_string(),
+                            Vec::new(),
+                            b.to_vec(),
+                        ),
+                        // A handler must return a response dict. Anything
+                        // else was stringified and shipped as a 200, so a
+                        // handler that fell off the end returned "None" with
+                        // a success code and a JSON content type.
+                        Ok(v) => {
+                            eprintln!(
+                                "[sema] http handler returned {} instead of a response dict",
+                                v.type_name()
+                            );
+                            (
+                                500u16,
+                                "application/json".to_string(),
+                                Vec::new(),
+                                b"{\"error\":\"handler returned a non-response value\"}".to_vec(),
+                            )
+                        }
+                        // A handler that raises used to produce a bare 500
+                        // with nothing written anywhere, which makes a live
+                        // service undebuggable. Name it on the way out.
+                        Err(err) => {
+                            eprintln!("[sema] http handler failed: {err:?}");
+                            (
+                                500u16,
+                                "application/json".to_string(),
+                                Vec::new(),
+                                b"{\"error\":\"handler failed\"}".to_vec(),
+                            )
+                        }
+                    };
                     let resp = match build_http_response(
                         status,
                         &content_type,
@@ -3031,8 +3180,9 @@ pub(crate) fn call_namespaced(
                 }
             }
             // `clock.now` is the deterministic epoch (hermetic runs + VM parity);
-            // `clock.wall_*`/`clock.mono_ms` read the real wall clock (§3.6).
-            ("clock", op) => interp.clock_op(ctx, op, span),
+            // `clock.wall_*`/`clock.mono_ms` read the real wall clock (§3.6);
+            // `clock.sleep(duration)` blocks on it.
+            ("clock", op) => interp.clock_op(ctx, op, &args, span),
             ("csv", "read_rows") => {
                 let rel = args.first().map(Value::text).unwrap_or_default();
                 let path = match interp.project_path(&rel) {
@@ -3197,20 +3347,19 @@ pub(crate) fn call_namespaced(
             // hooks, `config.*` reload/watch, and `package.*`. Their real ops are the
             // recorded crossing; an unrecognized op is still a typo and errors (§3.6).
             ("observe" | "simulation" | "event" | "config" | "package", _) => {
-                if !effect_op_known(ns, op) {
-                    return interp.err_at(
-                        ctx,
-                        span,
-                        "NameError",
-                        &format!("unknown operation '{ns}.{op}' — not a recognized {ns} operation"),
-                    );
-                }
                 if ns == "observe" && op == "record" {
                     interp.journal.record_observe_boundary();
                 } else {
                     interp
                         .journal
                         .record("effect", &[("op", format!("{ns}.{op}"))]);
+                }
+                if !args.is_empty() {
+                    let details = args.iter().map(Value::repr).collect::<Vec<_>>().join(", ");
+                    interp.journal.record(
+                        "effect.payload",
+                        &[("op", format!("{ns}.{op}")), ("arguments", details)],
+                    );
                 }
                 Ok(Value::None)
             }
@@ -3666,7 +3815,37 @@ pub(crate) fn authorize_configured_model(
                 ),
             );
         }
-        interp.check_effect_op(ctx, span, "model.load")?;
+        let requested = interp
+            .config
+            .values
+            .get("models.bundle")
+            .or_else(|| interp.config.values.get("models.generate"))
+            .cloned()
+            .ok_or_else(|| {
+                crate::errors::Flow::Error(crate::errors::RtError::new(
+                    "ModelConfigError",
+                    "configured generation request has no artifact path",
+                ))
+            })?;
+        let mut normalized = std::path::PathBuf::new();
+        for component in std::path::Path::new(&requested).components() {
+            match component {
+                std::path::Component::Normal(part) => normalized.push(part),
+                std::path::Component::CurDir => {}
+                _ => {
+                    return interp.err_at(
+                        ctx,
+                        span,
+                        "ModelConfigError",
+                        "model.load scope must be a confined project-relative artifact request",
+                    )
+                }
+            }
+        }
+        let scope = normalized.to_string_lossy();
+        // Scope denotes the configured, verified bundle manifest (including its
+        // confined digest-bound dependencies), or the legacy GGUF request.
+        interp.check_effect_op_scoped_resource(ctx, span, "model.load", &scope, &scope)?;
     }
     Ok(())
 }
@@ -3766,58 +3945,6 @@ fn model_max_tokens(
         );
     }
     Ok(parsed)
-}
-
-/// Whether `op` is a recognized operation on the journaled effect namespace
-/// `ns` (§3.6). Effect *rows* are open (you may declare any capability), but a
-/// *call* to an operation must name a real one — this catches typos that would
-/// otherwise silently journal an effect and return `None`.
-///
-/// Only the namespaces whose crossing IS the journal entry reach here; every
-/// other namespace (`fs`, `net`, `proc`, `code`, `memory`, `env`, `ui`, …) is
-/// dispatched earlier to its real implementation in `crate::native_ops`, which
-/// rejects an unknown op itself. Listing those here again only invited drift.
-fn effect_op_known(ns: &str, op: &str) -> bool {
-    let ops: &[&str] = match ns {
-        "observe" => &[
-            "record",
-            "export",
-            "emit",
-            "metric",
-            "gauge",
-            "counter",
-            "histogram",
-            "span",
-            "trace",
-            "log",
-            "event",
-            "flush",
-        ],
-        "simulation" => &["transition", "replay", "branch", "shrink"],
-        "event" => &["emit", "subscribe", "publish", "dispatch", "send"],
-        "config" => &[
-            "get",
-            "model",
-            "temperature",
-            "reload",
-            "watch",
-            "set",
-            "has",
-            "all",
-        ],
-        "package" => &[
-            "install",
-            "remove",
-            "uninstall",
-            "list",
-            "add",
-            "update",
-            "upgrade",
-            "search",
-        ],
-        _ => return true, // unknown namespace: leave to the generic effect boundary
-    };
-    ops.contains(&op)
 }
 
 fn read_csv(
@@ -4570,12 +4697,56 @@ fn sum_builtin(
         Ok(values) => values,
         Err(error) => return interp.err_at(ctx, span, "TypeError", &error),
     };
-    let start = args
+    let explicit_start = args
         .get(1)
         .cloned()
-        .or_else(|| kwargs.first().map(|(_, value)| value.clone()))
-        .unwrap_or(Value::Int(0));
-    sum_numeric(interp, ctx, &items, start, span)
+        .or_else(|| kwargs.first().map(|(_, value)| value.clone()));
+    if items.iter().chain(explicit_start.as_ref()).any(is_quantity) {
+        return sum_quantities(interp, ctx, &items, explicit_start, span);
+    }
+    sum_numeric(
+        interp,
+        ctx,
+        &items,
+        explicit_start.unwrap_or(Value::Int(0)),
+        span,
+    )
+}
+
+fn is_quantity(value: &Value) -> bool {
+    crate::domains::as_quantity_val(value).is_some()
+}
+
+/// `sum` over quantities (§5.55): dimension-checked `+` from the first item
+/// (or an explicit quantity `start`), so `sum([1s, 250ms])` is `1.25 s` and a
+/// mixed-dimension list is a `DimensionError`.
+fn sum_quantities(
+    interp: &mut Interp,
+    ctx: &Ctx,
+    items: &[Value],
+    start: Option<Value>,
+    span: Span,
+) -> ExecResult<Value> {
+    let mut values = start.iter().chain(items);
+    let Some(first) = values.next() else {
+        return Ok(Value::Int(0));
+    };
+    let mut total = first.clone();
+    for value in values {
+        total = match crate::domains::binary(BinOp::Add, &total, value) {
+            Some(Ok(sum)) => sum,
+            Some(Err(error)) => return interp.err_at(ctx, span, error.kind, &error.message),
+            None => {
+                return interp.err_at(
+                    ctx,
+                    span,
+                    "DimensionError",
+                    "sum cannot mix quantities with plain numbers",
+                )
+            }
+        };
+    }
+    Ok(total)
 }
 
 fn sum_numeric(
@@ -4709,6 +4880,15 @@ fn mean_builtin(
     };
     if items.is_empty() {
         return interp.err_at(ctx, span, "DomainError", "mean of an empty iterable");
+    }
+    if items.iter().any(is_quantity) {
+        let total = sum_quantities(interp, ctx, &items, None, span)?;
+        let count = Value::Int(i64::try_from(items.len()).unwrap_or(i64::MAX));
+        return match crate::domains::binary(BinOp::Div, &total, &count) {
+            Some(Ok(mean)) => Ok(mean),
+            Some(Err(error)) => interp.err_at(ctx, span, error.kind, &error.message),
+            None => interp.err_at(ctx, span, "TypeError", "mean expects numbers"),
+        };
     }
     match sum_numeric(interp, ctx, &items, Value::Int(0), span)? {
         Value::Int(value) => Value::rational(BigInt::from(value), BigInt::from(items.len()))
@@ -5836,6 +6016,17 @@ pub(crate) const UNARY_MATH_KERNELS: &[(&str, fn(f64) -> f64)] = &[
     ("lgamma", libm::lgamma),
 ];
 
+/// Whether `math.<func>` with `argc` arguments rejects a quantity argument
+/// with the shared DimensionError (D155): every scientific member except the
+/// one-argument kernels, which `domains::math_unary` handles (`sqrt` halves
+/// exponents; the rest need a dimensionless value). The checker reuses it.
+pub(crate) fn math_rejects_quantity(func: &str, argc: usize) -> bool {
+    let integer = is_integer_math_fn(func) || is_integer_round_fn(func);
+    let scientific = integer || math_fn(func).is_some() || math_binary_fn(func).is_some();
+    let unary = math_fn(func).is_some() && argc == 1 && !integer;
+    scientific && !unary
+}
+
 /// Rust std elementwise math functions by name.
 fn math_fn(name: &str) -> Option<fn(f64) -> f64> {
     UNARY_MATH_KERNELS
@@ -6388,6 +6579,7 @@ fn as_list(v: Option<&Value>) -> Vec<Value> {
     match v {
         Some(Value::List(l)) => l.borrow().clone(),
         Some(Value::Tuple(t)) => t.to_vec(),
+        Some(Value::Bytes(b)) => b.iter().map(|byte| Value::Int(i64::from(*byte))).collect(),
         Some(Value::Tensor(t)) => t.flat_values(),
         Some(Value::FiniteSet(set)) => set.values().cloned().collect(),
         Some(other) => vec![other.clone()],
@@ -6402,6 +6594,48 @@ enum OrdKind {
     Numeric,
     Bool,
     Text,
+}
+
+/// The stable permutation that orders `keys` (ascending, or descending with
+/// `reverse` while keeping equal keys in input order, as Python does), or a
+/// typed error for keys that do not order against each other. Quantities
+/// order by SI value within one dimension (§5.55).
+fn sort_order(keys: &[Value], reverse: bool) -> Result<Vec<usize>, (String, String)> {
+    use std::cmp::Ordering;
+    let compare: Box<dyn Fn(&Value, &Value) -> Ordering> =
+        if let Some(first) = keys.iter().find(|value| is_quantity(value)) {
+            for key in keys {
+                if let Some(Err(error)) = crate::domains::compare(key, first) {
+                    return Err((error.kind.to_string(), error.message));
+                }
+            }
+            Box::new(|a, b| match crate::domains::compare(a, b) {
+                Some(Ok(ordering)) => ordering,
+                _ => Ordering::Equal,
+            })
+        } else {
+            match classify_order(keys) {
+                Ok(OrdKind::Text) => Box::new(|a, b| str_ref(a).cmp(&str_ref(b))),
+                Ok(OrdKind::Bool) => Box::new(|a, b| a.truthy().cmp(&b.truthy())),
+                Ok(_) => Box::new(|a, b| a.numeric_cmp(b).unwrap_or(Ordering::Equal)),
+                Err((x, y)) => {
+                    return Err((
+                        "TypeError".into(),
+                        format!("'<' not supported between instances of '{x}' and '{y}'"),
+                    ))
+                }
+            }
+        };
+    let mut order: Vec<usize> = (0..keys.len()).collect();
+    order.sort_by(|&i, &j| {
+        let ordering = compare(&keys[i], &keys[j]);
+        if reverse {
+            ordering.reverse()
+        } else {
+            ordering
+        }
+    });
+    Ok(order)
 }
 
 /// Classify a sequence's element kind, or report the first incomparable pair —
@@ -6483,6 +6717,37 @@ fn min_max(
     } else {
         args.to_vec()
     };
+    // Quantities order by SI value within one dimension (§5.55).
+    if items.iter().any(is_quantity) {
+        let mut best = items[0].clone();
+        for item in &items[1..] {
+            match crate::domains::compare(item, &best) {
+                Some(Ok(ordering)) => {
+                    if (want_max && ordering.is_gt()) || (!want_max && ordering.is_lt()) {
+                        best = item.clone();
+                    }
+                }
+                Some(Err(error)) => return interp.err_at(ctx, span, error.kind, &error.message),
+                None => {
+                    // Neither operand is a quantity: compare against a quantity
+                    // of the sequence for the shared mixed-operand error.
+                    let quantity = items
+                        .iter()
+                        .find(|value| is_quantity(value))
+                        .unwrap_or(item);
+                    let error = match crate::domains::compare(item, quantity) {
+                        Some(Err(error)) => error,
+                        _ => crate::domains::DomainOpError::new(
+                            "TypeError",
+                            format!("cannot compare a quantity with {}", item.type_name()),
+                        ),
+                    };
+                    return interp.err_at(ctx, span, error.kind, &error.message);
+                }
+            }
+        }
+        return Ok(best);
+    }
     match classify_order(&items) {
         Ok(OrdKind::Empty) => interp.err_at(
             ctx,
@@ -6714,7 +6979,9 @@ mod http_security_tests {
     fn binary_bodies_survive_framing_intact() {
         // A PDF header is not valid UTF-8, so it can only round-trip if the body
         // is carried as bytes all the way to the socket.
-        let body: Vec<u8> = vec![0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37, 0x0a, 0x80, 0xff];
+        let body: Vec<u8> = vec![
+            0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37, 0x0a, 0x80, 0xff,
+        ];
         let out = build_http_response(200, "application/pdf", &[], &body).expect("valid response");
         assert!(out.ends_with(&body));
         let head = String::from_utf8_lossy(&out);

@@ -13,6 +13,8 @@ from pathlib import Path
 MAX_BODY_BYTES = 65_536
 MAX_SOURCE_BYTES = 32_768
 MAX_OUTPUT_CHARS = 65_536
+# UTF-8 needs at most 4 bytes per character; reading stops here per stream.
+MAX_CAPTURED_BYTES = 4 * MAX_OUTPUT_CHARS
 RUN_TIMEOUT_SECONDS = 3
 RUN_SLOTS = threading.BoundedSemaphore(4)
 SEMA_BIN = os.environ.get("SEMA_BIN", "/usr/local/bin/sema")
@@ -23,10 +25,30 @@ def bounded(text: str) -> str:
     return text if len(text) <= MAX_OUTPUT_CHARS else f"{text[:MAX_OUTPUT_CHARS]}\n… output truncated"
 
 
+def kill_group(process: subprocess.Popen[bytes]) -> None:
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def capture(process: subprocess.Popen[bytes], stream, sink: bytearray, overflow: threading.Event) -> None:
+    # Untrusted programs choose how much they print: never buffer past the cap.
+    # Overflow ends the whole run instead of draining an unbounded pipe.
+    while chunk := stream.read1(65_536):
+        room = MAX_CAPTURED_BYTES - len(sink)
+        sink += chunk[:room]
+        if len(chunk) > room:
+            overflow.set()
+            kill_group(process)
+            return
+
+
 def invoke(args: list[str], root: Path) -> subprocess.CompletedProcess[str]:
     env = {
         "HOME": "/tmp",
         "LANG": "C.UTF-8",
+        "NO_COLOR": "1",
         "PATH": "/usr/local/bin:/usr/bin:/bin",
         "SEMA_POLICY_SNAPSHOT": POLICY_PATH,
         "SEMA_POSTURE": "sema-playground",
@@ -39,17 +61,33 @@ def invoke(args: list[str], root: Path) -> subprocess.CompletedProcess[str]:
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
         start_new_session=True,
     )
+    overflow = threading.Event()
+    captured = (bytearray(), bytearray())
+    readers = [
+        threading.Thread(target=capture, args=(process, stream, sink, overflow), daemon=True)
+        for stream, sink in zip((process.stdout, process.stderr), captured)
+    ]
+    for reader in readers:
+        reader.start()
     try:
-        stdout, stderr = process.communicate(timeout=RUN_TIMEOUT_SECONDS)
+        process.wait(timeout=RUN_TIMEOUT_SECONDS)
     except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
-        process.communicate()
+        kill_group(process)
+        process.wait()
         raise
+    finally:
+        # Descendants in the run's group can keep the pipes open after the
+        # main process exits; end them so the readers reach EOF promptly.
+        kill_group(process)
+        for reader in readers:
+            reader.join(timeout=1)
+        process.stdout.close()
+        process.stderr.close()
+    stdout, stderr = (sink.decode("utf-8", errors="replace") for sink in captured)
+    if overflow.is_set():
+        stderr = f"{stderr}\n… output exceeded {MAX_CAPTURED_BYTES} bytes; run stopped"
     return subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
 
 
@@ -68,7 +106,7 @@ def execute(source: str) -> tuple[HTTPStatus, dict[str, object]]:
         )
         try:
             checked = invoke(["check", str(root)], root)
-            if checked.returncode:
+            if checked.returncode or checked.stdout.strip() or checked.stderr.strip() != "[sema] check: no problems found":
                 output = checked.stderr or checked.stdout or "Sema check failed."
                 return HTTPStatus.UNPROCESSABLE_ENTITY, {"status": "error", "output": bounded(output.replace(str(root), "playground"))}
             ran = invoke(["run", str(root)], root)

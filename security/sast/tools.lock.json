@@ -1,0 +1,454 @@
+{
+  "licenses": {
+    "security/sast/licenses/local-rules-LICENSE": "06d07b20d13d33021b22fa9b5ec1e13cd952c86fbfaaf681b4f9d83b3239e001",
+    "security/sast/licenses/opengrep-LICENSE": "20c17d8b8c48a600800dfd14f95d5cb9ff47066a9641ddeab48dc54aec96e331",
+    "security/sast/licenses/semgrep-LICENSE": "20c17d8b8c48a600800dfd14f95d5cb9ff47066a9641ddeab48dc54aec96e331",
+    "security/sast/licenses/trailofbits-LICENSE": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0",
+    "security/sast/licenses/zizmor-LICENSE": "a6fd1bd18da7cec8284639d5b0d351b90934317be1b9f9ea94a077621c6f35af"
+  },
+  "local_rules": {
+    "ids": {
+      "javascript-typescript": [
+        "sema.javascript.dynamic-evaluation",
+        "sema.javascript.shell-execution",
+        "sema.javascript.tls-validation-disabled",
+        "sema.javascript.html-injection"
+      ],
+      "python": [
+        "sema.python.dynamic-evaluation",
+        "sema.python.shell-execution",
+        "sema.python.unsafe-deserialization",
+        "sema.python.tls-validation-disabled"
+      ],
+      "rust": [
+        "sema.rust.uninitialized-memory",
+        "sema.rust.tls-validation-disabled",
+        "sema.rust.shell-command"
+      ]
+    },
+    "license": "MIT",
+    "sha256": "7943cf8e70f3943643d1581469b454c10d4ba9b4997d37d21f21903a451a9c03",
+    "version": "1"
+  },
+  "rule_pack": {
+    "commit": "31390b3a99c04c81522d1b37c8d1900aa2dd4094",
+    "last_commit": "2025-11-12",
+    "license": "AGPL-3.0-only",
+    "members": {
+      "javascript/apollo-graphql/schema-directives.yaml": {
+        "ids": [
+          "schema-directives"
+        ],
+        "language": "javascript-typescript",
+        "sha256": "c24c9ebe75fcb707f289740b11e7992a4dc7d8696fe64ae4fab8ecfdb2b39e98"
+      },
+      "javascript/apollo-graphql/use-of-graphql-upload.yaml": {
+        "ids": [
+          "use-of-graphql-upload"
+        ],
+        "language": "javascript-typescript",
+        "sha256": "f942ee39229ff59464c28951be08f1076625251f42cb88946db9b878d26678fb"
+      },
+      "javascript/apollo-graphql/v3-cors-audit.yaml": {
+        "ids": [
+          "v3-potentially-bad-cors"
+        ],
+        "language": "javascript-typescript",
+        "sha256": "870184cbafb8688b47572229a9b1c6429948fe06efc110a707895347b56caa4d"
+      },
+      "javascript/apollo-graphql/v3-cors-express.yaml": {
+        "ids": [
+          "v3-express-no-cors",
+          "v3-express-bad-cors"
+        ],
+        "language": "javascript-typescript",
+        "sha256": "b091aef587ea503585b48965d8c7c6ccfabc1079eda5ca86525e90ed47637228"
+      },
+      "javascript/apollo-graphql/v3-cors.yaml": {
+        "ids": [
+          "v3-no-cors",
+          "v3-bad-cors"
+        ],
+        "language": "javascript-typescript",
+        "sha256": "d4bcd49a9c2b96cc813a51ac0241b5188f87a151bbe6f47dab81ba565b78c35b"
+      },
+      "javascript/apollo-graphql/v3-csrf-prevention.yaml": {
+        "ids": [
+          "v3-csrf-prevention"
+        ],
+        "language": "javascript-typescript",
+        "sha256": "bdfb98bb9e14c94aa39c81ed2b825b6454b711e8b60a2623aff8ae91f7243115"
+      },
+      "javascript/apollo-graphql/v4-csrf-prevention.yaml": {
+        "ids": [
+          "v4-csrf-prevention"
+        ],
+        "language": "javascript-typescript",
+        "sha256": "786f58142c2d3d9952785829e2773d2ba3e181762cc8fe798efc452c105a88c4"
+      },
+      "python/automatic-memory-pinning.yaml": {
+        "ids": [
+          "automatic-memory-pinning"
+        ],
+        "language": "python",
+        "sha256": "037575c5f7bc4a62f3ddd8f9b2846f1eff735ee89fee70583d1c71c8105cd999"
+      },
+      "python/lxml-in-pandas.yaml": {
+        "ids": [
+          "lxml-in-pandas"
+        ],
+        "language": "python",
+        "sha256": "8157fc8c919f1a1750bec3f01cf071b4dd08339a14c3f2a11ce3d9d01660f5e8"
+      },
+      "python/msgpack-numpy.yaml": {
+        "ids": [
+          "msgpack-numpy"
+        ],
+        "language": "python",
+        "sha256": "c6599e1fd0ccc1286e7ae53eec311dcd03ffc6e58d96b7f4f88898fd136923a6"
+      },
+      "python/numpy-distutils.yaml": {
+        "ids": [
+          "numpy-distutils"
+        ],
+        "language": "python",
+        "sha256": "373d406e1ca7fd9cd8b456a129ad0ce30a183f8b29335d5a08cec025f061f29a"
+      },
+      "python/numpy-f2py-compile.yaml": {
+        "ids": [
+          "numpy-f2py-compile"
+        ],
+        "language": "python",
+        "sha256": "d4a3973da33e9fc8a19922762701546c9ff73303ed5862b827c84166d89aac86"
+      },
+      "python/numpy-in-pytorch-datasets.yaml": {
+        "ids": [
+          "numpy-in-pytorch-datasets"
+        ],
+        "language": "python",
+        "sha256": "912b8f226e97dea79f26dc6cfc8cc20b34a7e279e46db2371f60860643d83387"
+      },
+      "python/numpy-in-pytorch-modules.yaml": {
+        "ids": [
+          "numpy-in-pytorch-modules"
+        ],
+        "language": "python",
+        "sha256": "220c464f045689cc70ac2e31beb39bd87094e9f44cbed2ddd03bb4706d4a0a92"
+      },
+      "python/numpy-load-library.yaml": {
+        "ids": [
+          "numpy-load-library"
+        ],
+        "language": "python",
+        "sha256": "3ad6c02509ae071bf47d45d8f99186b72ed4a89d2780d770929d0955d63f96af"
+      },
+      "python/onnx-session-options.yaml": {
+        "ids": [
+          "onnx-session-options"
+        ],
+        "language": "python",
+        "sha256": "b2a5b69dc5efb6dd278e8e05788ab3a4afcc0a6d3e94f9ac4ec17d4c07156064"
+      },
+      "python/pandas-eval.yaml": {
+        "ids": [
+          "pandas-eval"
+        ],
+        "language": "python",
+        "sha256": "5949c0fbec23d90b3b031caa028c58e9603455ef8ab1c1d6882650a6354ba00f"
+      },
+      "python/pickles-in-keras-deprecation.yaml": {
+        "ids": [
+          "pickles-in-keras-deprecation"
+        ],
+        "language": "python",
+        "sha256": "580a9cdea3bfb50bd05933dadf72091cc35425153c26b4c3288bfa4f16d4e4cd"
+      },
+      "python/pickles-in-keras.yaml": {
+        "ids": [
+          "pickles-in-keras"
+        ],
+        "language": "python",
+        "sha256": "fc5618b882286ec602f3f53aaf118c0692cfca6e8352eec9831723ff11370bb2"
+      },
+      "python/pickles-in-numpy.yaml": {
+        "ids": [
+          "pickles-in-numpy"
+        ],
+        "language": "python",
+        "sha256": "c0dce8f5f353c9afcefae9b5b70a4d7d8098ad71f9a15f7b55eaaff169771c76"
+      },
+      "python/pickles-in-pandas.yaml": {
+        "ids": [
+          "pickles-in-pandas"
+        ],
+        "language": "python",
+        "sha256": "45cc0aac9ac6856cdf2f91dd088ffcd97e11cb78b94165065d6ea2cde5dd33ad"
+      },
+      "python/pickles-in-pytorch-distributed.yaml": {
+        "ids": [
+          "pickles-in-pytorch-distributed"
+        ],
+        "language": "python",
+        "sha256": "75842830cb830f2d9972bcb1617ab3c0aa7fa0725e7c27815e40a95340a0a067"
+      },
+      "python/pickles-in-pytorch.yaml": {
+        "ids": [
+          "pickles-in-pytorch"
+        ],
+        "language": "python",
+        "sha256": "51c29978e91fe70ac8411cde9e57d438968f49b50741fe870bfe6776b741752d"
+      },
+      "python/pickles-in-tensorflow.yaml": {
+        "ids": [
+          "pickles-in-tensorflow"
+        ],
+        "language": "python",
+        "sha256": "226b652299720a272d525e181908bdfed68baebf7b647e0091eea5f010a7e1f2"
+      },
+      "python/pytorch-classes-load-library.yaml": {
+        "ids": [
+          "pytorch-classes-load-library"
+        ],
+        "language": "python",
+        "sha256": "2c072c5746fee9640663fe9a53288d69f6130424420b1d5b5843acbc37e97de2"
+      },
+      "python/pytorch-package.yaml": {
+        "ids": [
+          "pytorch-package"
+        ],
+        "language": "python",
+        "sha256": "4a232451f5fa40c8831dfdf6ae80dbd3ca75ee783cfa313a8cd04a4005949fd2"
+      },
+      "python/pytorch-tensor.yaml": {
+        "ids": [
+          "pytorch-tensor"
+        ],
+        "language": "python",
+        "sha256": "b00552b4844a14f177cca4aa4389c2e3a3856e1bde5cd699630b092f5cc39c00"
+      },
+      "python/scikit-joblib-load.yaml": {
+        "ids": [
+          "scikit-joblib-load"
+        ],
+        "language": "python",
+        "sha256": "de8255d8be7cb74aa123cc0c705a505ad1819afeecf218863b724ad79af211e3"
+      },
+      "python/tarfile-extractall-traversal.yaml": {
+        "ids": [
+          "tarfile-extractall-traversal"
+        ],
+        "language": "python",
+        "sha256": "7c6a1b5ed75278a0908759192f1f9fd1061611abd411173ab42d391f2d7a3811"
+      },
+      "python/tensorflow-load-library.yaml": {
+        "ids": [
+          "tensorflow-load-library"
+        ],
+        "language": "python",
+        "sha256": "44924a977c514b4bb27c368c934fe46840e967b678c3854041baf3c14c6639ff"
+      },
+      "python/waiting-with-pytorch-distributed.yaml": {
+        "ids": [
+          "waiting-with-pytorch-distributed"
+        ],
+        "language": "python",
+        "sha256": "d13f2c17cdb601cda4ab5e67606961ea9382facec257e865bc065edda3a29966"
+      },
+      "rs/panic-in-function-returning-result.yaml": {
+        "ids": [
+          "panic-in-function-returning-result"
+        ],
+        "language": "rust",
+        "sha256": "6dba22c562e9fe6d23d6fe9eb0571a438263b1eaf36218118a26f78ccf1aab9b"
+      }
+    },
+    "repository": "https://github.com/trailofbits/semgrep-rules",
+    "sha256": "d581db6374b32e63509daf569798e7ccad7d40375a5058a85c21033598ec73d8",
+    "url": "https://codeload.github.com/trailofbits/semgrep-rules/tar.gz/31390b3a99c04c81522d1b37c8d1900aa2dd4094"
+  },
+  "schema": "sema.sast-lock/v1",
+  "tools": {
+    "opengrep": {
+      "license": "LGPL-2.1-only",
+      "platforms": {
+        "Darwin-arm64": {
+          "binary_sha256": "f1aaa30b88959cb82522c4e1475816278a1f161f994509a518453c0455f9d24b",
+          "filename": "opengrep_osx_arm64",
+          "sha256": "f1aaa30b88959cb82522c4e1475816278a1f161f994509a518453c0455f9d24b",
+          "url": "https://github.com/opengrep/opengrep/releases/download/v1.30.2/opengrep_osx_arm64"
+        },
+        "Darwin-x86_64": {
+          "binary_sha256": "fcf47da30d5c3a11119f2ec4e0d1ee55e3c3822e8f90d909bf9f33dfce99044a",
+          "filename": "opengrep_osx_x86",
+          "sha256": "fcf47da30d5c3a11119f2ec4e0d1ee55e3c3822e8f90d909bf9f33dfce99044a",
+          "url": "https://github.com/opengrep/opengrep/releases/download/v1.30.2/opengrep_osx_x86"
+        },
+        "Linux-arm64": {
+          "binary_sha256": "90acea5df4b733083f388d4feeb250ca802f671b33d1f222653d1e571dd2b0d8",
+          "filename": "opengrep_manylinux_aarch64",
+          "sha256": "90acea5df4b733083f388d4feeb250ca802f671b33d1f222653d1e571dd2b0d8",
+          "url": "https://github.com/opengrep/opengrep/releases/download/v1.30.2/opengrep_manylinux_aarch64"
+        },
+        "Linux-x86_64": {
+          "binary_sha256": "a66aa3278457f02b287b985a45b6762aebcaba5000f2689245fd1ed86d1456c7",
+          "filename": "opengrep_manylinux_x86",
+          "sha256": "a66aa3278457f02b287b985a45b6762aebcaba5000f2689245fd1ed86d1456c7",
+          "url": "https://github.com/opengrep/opengrep/releases/download/v1.30.2/opengrep_manylinux_x86"
+        }
+      },
+      "source_sha256": "3987d3888e0b7fd4948dbf260b30c8f6c22bed237a2c8cbf0bb5dd70dafdf326",
+      "source_url": "https://codeload.github.com/opengrep/opengrep/tar.gz/v1.30.2",
+      "version": "1.30.2"
+    },
+    "semgrep": {
+      "license": "LGPL-2.1-only",
+      "platforms": {
+        "Darwin-arm64": {
+          "binary_sha256": "9d0c9aa2c99ff1c1a9bdfc3ec28607cf25b36badb6edbcc3c91d4521bbce4f3b",
+          "filename": "semgrep-1.180.0-cp310.cp311.cp312.cp313.cp314.py310.py311.py312.py313.py314-none-macosx_11_0_arm64.whl",
+          "libraries": {
+            "libdwarf.2.dylib": "343f2a479048e8d41cd5c3e52310a5c3a2de4f1133c74579c5c06c5939b3a355",
+            "libev.4.dylib": "862bcbbb7c273170fe4864990efbb074f429eca11794b701a2f1b9a8a5d960d7",
+            "libgmp.10.dylib": "bc6145edbeca608b4fecd4440dbbd7b27cacd55cbfd2b552b8bc333febe43b35",
+            "libpcre2-8.0.dylib": "b473d326a1dc8863e527c5fbeb155b8ea1183d0eb92d9d68fbc45568cb14fc81",
+            "libtree-sitter.0.26.dylib": "573cc70ecaed2dfe7504ae729561ff556b0b7a2e8163d40ffdf4a130029169ff",
+            "libtree-sitter.dylib": "573cc70ecaed2dfe7504ae729561ff556b0b7a2e8163d40ffdf4a130029169ff",
+            "libzstd.1.dylib": "40cde10ac8415f73144109a6e4f80a403ca0a3259e5fd227158277bab146e6d8"
+          },
+          "library_prefix": "semgrep-1.180.0.data/purelib/semgrep/bin/libs/",
+          "member": "semgrep-1.180.0.data/purelib/semgrep/bin/semgrep-core",
+          "sha256": "9c61070eaa7de785a8318e1d00de6c9151efa660cc3e58c3e2ffd6f5e6180af7",
+          "url": "https://files.pythonhosted.org/packages/c1/a1/e29003080506e7666ba8225df63632f1ac6417764d4ee991e5dae04f2c0c/semgrep-1.180.0-cp310.cp311.cp312.cp313.cp314.py310.py311.py312.py313.py314-none-macosx_11_0_arm64.whl"
+        },
+        "Darwin-x86_64": {
+          "binary_sha256": "b5265014fc9eb56d90872bd707a92b0fb5b4b54f520b7cd8288da6a7a3a53df7",
+          "filename": "semgrep-1.180.0-cp310.cp311.cp312.cp313.cp314.py310.py311.py312.py313.py314-none-macosx_10_14_x86_64.whl",
+          "libraries": {
+            "libdwarf.2.dylib": "340af54286508569ea571d05b43037627eb77dc0a25467a798016013520a34bf",
+            "libev.4.dylib": "d8d87cd7e1d72553b54b7bb962cae21bd56869cd430e425b44237d8f7373c355",
+            "libgmp.10.dylib": "47844c54c1e78c8737fb3a90a63594d85c5d71610fc0c29de1a5a32519f56747",
+            "libpcre2-8.0.dylib": "6a41a7118c8f0c1f40e78ad7f7abe9ccc383485eb258e4bc0e1b7e0f53ff72d4",
+            "libtree-sitter.0.26.dylib": "c26f5f8f5b15ee7b9ec441757f84ddc71a7749c64e0e8aee1d036e6598442de6",
+            "libtree-sitter.dylib": "c26f5f8f5b15ee7b9ec441757f84ddc71a7749c64e0e8aee1d036e6598442de6",
+            "libzstd.1.dylib": "209a5500b51f11b57ec013fe8d1375bd51f9de94e4fbade0975063e49c5f445c"
+          },
+          "library_prefix": "semgrep-1.180.0.data/purelib/semgrep/bin/libs/",
+          "member": "semgrep-1.180.0.data/purelib/semgrep/bin/semgrep-core",
+          "sha256": "f074dcfd6a56095fde32c354af27ef0cce6d15607bef42fa50964dd7042b667d",
+          "url": "https://files.pythonhosted.org/packages/6e/94/8ca81606f09f2c33630409f7e1f2ad89c5841f5da062eec8452cee6d51d7/semgrep-1.180.0-cp310.cp311.cp312.cp313.cp314.py310.py311.py312.py313.py314-none-macosx_10_14_x86_64.whl"
+        },
+        "Linux-arm64": {
+          "binary_sha256": "628163a47c3a92c74f1d722c96f6e7f0b6cda0b260ea1ed395c766f11915fe2b",
+          "filename": "semgrep-1.180.0-cp310.cp311.cp312.cp313.cp314.py310.py311.py312.py313.py314-none-manylinux_2_34_aarch64.whl",
+          "libraries": {
+            "libbz2.so.1": "1bd8fe2b796dd6cb7b6643824561cfb377bd58edf7dd69564644189e157a1b09",
+            "libcom_err.so.2": "9910183ec69e51b194b56e5bd37cb736047b0022125e1bc5617e4abf514ad024",
+            "libcrypto.so.3": "22ba24fe8b7d38ed1e9a1d88a430492530b42512db68876873a8f289b193f7fe",
+            "libcurl.so.4": "6d1ff9e36d792f809ffecc5cfc5fec2f27824ce972410329a617bc18ec68a01c",
+            "libdw.so.1": "c40c525cc8e55f5f890134937e78b7398dd588fbd929300d7deac545a11182f3",
+            "libelf.so.1": "75ea3d5d91219ec1a0c52e2180d18091f45f8a8db414bd1e6ca27c2955268e16",
+            "libev.so.4": "e7857c4c7d2946bdd447f6f7993e14fb7f3786a011380137c8ffc261cecb0f29",
+            "libgcc_s.so.1": "b38a4ec2b2b36043bdcc7ba9c6b395a2e0e85b1733f5ed4f23c17e38e2a05f39",
+            "libgmp.so.10": "e55eda0c9a684035dc381b59f6f8771dc9d6962cf5fa25c272b21ef28893afdf",
+            "libgssapi_krb5.so.2": "ff7726889238897d0c42565ff080e67318619a9ba421df452ac24df01550544f",
+            "libk5crypto.so.3": "ab334856756ae5935940c7d56df057c3d09335cc0b763fe58b1a005719e9d801",
+            "libkeyutils.so.1": "c82adb48ef0d45a9c363e719c5c541583a472f46ec34f6e93eff188cc1149f8f",
+            "libkrb5.so.3": "8fe298e1dbb78304573497f2d5908d6dab9605b908c29f0bbd548e3aa6984a54",
+            "libkrb5support.so.0": "eaac7301b08186c2774effe11b2f7131b600f283048125c2d5ade5c0a2a5dfb9",
+            "liblzma.so.5": "0bf6a4c931616dd2af40c316ef053a5fbbca1a257cb838eefcc9723529c66d20",
+            "libm.so.6": "5835646fd075206df576412df8ecb044d5008cd371948116be88e6fc2b74280d",
+            "libnghttp2.so.14": "34fad2dbd0b562e387e31f70ab98110d40c0d9ec23f9cdf3879bbcac3e9a66b8",
+            "libpcre2-8.so.0": "e3b07b7f71ef7541650a6b12a39ab3376a7b0949a292e38c5dd4f3604f0eb619",
+            "libresolv.so.2": "f0c5f3bc4c3190db156baa48385ec1690c6b630bc30eaec3299bdcd5a0093de3",
+            "libselinux.so.1": "aac04a94fe1b394c9d0619abd1209e45acb50bbd1561e53b6151d43e2c041d06",
+            "libssl.so.3": "c2894c5475b2f8301823dfac221712677036c0ee951cc09b23397c0a814b2967",
+            "libstdc++.so.6": "fd0568b6f3166a7a8c78cae03ee2a816e0b57e99a035a48b1a9d9733fba9d1ac",
+            "libtree-sitter.so.0.26": "3cf258ff04cad47f19ea8303d6b5a05b22a37e3828b642880a468a5d9c96b7b5",
+            "libunwind.so.8": "7708b275c1a81c46b07dcf3ee4d567f68f6ecebbc165b0470b6a5b87d7c1e9d0",
+            "libz.so.1": "310f2ad16d869d16641b8633659c3cd86c1503672ffadfc7a7448058c9554510",
+            "libzstd.so.1": "d512d8f534eda94e499e71276f83df565a72000e00e1f0010cf61847d5c333a1"
+          },
+          "library_prefix": "semgrep-1.180.0.data/purelib/semgrep/bin/libs/",
+          "member": "semgrep-1.180.0.data/purelib/semgrep/bin/semgrep-core",
+          "sha256": "cba06f64b10e5ec86a0b3a9757cfdfdf3ce6c2bbdb5e98762aa2a4b0a296f8ca",
+          "url": "https://files.pythonhosted.org/packages/38/60/66135de6020e792491b0973d95efc89ef729a38c58106394b2798bf58dda/semgrep-1.180.0-cp310.cp311.cp312.cp313.cp314.py310.py311.py312.py313.py314-none-manylinux_2_34_aarch64.whl"
+        },
+        "Linux-x86_64": {
+          "binary_sha256": "cd95f3b3838b4830b387af722f9d65831854a415cfee124a8841158a5eb12ff2",
+          "filename": "semgrep-1.180.0-cp310.cp311.cp312.cp313.cp314.py310.py311.py312.py313.py314-none-manylinux_2_34_x86_64.whl",
+          "libraries": {
+            "libbz2.so.1": "bfbfcdf5306531d7b2a0167ce92a31d9aeac2c433376df9036e97e82852cbf70",
+            "libcom_err.so.2": "380eaefae7b198294c6b0873476036e1834cb9abd3a56cea9648b36f06f53258",
+            "libcrypto.so.3": "911855a9f53d709f05208638ee96e3369111d449bb1d9efc16f96db4215d9a54",
+            "libcurl.so.4": "713a0761c9a59fd8c4c2160f9d7cde13277fa4f32476aa98fa4be9dc7b217073",
+            "libdw.so.1": "0235527783235a19574bd039da593b70db4c04ae5abf29b2b810b8c64444f4d4",
+            "libelf.so.1": "524b8218e0ea837fa429c623aa46b88144cb2b3e9e3da17806ddd5fb05e55a9b",
+            "libev.so.4": "45d8ade6463eb2cf75810e01f86df23745dea47398d202c3e2d16e1948ef85cd",
+            "libgcc_s.so.1": "54e2e322fa795060d8c5a1c4d56382a96bf123b8787a16b640eda9e948137788",
+            "libgmp.so.10": "a7154a5e29bc3ac9c1799996635cbb86fb75ba4f02cb08ce01457bc6c3957937",
+            "libgssapi_krb5.so.2": "9274e5961d72284cd39377fc9f2007a33bda4ca890b1c2dc7d268efea6c96b29",
+            "libk5crypto.so.3": "74db02ce6b688fb3a9528ccfa0fdc6002735bd105db93d3ab6b11f48c7ab113e",
+            "libkeyutils.so.1": "338049f8e2686318fdeb35ed5eaa6f4609d3712bb6e25b4bd4af72ab3fcc9f89",
+            "libkrb5.so.3": "9774b400ae75ac1fb5da3fe39c7f18621ab70596c31b1e6a76b93bdc58ecc048",
+            "libkrb5support.so.0": "97a35fb97535bbaafeaed4265326244a1ff2ec72d1429b5c642e9e29201075f8",
+            "liblzma.so.5": "f59b472dfa908d85b8d29db7dcfc0dca53f215c2591b04e53e22c6d99401a782",
+            "libm.so.6": "1c39d5359f21d9f39890301b324403d30a86b38097e4d01629be684e571fd5c0",
+            "libnghttp2.so.14": "97845cf43088276e2a902c0faa361abc7d67ae3c287a31a3d28c8f986ed478a8",
+            "libpcre2-8.so.0": "d42e101fe9d94c517da72d44b48f3cd4264d9337040adfb14a4b569acbe8e00c",
+            "libresolv.so.2": "143719c422b982c6847bbf71d35254e1be1a44004c4e6e4d114ef5e6763cbfac",
+            "libselinux.so.1": "1da7979dddc35e8408577e9349c046b1d6f696b877528a2ca8f033d433fdfd8c",
+            "libssl.so.3": "e8b3d8e0380f75f2766ac639cae3cc23b1f00b194bf37f175d7a6f88104fda43",
+            "libstdc++.so.6": "f500e57dde683cc1ca31c6b2fb6d8959bfdbbac77f36efc84501ee3fcac8427b",
+            "libtree-sitter.so.0.26": "9eae85a7bb175a174048370c29e085a7d9b38c928b8ea56785761b9465198544",
+            "libunwind.so.8": "5c82cb252136b475bcb68f78ff61575538a36a43161b276df8a774f1899c4596",
+            "libz.so.1": "18fed02c1fd62a46482150b38fb2ca93cd36d17c7a660dd79c8012251a5d941c",
+            "libzstd.so.1": "75b4f41a07135b9ab5e94ee660f8efddd8037f7350e7c952a04c06d26f2a29dc"
+          },
+          "library_prefix": "semgrep-1.180.0.data/purelib/semgrep/bin/libs/",
+          "member": "semgrep-1.180.0.data/purelib/semgrep/bin/semgrep-core",
+          "sha256": "16db2e2706ab814a975eeec25debfad49abba846b7c513d88e041447152f8447",
+          "url": "https://files.pythonhosted.org/packages/7c/1f/f4af9cc92651f04ab973eac214a62ed23260da9e0696c105b4b9734da453/semgrep-1.180.0-cp310.cp311.cp312.cp313.cp314.py310.py311.py312.py313.py314-none-manylinux_2_34_x86_64.whl"
+        }
+      },
+      "source_sha256": "c99bcd539198c6b0fc3a16ce522fce9b575dbe52c31577e2767003f0917d9f8a",
+      "source_url": "https://codeload.github.com/semgrep/semgrep/tar.gz/v1.180.0",
+      "version": "1.180.0"
+    },
+    "zizmor": {
+      "license": "MIT",
+      "platforms": {
+        "Darwin-arm64": {
+          "binary_sha256": "0cd1e69b329cdbc2ded5cd3b5161f21ffd89652eab6563153e4af5a69344c64d",
+          "filename": "zizmor-aarch64-apple-darwin.tar.gz",
+          "member": "zizmor",
+          "sha256": "e28d22b087f9ebb8d99da6e740d348c930f559961c7c3f12badda54f882195a2",
+          "url": "https://github.com/zizmorcore/zizmor/releases/download/v1.30.1/zizmor-aarch64-apple-darwin.tar.gz"
+        },
+        "Darwin-x86_64": {
+          "binary_sha256": "ca04f59e9ccdc58eed3641abcd304a4cd37e7f416f1bfacf019da77b66d62dcb",
+          "filename": "zizmor-x86_64-apple-darwin.tar.gz",
+          "member": "zizmor",
+          "sha256": "10e6b18b11ea07e515a16f0f0518c7b07527bc9977c1fd5698181ce7f3554202",
+          "url": "https://github.com/zizmorcore/zizmor/releases/download/v1.30.1/zizmor-x86_64-apple-darwin.tar.gz"
+        },
+        "Linux-arm64": {
+          "binary_sha256": "72715e768ed9eda0fb7ace42ce50168c99c9146246710858fd2daf9b31ab14b1",
+          "filename": "zizmor-aarch64-unknown-linux-gnu.tar.gz",
+          "member": "zizmor",
+          "sha256": "7ff1dce33bdd18fd2a4affe63bdd47efcccca97b2cec1c1863ec26e9e2647540",
+          "url": "https://github.com/zizmorcore/zizmor/releases/download/v1.30.1/zizmor-aarch64-unknown-linux-gnu.tar.gz"
+        },
+        "Linux-x86_64": {
+          "binary_sha256": "d39db5594fd89d57fdadd744079e1b3a405f24ff312714904f8bd708c69f322f",
+          "filename": "zizmor-x86_64-unknown-linux-gnu.tar.gz",
+          "member": "zizmor",
+          "sha256": "e65324f4430c2717591937edcec90ccbefaf14c174f8ec9415e03ca875b46e1a",
+          "url": "https://github.com/zizmorcore/zizmor/releases/download/v1.30.1/zizmor-x86_64-unknown-linux-gnu.tar.gz"
+        }
+      },
+      "source_sha256": "3224fd5b49b77b2ec1a8a0809587824e3bc346a7583e8272d8ad66f95d0e8cc2",
+      "source_url": "https://codeload.github.com/zizmorcore/zizmor/tar.gz/v1.30.1",
+      "version": "1.30.1"
+    }
+  }
+}

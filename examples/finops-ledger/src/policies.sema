@@ -2,7 +2,7 @@ from finops_ledger.domain import BankLine, SuspiciousActivityDraft
 
 pub policy LedgerOps:
     allow:
-        fs.read("inbound/**"), fs.read("state/**"), fs.write("state/**"), fs.write("out/metrics/**")
+        fs.read("config/**"), fs.read("inbound/**"), fs.read("state/**"), fs.write("state/**"), fs.read("out/metrics/**"), fs.write("out/metrics/**")
         env.read                       # FINOPS_-prefixed config overrides (config `source env`)
         db.read("ledger_entries")
         model.invoke, model.embed
@@ -18,10 +18,12 @@ pub policy LedgerOps:
             fetch("https://bank-gateway.internal:443/statements")
             db.read("ledger_entries")  # exact table resource used by storage.sema
             propose_patch("src/reconcile.sema")
+            fs.read("out/metrics/cycle.json")
         deny:
             code.exec(BankLine.raw_description)
             proc.spawn("python", ["parse.py", BankLine.raw_description])
             policy.change("LedgerOps")
+            fs.read("out/regulatory/draft.json")
     justification "Bank files and payment memos are untrusted; reconciliation must be deterministic and auditable."
 
 pub policy RegulatedExport:

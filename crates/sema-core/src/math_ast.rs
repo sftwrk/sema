@@ -257,3 +257,165 @@ pub enum DiffKind {
     Hessian,
     Laplacian,
 }
+
+/// Name position matters: native kernels are callable, not ordinary values.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum NameRole {
+    Value,
+    Call,
+    Compose,
+}
+
+/// Visit evaluated names with lexical binder information. Quoted symbolic
+/// strings are deliberately not names. Domain/bound expressions run outside
+/// the binder; the body runs inside it.
+pub fn visit_names(
+    expr: &MathExpr,
+    bound: &[String],
+    visit: &mut impl FnMut(&str, Span, bool, NameRole),
+) {
+    struct Scope<'a> {
+        names: &'a [String],
+        parent: Option<&'a Scope<'a>>,
+    }
+    impl Scope<'_> {
+        fn contains(&self, name: &str) -> bool {
+            self.names.iter().any(|n| n == name) || self.parent.is_some_and(|p| p.contains(name))
+        }
+    }
+    fn walk(
+        e: &MathExpr,
+        scope: &Scope<'_>,
+        role: NameRole,
+        visit: &mut impl FnMut(&str, Span, bool, NameRole),
+    ) {
+        match &e.kind {
+            MathKind::Name(name) => visit(name, e.span, scope.contains(name), role),
+            MathKind::Attr { obj, name } => {
+                if let MathKind::Name(root) = &obj.kind {
+                    visit(
+                        &format!("{root}.{name}"),
+                        e.span,
+                        scope.contains(root),
+                        role,
+                    );
+                } else {
+                    walk(obj, scope, NameRole::Value, visit);
+                }
+            }
+            MathKind::Call { func, args } => {
+                walk(func, scope, NameRole::Call, visit);
+                for arg in args {
+                    walk(arg, scope, NameRole::Value, visit);
+                }
+            }
+            MathKind::Binary { op, left, right } => {
+                let role = if *op == MathBin::Compose {
+                    NameRole::Compose
+                } else {
+                    NameRole::Value
+                };
+                walk(left, scope, role, visit);
+                walk(right, scope, role, visit);
+            }
+            MathKind::Index { obj, index } => {
+                walk(obj, scope, NameRole::Value, visit);
+                walk(index, scope, NameRole::Value, visit);
+            }
+            MathKind::List(items) | MathKind::Tuple(items) | MathKind::SetLit(items) => {
+                for item in items {
+                    walk(item, scope, NameRole::Value, visit);
+                }
+            }
+            MathKind::Unary { expr, .. }
+            | MathKind::Abs(expr)
+            | MathKind::Transpose(expr)
+            | MathKind::Factorial(expr) => walk(expr, scope, NameRole::Value, visit),
+            MathKind::Norm { expr, p } => {
+                walk(expr, scope, NameRole::Value, visit);
+                if let Some(p) = p {
+                    walk(p, scope, NameRole::Value, visit);
+                }
+            }
+            MathKind::Inner(a, b)
+            | MathKind::Range { lo: a, hi: b }
+            | MathKind::Interval { lo: a, hi: b } => {
+                walk(a, scope, NameRole::Value, visit);
+                walk(b, scope, NameRole::Value, visit);
+            }
+            MathKind::SetBuilder { binder, pred }
+            | MathKind::Quant { binder, pred, .. }
+            | MathKind::BigOp {
+                binder, body: pred, ..
+            } => {
+                walk(&binder.domain, scope, NameRole::Value, visit);
+                let child = Scope {
+                    names: std::slice::from_ref(&binder.var),
+                    parent: Some(scope),
+                };
+                walk(pred, &child, NameRole::Value, visit);
+            }
+            MathKind::Integral { var, lo, hi, body } => {
+                walk(lo, scope, NameRole::Value, visit);
+                walk(hi, scope, NameRole::Value, visit);
+                let child = Scope {
+                    names: std::slice::from_ref(var),
+                    parent: Some(scope),
+                };
+                walk(body, &child, NameRole::Value, visit);
+            }
+            MathKind::Limit { var, to, body } => {
+                walk(to, scope, NameRole::Value, visit);
+                let child = Scope {
+                    names: std::slice::from_ref(var),
+                    parent: Some(scope),
+                };
+                walk(body, &child, NameRole::Value, visit);
+            }
+            MathKind::Opt {
+                binder,
+                body,
+                constraints,
+                ..
+            } => {
+                if let Some(binder) = binder {
+                    walk(&binder.domain, scope, NameRole::Value, visit);
+                    let child = Scope {
+                        names: std::slice::from_ref(&binder.var),
+                        parent: Some(scope),
+                    };
+                    walk(body, &child, NameRole::Value, visit);
+                    for expr in constraints {
+                        walk(expr, &child, NameRole::Value, visit);
+                    }
+                } else {
+                    walk(body, scope, NameRole::Value, visit);
+                    for expr in constraints {
+                        walk(expr, scope, NameRole::Value, visit);
+                    }
+                }
+            }
+            MathKind::Diff { op, target } => {
+                if let DiffKind::Partial(name) | DiffKind::Deriv(name) = op {
+                    visit(name, e.span, scope.contains(name), NameRole::Value);
+                }
+                walk(target, scope, NameRole::Value, visit);
+            }
+            MathKind::Int(_)
+            | MathKind::BigInt(_)
+            | MathKind::Decimal(_)
+            | MathKind::Bool(_)
+            | MathKind::Str(_)
+            | MathKind::Infinity => {}
+        }
+    }
+    walk(
+        expr,
+        &Scope {
+            names: bound,
+            parent: None,
+        },
+        NameRole::Value,
+        visit,
+    );
+}

@@ -1,0 +1,126 @@
+SEMA Release and Evaluation Terms
+Version: 2026-10-12
+Publisher: Alpha Omega Labs
+
+1. Scope and agreement
+
+These terms apply to first-party proprietary SEMA releases and use of the
+hosted SEMA evaluation playground. The accompanying LICENSE defines the
+software rights granted to you. The normal website download workflow asks you
+to read and affirmatively accept this version before enabling downloads. Do
+not accept on behalf of an organization unless you have authority to do so.
+If you do not agree, do not use the proprietary software or hosted evaluation
+service, except to exercise rights independently granted by law or another
+applicable license. Viewing the documentation alone is not an agreement to
+license unrelated software or to transfer any rights to the publisher.
+
+2. Component-specific rights
+
+The first-party native toolchain, runtime, standard library, bindings and SDK
+are proprietary as described in LICENSE. The SEMA VS Code extension's
+first-party code is licensed under its accompanying MIT license; its MIT
+permissions are not restricted by these terms. The extension uses a separate
+SEMA executable, which is not relicensed by the extension's MIT license.
+Third-party software, models, weights, tokenizers, datasets and other assets
+remain governed by their own licenses and required notices. Where these terms
+conflict with a separate component license, that license controls that
+component. No contributor assignment, transfer of ownership or relicensing of
+third-party work is implied. Cortex's separately licensed software is not
+relicensed by these terms.
+
+3. Permitted use and reserved rights
+
+You may install, execute, back up, inspect and internally modify lawfully
+received first-party SEMA software for the personal, educational, research,
+internal business and development purposes granted by LICENSE. You may use
+and distribute your own independently authored programs and adapt the
+published documentation's examples into them. You receive no general right
+to redistribute SEMA, publish its proprietary implementation, sublicense it,
+or offer SEMA itself as a service to others. Those uses need separate written
+permission, except to the extent another applicable license or law permits
+them. Retain notices. No product name or logo use may imply endorsement.
+
+4. Preview and scientific limitations
+
+SEMA is preview/reference software. Features, formats and behavior can change;
+compatibility, continued availability, maintenance and support are not
+promised. Preserve your own backups and independently assess suitability.
+Numerical kernels, units, simulations, solvers, scientific examples and
+machine-learning outputs have stated domains, resource bounds, tolerances and
+assumptions. A passing example, test, contract or bounded proof is not a
+universal correctness claim, regulatory approval, clinical validation or a
+safety certification. Verify results against the requirements of your actual
+application. Do not rely on this preview as the sole basis for safety-critical,
+medical, legal, financial or other consequential decisions. These cautions do
+not replace the publisher's responsibility to meet applicable law.
+
+5. Models and external services
+
+The ordinary portable native release does not include a qualified model
+bundle. Optional adapters, a feature flag or a successful demonstration do
+not establish that a model is installed, licensed or release-qualified.
+Model outputs may be inaccurate, biased, nondeterministic or unsuitable for
+your purpose. Confirm the rights, configuration, provenance and limitations
+of any model, data or external provider you independently choose to use.
+Review provider terms before sending data to that provider. These terms do
+not grant rights to third-party weights, training data or generated material.
+
+6. Hosted playground and security boundaries
+
+The browser playground is for bounded evaluation, not production hosting or
+persistent storage. Selecting Run sends the source you enter to the hosted
+runner to request evaluation. Submit only code and data you are authorized
+to submit; do not submit credentials, secrets, personal or sensitive data.
+Do not attempt to bypass execution policies, resource limits, access controls
+or isolation, or disrupt the service or other users. Availability can be
+limited or suspended to protect the service.
+
+Agreement to these terms does not enable network access, filesystem writes,
+additional capabilities, higher execution limits or unqualified backends.
+The configured sandbox and authorization checks continue to govern execution.
+These terms neither describe a data-retention policy nor promise that source
+or request metadata is never logged. No new telemetry consent or permission
+to use your submissions for model training is granted by these terms.
+
+7. Integrity and release evidence
+
+Use the platform and version actually offered for your target. Compare the
+published SHA-256 checksum with downloaded bytes and consult the accompanying
+release evidence and notices. A checksum detects differing bytes; it is not
+by itself a security audit, publisher signature or guarantee of correctness.
+Accepting terms does not waive security, licensing, provenance, packaging or
+supported-platform release gates and does not authorize publishing a release
+that has not met them.
+
+8. Warranty and liability limits
+
+To the extent permitted by applicable law, SEMA and the hosted evaluation
+service are supplied AS IS and AS AVAILABLE, without express or implied
+warranties, including merchantability, fitness for a particular purpose and
+non-infringement. To that extent, Alpha Omega Labs is not liable for indirect,
+incidental, special or consequential loss, including lost profits, lost data
+or business interruption, arising from use or inability to use them.
+
+Nothing in these terms excludes or limits liability for fraud, deliberate
+misconduct, death or personal injury where exclusion is unlawful, or any
+other liability that applicable law does not allow to be excluded or limited.
+Mandatory consumer protections and other non-waivable statutory rights remain
+in force. Nothing prohibits lawful interoperability, security research,
+reverse engineering or other activities to the extent restrictions on those
+activities are prohibited by applicable law. No arbitration requirement,
+choice of court or choice of governing jurisdiction is imposed here.
+
+9. Ending use and future versions
+
+If you materially breach the proprietary license, its permissions end after
+you receive notice of the breach and fail to remedy it within 30 days, unless
+the breach cannot be remedied. Stop uses that depend on terminated permission
+and remove those copies, except legally required archival copies. Independent
+statutory rights and separate component licenses remain unaffected. You may
+stop using SEMA at any time. Restrictions, ownership and the permitted
+warranty and liability limitations continue to apply where relevant.
+
+A later version of these terms does not retroactively replace the version
+that accompanied a release you already received. New releases or materially
+changed service terms may require a new agreement. If any provision is
+unenforceable, the remaining provisions apply to the extent permitted by law.

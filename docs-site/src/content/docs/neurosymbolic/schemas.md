@@ -22,13 +22,16 @@ same shape twice — one type for the program, one schema for the model — is a
 two-sources-of-truth defect, and it drifts. Sema refuses it: your struct *is* the
 schema the model must fill.
 
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/finops-ledger/src/ingest.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/ingest.sema#L14-L20); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+
 ```sema
-struct ParsedMemo:
-    sem "Deterministic memo parse used before semantic reconciliation"
-    kind: EntryKind sem "Best deterministic entry-kind signal"
-    counterparty_hint: str sem "Counterparty text captured from the memo"
-    reference: str sem "Bank or processor reference captured from the memo"
-    amount: Option[Money] sem "Amount mentioned in the memo when present"
+struct StatementRow:
+    id: str where len(value) > 0
+    account_id: str where len(value) > 0
+    currency: Currency coerce by parse_currency
+    minor_units: i64
+    posted_epoch_s: i64 where value >= 0
+    raw: str where len(value) > 0
 ```
 
 ## Wire mapping
@@ -52,7 +55,9 @@ guidance) are all part of it, and it is a public, cached, diffable build product
 
 Three surfaces, in increasing model involvement:
 
-```sema
+**Non-runnable sketch.** Decode-interface sketch, not runnable: Invoice, Patient, extractor, raw, note and post are application declarations. Decode-with-repair additionally requires an explicitly selected real provider or deterministic fixture.
+
+```text
 # deterministic boundary parse — no model, no repair
 match parse[Invoice](raw):                    # Result[Invoice, DecodeError]
     case Ok(inv): post(inv)
@@ -64,7 +69,7 @@ patient = decode[Patient](note, by=extractor, retries=3)?
 # inside simulate def the protocol is implicit — the return type is the schema
 simulate def extract(note: str) -> Patient by extractor:
     sem "Extract structured patient data from the clinical note"
-    repair retries=3, patch=fields            # defaults shown; clause optional
+    budget tokens=512                         # bounds the built-in repair ladder
     ensure semantics("name is written in Japanese script", result.name, alpha=0.02)
 ```
 
@@ -73,8 +78,8 @@ simulate def extract(note: str) -> Patient by extractor:
   `Result[T, DecodeError]`.
 - **`decode[T](text, by=model, ...)`** is `parse[T]` *plus* the repair loop.
 - **A `simulate def` with a structured return type** has decode built in — it is the
-  enforcement layer of the [`simulate`](/neurosymbolic/simulate/) construct. The
-  `repair` clause (legal only in `simulate def` bodies) tunes it.
+  enforcement layer of the [`simulate`](/neurosymbolic/simulate/) construct. There is
+  no `repair` clause (`sema check` rejects it); the `budget` clause bounds the loop.
 
 Effect rows follow from the target type's contracts: a schema with only
 deterministic contracts gives `parse[T]` the row `!{}`; `semantics(...)` clauses add
@@ -129,12 +134,12 @@ earlier libraries left as a user-space try/catch/re-prompt round-robin.
 
 ### Patch semantics
 
-Under `patch=fields` (the default) a repair round re-prompts with the defect list,
+By default a repair round re-prompts with the defect list,
 the failing fields' `sem` descriptors, and a digest of the already-accepted fields;
 the model returns a **patch object containing only the failing field paths**, which
 the runtime merges and re-validates through the *full* ladder (invariants re-check on
 every mutation). Two consecutive patch failures on the same field escalate that
-round to `patch=full` re-emission. No round widens authority: repair executes under
+round to full re-emission. No round widens authority: repair executes under
 the **same policy envelope, `budget`, and `by` model** as the original call — a
 repair loop is more attempts, never more capability.
 

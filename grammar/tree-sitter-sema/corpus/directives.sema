@@ -44,7 +44,7 @@ def describe(value: any) -> str !{}:
 
 def guarded(seed: int) -> int !{}:
     supervise ranked:
-        restart limit=3, window="30s"
+        restart limit=3, window=30s
         fallback 0
         return seed
 

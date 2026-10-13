@@ -752,7 +752,7 @@ fn executable_lines(source: &str) -> Result<ExecutableLines, ()> {
             // A `simulate def` body is declarative (model-implemented) and a
             // signature-only / `from`-imported def has no interpreter body —
             // neither executes as stepped statements.
-            DeclKind::Def(f) | DeclKind::Provide(f)
+            DeclKind::Def(f) | DeclKind::Provide(f, _)
                 if !f.simulate && !f.sig_only && f.from.is_none() =>
             {
                 stmt_lines(&f.body, &map, true, &mut out);
@@ -805,7 +805,7 @@ fn stmt_lines_ctx(
             if let StmtKind::Directive { name, .. } = &stmt.kind {
                 if matches!(
                     name,
-                    Directive::Restart | Directive::Fallback | Directive::OnError | Directive::Heal
+                    Directive::Restart | Directive::Fallback | Directive::Heal
                 ) {
                     continue;
                 }
@@ -2495,9 +2495,9 @@ mod tests {
             "\n",                               // 2: blank
             "# comment\n",                      // 3: comment
             "def main() -> None !{}:\n",        // 4: signature
-            "    mut x = top\n",                    // 5: debuggable
+            "    mut x = top\n",                // 5: debuggable
             "    if x > 0:\n",                  // 6: debuggable
-            "        mut x = x - 1\n",              // 7: debuggable (nested)
+            "        mut x = x - 1\n",          // 7: debuggable (nested)
             "\n",                               // 8: blank
             "test \"never runs under dap\":\n", // 9: assure-only
             "    ensure top == 1\n",            // 10: assure-only
@@ -2525,7 +2525,7 @@ mod tests {
             "    supervise cycle:\n",                     // 2: directive
             "        restart limit=2\n",                  // 3: config — dead
             "        fallback 0\n",                       // 4: config — dead
-            "        heal budget=1:\n",                   // 5: heal — dead
+            "        heal attempts=1:\n",                 // 5: heal — dead
             "            require true\n",                 // 6: heal body — dead
             "        return x + 1\n",                     // 7: work — debuggable
             "    return 0\n",                             // 8: debuggable

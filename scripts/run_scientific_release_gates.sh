@@ -11,6 +11,9 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-/tmp/sema-target-scientific-release
 export SEMA_REQUIRE_PYTHON_PARITY=1
 export SEMA_REQUIRE_SCIENCE_ORACLES=1
 : "${SEMA_PYTHON:?SEMA_PYTHON must name the pinned CPython 3.12.12 scientific oracle}"
+# The numeric W2 differential lane names its interpreter explicitly and has no
+# fallback; the release gate supplies the same pinned oracle unless overridden.
+export SEMA_W2_PYTHON="${SEMA_W2_PYTHON:-${SEMA_PYTHON}}"
 
 cd "${SEMA_ROOT}"
 

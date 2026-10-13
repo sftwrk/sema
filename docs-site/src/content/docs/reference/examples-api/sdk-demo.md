@@ -1,284 +1,163 @@
 ---
 title: "sdk-demo"
-description: "Embedding Sema via the SDK — driving the runtime from a host program."
+description: "Scripted sdk tools. Explicit consumer/numerical evidence, not external production qualification."
 sidebar:
-  order: 35
+  order: 45
 ---
 
-> Embedding Sema via the SDK — driving the runtime from a host program.
+> Scripted sdk tools. Explicit consumer/numerical evidence, not external production qualification.
 
-Run it from `sema/`:
+Classification: **example**. Required assurance: **silver**. These are requirements, not a claim of passing evidence.
 
-```bash
-sema check examples/sdk-demo
-SEMA_STRICT=1 sema run examples/sdk-demo
-sema assure examples/sdk-demo --grade silver
-```
+The [canonical release manifest](https://github.com/Xpitfire/sema/blob/main/scripts/examples-manifest.json) owns admitted source/data, profile environment, package bootstrap and behavioral validators. Portable consumer evidence does not certify real models, clinical decisions, hardware or qualified performance.
 
-## Source
+This project has no separate README; the profile prerequisites below and canonical manifest are authoritative.
 
-### `src/main.sema`
+## Profiles and prerequisites
 
-```sema
-# Using the Sema SDK (sdk/sema/ai.sema, vendored here as `ai`). Text runs on the
-# built-in/GGUF engine out of the box; vision/OCR/STT/TTS bind small HF models
-# via the Python bridge once `sema get-models` + the SDK extras are installed.
+- **scripted-sdk-tools**: lane `portable`, expected `success`; program arguments `[]`.
+  Explicit profile environment: `{"SEMA_DEBUG_SOURCE":"1","SEMA_STRICT":"1"}`.
 
-from sdk_demo.ai import ask, chat, embed_text, similarity
+## Source preview
 
-def weather(city: str):
-    sem "Get the weather for a city"
-    return "sunny in " + city
+Named real-context fragment: [`examples/sdk-demo/src/main.sema`](https://github.com/Xpitfire/sema/blob/main/examples/sdk-demo/src/main.sema), lines 1–80 of 93. This bounded preview is not a standalone runnable program. Run the admitted whole project; do not paste an excerpt as a demo.
 
-test "SDK text, embedding, similarity, and tool surfaces are deterministic":
-    ensure weather("Berlin") == "sunny in Berlin"
-    first = embed_text("deterministic embedding probe")
-    second = embed_text("deterministic embedding probe")
-    ensure len(first) > 0
-    ensure first == second
-    ensure abs(similarity("same phrase", "same phrase") - 1.0) < 0.000000001
-    ensure abs(similarity("red sunset", "crimson dusk") - similarity("crimson dusk", "red sunset")) < 0.000000001
-    reply = chat("Say hello in one word.")
-    answer = ask("what is the weather in Berlin?", [weather])
-    ensure len(reply) > 0
-    ensure len(answer) > 0
-
-def main() !{model.invoke, model.embed, ffi.call, observe.record}:
-    # Text generation via the configured model (mock by default, real GGUF when
-    # sema.toml points [models] generate at a real model — §5.43).
-    log.info("chat", reply=chat("Say hello in one word."))
-    # Embedding similarity (built-in embedder; a real one swaps in via config).
-    log.info("similarity", score=similarity("a red sunset", "a crimson dusk"))
-    # Tool-using agent (the SDK's ask() = model + your Sema functions as tools).
-    log.info("agent", answer=ask("what is the weather in Berlin?", [weather]))
-```
-
-### `src/ai.sema`
-
-```sema
-# Sema SDK — the multimodal capability surface, written in Sema.
-#
-# The language does not ship blank: this module is the "standard AI library".
-# Each function is a clean native Sema interface; the backend is chosen by the
-# config/model registry (§5.38/§5.43). Text + embeddings run on the built-in /
-# GGUF engines out of the box; vision/OCR/STT/TTS reuse small HuggingFace models
-# through the Python bridge (§5.44) — we don't reinvent well-solved wheels, we
-# bind them behind a Sema interface. Swap any backend in `sema.toml` (D48/D51).
-
-import python
+```text
+# Canonical consumer: explicit scripted providers, no weather/model claim.
+from sema_sdk.ai import ask, chat, complete, chat_stream, chat_batch, embed_text, similarity
 import tools
+import fs
+import json
 
-# ---- text ----------------------------------------------------------------
+assure silver
 
-pub def chat(prompt: str) -> str !{model.invoke, ffi.call}:
-    sem "Generate a natural-language response with the configured text model"
-    return tools.run(prompt, []).get("answer")
+@provides("generate")
+def scripted_generate(prompt: str, max_tokens: int) -> str !{}:
+    if prompt.contains("<tool_result>\nsynthetic sunny in Berlin\n</tool_result>"):
+        return "synthetic sunny in Berlin"
+    if prompt.contains("<tool_result>\nerror: unknown tool 'forbidden_weather'\n</tool_result>"):
+        return "forbidden tool was not executed"
+    if prompt.contains("<tool_result>\n"):
+        return "unexpected tool result rejected"
+    if prompt.contains("FORBIDDEN_TOOL_PROBE"):
+        return '<tool_call>{"name":"forbidden_weather","arguments":{"city":"Berlin"}}</tool_call>'
+    if prompt.contains("weather in Berlin"):
+        return '<tool_call>{"name":"weather","arguments":{"city":"Berlin"}}</tool_call>'
+    if prompt.contains("batch one"):
+        return "scripted batch one"
+    if prompt.contains("batch two"):
+        return "scripted batch two"
+    if prompt.contains("stream probe"):
+        return "scripted stream"
+    if prompt.contains("completion probe"):
+        return "scripted completion"
+    if prompt.contains("hello"):
+        return "scripted hello"
+    return "undeclared scripted input rejected"
 
-pub def ask(question: str, toolset: list) -> str !{model.invoke, ffi.call}:
-    sem "Answer a question, letting the model call the given Sema functions as tools"
-    return tools.run(question, toolset).get("answer")
+@provides("embed")
+def scripted_embed(text: str) -> list[f64] !{}:
+    return [float(len(text)), 1.0]
 
-# ---- embeddings ----------------------------------------------------------
-
-pub def embed_text(text: str) -> list[f64] !{model.embed}:
-    sem "Embed text into a vector with the configured embedding model"
-    return embed(text)
-
-pub def similarity(a: str, b: str) -> f64 !{model.embed}:
-    sem "Cosine similarity of two texts' embeddings"
-    return (a ~= b).score
-
-# ---- vision (reuses a small HF caption/vision model) ---------------------
-
-def caption(image_path: str) !{proc.run, fs.read, ffi.call}:
-    sem "Describe an image in natural language"
-    return python.call("sema_lang_sdk.vision", "caption", [image_path])
-
-def vqa(image_path: str, question: str) !{proc.run, fs.read, ffi.call}:
-    sem "Answer a question about an image"
-    return python.call("sema_lang_sdk.vision", "vqa", [image_path, question])
-
-# ---- OCR -----------------------------------------------------------------
-
-def ocr(image_path: str) !{proc.run, fs.read, ffi.call}:
-    sem "Extract text from an image (OCR)"
-    return python.call("sema_lang_sdk.ocr", "read", [image_path])
-
-# ---- speech --------------------------------------------------------------
-
-def transcribe(audio_path: str) !{proc.run, fs.read, ffi.call}:
-    sem "Transcribe speech from an audio file to text (STT)"
-    return python.call("sema_lang_sdk.stt", "transcribe", [audio_path])
-
-def speak(text: str, out_path: str) !{proc.run, fs.write, ffi.call}:
-    sem "Synthesize speech audio from text (TTS); returns the output path"
-    return python.call("sema_lang_sdk.tts", "speak", [text, out_path])
+def exercise() !{model.invoke, model.load, model.embed, proc.run, fs.read, ffi.call, fs.write}:
+    mut actions: list[str] = []
+    def weather(city: str) -> str !{}:
+        sem "Synthetic demonstration data; never live weather"
+        actions.append(city)
+        return "synthetic sunny in " + city
+    hello = chat("hello")
+    completion = complete("completion probe", 32)
+    streamed = "".join(chat_stream("stream probe", 32))
+    batched = chat_batch(["batch one", "batch two"], 32)
+    ensure hello == "scripted hello"
+    ensure completion == "scripted completion"
+    ensure streamed == "scripted stream"
+    ensure batched == ["scripted batch one", "scripted batch two"]
+    ensure embed_text("a") == [1.0, 1.0]
+    ensure embed_text("abcd") == [4.0, 1.0]
+    ensure embed_text("a") != embed_text("abcd")
+    ensure abs(similarity("same", "same") - 1.0) < 0.000000001
+    called = tools.run("weather in Berlin", [weather], max_steps=4)
+    ensure called.get("status") == "final"
+    ensure called.get("answer") == "synthetic sunny in Berlin"
+    trace = called.get("trace")
+    ensure len(trace) == 1
+    ensure trace[0].get("tool") == "weather"
+    ensure trace[0].get("arguments").get("city") == "Berlin"
+    ensure trace[0].get("result") == "synthetic sunny in Berlin"
+    ensure trace[0].get("truncated") == false
+    ensure actions == ["Berlin"]
+    ensure ask("weather in Berlin", [weather]) == "synthetic sunny in Berlin"
+    ensure actions == ["Berlin", "Berlin"]
+    mut strict_denied = false
+    mut soft_denial = None
+    expect denied_call = tools.run("FORBIDDEN_TOOL_PROBE", [weather], max_steps=4):
+        soft_denial = denied_call
+    except StrictDegrade:
+        strict_denied = true
+    # The callback has no filesystem authority: action proof is captured state.
+    # Assertion errors cannot be swallowed by the tool-operation catch.
+    ensure actions == ["Berlin", "Berlin"]
+    if not strict_denied:
+        ensure soft_denial.get("answer") == "forbidden tool was not executed"
+        ensure soft_denial.get("trace")[0].get("tool") == "forbidden_weather"
+        ensure soft_denial.get("trace")[0].get("result").contains("unknown tool")
+    marker = "<tool_result>\n" + trace[0].get("result") + "\n</tool_result>"
 ```
 
-## Reflected API
+The complete [source tree](https://github.com/Xpitfire/sema/tree/main/examples/sdk-demo) contains 1 admitted source files and 0 admitted data files. No source or data is silently treated as optional.
 
-# `ai`
+## Reflected module inventory
 
-# `def chat`
+Generation reflects every admitted project with the current compiler and fails if reflection fails. The gallery is deliberately bounded; read complete declarations in the linked source, and native signatures in the shared [native API](/reference/native-api/native-builtins/).
 
-```sema
-def chat(prompt: str) -> str !{model.invoke, ffi.call}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `prompt` | `str` |
-
-**Returns** `str`
-
-**Effects** `!{model.invoke, ffi.call}`
-
-# `def ask`
-
-```sema
-def ask(question: str, toolset: list) -> str !{model.invoke, ffi.call}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `question` | `str` |
-| `toolset` | `list` |
-
-**Returns** `str`
-
-**Effects** `!{model.invoke, ffi.call}`
-
-# `def embed_text`
-
-```sema
-def embed_text(text: str) -> list[f64] !{model.embed}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `text` | `str` |
-
-**Returns** `list[f64]`
-
-**Effects** `!{model.embed}`
-
-# `def similarity`
-
-```sema
-def similarity(a: str, b: str) -> f64 !{model.embed}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `a` | `str` |
-| `b` | `str` |
-
-**Returns** `f64`
-
-**Effects** `!{model.embed}`
-
-# `def caption`
-
-```sema
-def caption(image_path: str) !{proc.run, fs.read, ffi.call}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `image_path` | `str` |
-
-**Effects** `!{proc.run, fs.read, ffi.call}`
-
-# `def vqa`
-
-```sema
-def vqa(image_path: str, question: str) !{proc.run, fs.read, ffi.call}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `image_path` | `str` |
-| `question` | `str` |
-
-**Effects** `!{proc.run, fs.read, ffi.call}`
-
-# `def ocr`
-
-```sema
-def ocr(image_path: str) !{proc.run, fs.read, ffi.call}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `image_path` | `str` |
-
-**Effects** `!{proc.run, fs.read, ffi.call}`
-
-# `def transcribe`
-
-```sema
-def transcribe(audio_path: str) !{proc.run, fs.read, ffi.call}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `audio_path` | `str` |
-
-**Effects** `!{proc.run, fs.read, ffi.call}`
-
-# `def speak`
-
-```sema
-def speak(text: str, out_path: str) !{proc.run, fs.write, ffi.call}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `text` | `str` |
-| `out_path` | `str` |
-
-**Effects** `!{proc.run, fs.write, ffi.call}`
-
-
-
-# `main`
-
-# `def weather`
-
-```sema
-def weather(city: str)
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `city` | `str` |
-
-# `def main`
-
-```sema
-def main() !{model.invoke, model.embed, ffi.call, observe.record}
-```
-
-**Effects** `!{model.invoke, model.embed, ffi.call, observe.record}`
-
-
+- `main`
+- `native-agent`
+- `native-binary`
+- `native-clock`
+- `native-code`
+- `native-config`
+- `native-crypto`
+- `native-csv`
+- `native-db`
+- `native-env`
+- `native-event`
+- `native-fs`
+- `native-http`
+- `native-io`
+- `native-json`
+- `native-log`
+- `native-mcp`
+- `native-memory`
+- `native-net`
+- `native-observe`
+- `native-package`
+- `native-path`
+- `native-physics`
+- `native-proc`
+- `native-protocol`
+- `native-receiver-bytes`
+- `native-receiver-code`
+- `native-receiver-dict`
+- `native-receiver-list`
+- `native-receiver-model`
+- `native-receiver-physics-field`
+- `native-receiver-physics-group`
+- `native-receiver-physics-network`
+- `native-receiver-physics-particles`
+- `native-receiver-quantity`
+- `native-receiver-signal`
+- `native-receiver-str`
+- `native-receiver-structtype`
+- `native-receiver-task`
+- `native-receiver-tensor`
+- `native-semantic`
+- `native-simulation`
+- `native-skills`
+- `native-sql`
+- `native-stream`
+- `native-toml`
+- `native-tools`
+- `native-truth`
+- `native-ui`
+- `native-yaml`

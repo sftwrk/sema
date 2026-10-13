@@ -25,7 +25,7 @@ fn runtime_error(name: &str, source: &str, config: Option<&str>) -> String {
 fn simulate_runtime_rejects_an_executable_tail_without_a_prior_check() {
     let error = runtime_error(
         "simulate-executable-tail",
-        "simulate def fake(value: int) -> int by fixture_model:\n    copied = value\n    ensure false\n\ndef main() -> int !{model.invoke}:\n    return fake(7)\n",
+        "model fixture_model = model(\"fixture_model\")\nsimulate def fake(value: int) -> int by fixture_model:\n    copied = value\n    ensure false\n\ndef main() -> int !{model.invoke}:\n    return fake(7)\n",
         Some("[engine]\ndeterministic = true\n"),
     );
     assert!(error.contains("DefinitionError"), "{error}");
@@ -73,7 +73,7 @@ fn bodyless_bridge_signature_fails_without_a_live_adapter() {
 fn simulate_runtime_accepts_a_lone_pass_placeholder() {
     let outcome = sema_runtime::run_project(&project(
         "simulate-pass-placeholder",
-        "simulate def fake(value: int) -> int by fixture_model:\n    pass\n\ndef main() -> int !{model.invoke}:\n    return fake(7)\n",
+        "model fixture_model = model(\"fixture_model\")\nsimulate def fake(value: int) -> int by fixture_model:\n    pass\n\ndef main() -> int !{model.invoke}:\n    return fake(7)\n",
         Some("[engine]\ndeterministic = true\n"),
     ))
     .expect("lone pass is a valid declarative signature placeholder");
@@ -84,7 +84,7 @@ fn simulate_runtime_accepts_a_lone_pass_placeholder() {
 fn by_bound_def_uses_the_model_backed_runtime_boundary() {
     let outcome = sema_runtime::run_project(&project(
         "by-bound-def",
-        "def fake(value: int) -> int by fixture_model:\n    pass\n\ndef main() -> int !{model.invoke}:\n    return fake(7)\n",
+        "model fixture_model = model(\"fixture_model\")\ndef fake(value: int) -> int by fixture_model:\n    pass\n\ndef main() -> int !{model.invoke}:\n    return fake(7)\n",
         Some("[engine]\ndeterministic = true\n"),
     ))
     .expect("a by-bound def is model-backed, as the grammar and checker declare");
@@ -95,7 +95,7 @@ fn by_bound_def_uses_the_model_backed_runtime_boundary() {
 fn runtime_rejects_conflicting_model_and_foreign_implementations() {
     let error = runtime_error(
         "conflicting-implementation",
-        "ported def fake(value: int) -> int from \"missing.py\" by fixture_model:\n    pass\n\ndef main() -> int !{ffi.call, model.invoke}:\n    return fake(7)\n",
+        "model fixture_model = model(\"fixture_model\")\nported def fake(value: int) -> int from \"missing.py\" by fixture_model:\n    pass\n\ndef main() -> int !{ffi.call, model.invoke}:\n    return fake(7)\n",
         Some("[engine]\ndeterministic = true\n"),
     );
     assert!(error.contains("DefinitionError"), "{error}");

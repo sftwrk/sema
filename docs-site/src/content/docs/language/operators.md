@@ -31,9 +31,20 @@ structural equality, always.
 type *is* that concrete type, or *conforms to* that trait (transitively through
 supertraits). It works on concrete types, traits, and built-ins:
 
+**Complete executable program — `language-operators-1`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
-n = n + (1 if it is Rule else 0)      # narrow a trait object to a concrete type
-if x is int: ...                       # built-in type test
+struct Rule:
+    width: int
+
+def main() -> None !{}:
+    items = [Rule(width=3), Rule(width=7)]
+    mut n = 0
+    for it in items:
+        n += 1 if it is Rule else 0
+    x = 3
+    ensure x is int
+    ensure n == 2
 ```
 
 See [Traits, Enums & Generics](/language/traits-enums-generics/#the-is-test--narrowing-for-open-world-code).
@@ -43,7 +54,9 @@ See [Traits, Enums & Generics](/language/traits-enums-generics/#the-is-test--nar
 `a ~= b` does **not** return `bool`. It returns a **`Sim`** — a graded-truth value
 that carries its score *and its evidence*:
 
-```sema
+**Non-runnable sketch.** Explanatory signature of the builtin Sim value, not a user declaration to paste into a program; JudgeId and CalibrationId describe runtime evidence.
+
+```text
 struct Sim:
     score: f32                          # in [0, 1], metric-normalized
     judge: JudgeId                      # full judge identity (model + prompt + metric + tier)
@@ -66,7 +79,9 @@ non-transitivity of `~=` — is on the [Similarity](/neurosymbolic/similarity/) 
 Because a `Sim` is not a `bool`, coercing it into an `if`/`while` condition is
 **explicit or calibrated, never silent**:
 
-```sema
+**Non-runnable sketch.** Calibrated-judge integration sketch; minilm_cal, its calibration evidence and the article deduplication adapter must be provided by the application.
+
+```text
 if article.title ~= other.title:          # legal ONLY under a calibrated judge; region types statistical(α)
     dedupe(article, other)
 
@@ -98,6 +113,8 @@ built-in scalar operands; a user-defined operator dispatches only on its declare
 operand types. Ambiguous overloads are compile errors. Effects, trust labels,
 policy reachability, contracts, and monitors apply exactly as they do to `def`:
 
+**Named real-context fragment — `language-operators-4`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 operator +(left: Money, right: Money) -> Money !{}:
     require left.currency == right.currency
@@ -108,10 +125,12 @@ An operator can even be **model-backed** — a `simulate operator` has a declara
 body that a model fulfills, fenced by a `sem` descriptor, a `budget`, and contracts,
 just like `simulate def`:
 
-```sema
+**Non-runnable sketch.** Model-backed operator signature sketch, not an executable book editor. Book, Paper, a configured editor model and calibrated judges are required; no deterministic quality claim is implied.
+
+```text
 simulate operator -(book: Book, paper: Paper) -> Book !{model.invoke, model.embed} by editor:
     sem "Remove or redact the paper's claims from the book while preserving unrelated material"
-    budget tokens=4096, time="12s"
+    budget tokens=4096, time=12s
     ensure result.title == book.title
     check semantics("no substantive claim from paper remains in result", paper, result, alpha=0.01)
     check semantics("unrelated book content remains coherent", book, paper, result, alpha=0.01)
@@ -125,13 +144,9 @@ born `untrusted` until blocking contracts pass. See
 
 ## Which tokens you can overload
 
-Phase 1 overloads the existing precedence classes: `+`, `-`, `*`, `/`, `%`, `&`,
-`|`, `^`, `<<`, `>>`. A future custom-token form is **reserved** but not yet
-available:
-
-```
-operator infix "⊖" precedence additive (...) -> T: ...    # reserved, not in v0.1
-```
+Overloads reuse the existing precedence classes: `+`, `-`, `*`, `/`, `%`, `&`,
+`|`, `^`, `<<`, `>>`. Custom string-named infix operators (`operator infix "⊖"
+precedence …`) are rejected by `sema check`: nothing implements them.
 
 :::note[`^` is xor outside equations]
 Outside `equation` blocks, `^` is bitwise xor and `**` is exponentiation

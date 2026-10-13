@@ -8,7 +8,7 @@ sidebar:
 
 # smt (native adapter)
 
-Governed bounded QF_LIA/QF_LRA decision adapter — bring it in with `import smt`; calls require `proc.run`, checked counterexamples disprove, and external unsat remains unverified.
+Governed bounded QF_LIA/QF_LRA decision adapter; external unsat remains unverified.
 
 # formal
 
@@ -19,6 +19,7 @@ Request a bounded external SMT decision. Exact counterexamples are independently
 - domain: one UTF-8 equation-language claim up to 64 KiB in the bounded quantifier-free linear fragment and the exact literal theory QF_LIA or QF_LRA; at most 20,000 AST nodes, depth 256, 64 variables, 1 MiB script/output, 5 s solver soft timeout, and 31 s host deadline; the configured Z3 executable is resource-gated before version probing
 - shape: finite set / three-valued logic
 - returns: `SmtResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - effects: `proc.run`
 - example: `smt.solve("\"x\" < \"y\" implies \"x\" + 1 <= \"y\"", "QF_LIA")`
 
@@ -29,6 +30,7 @@ Produce and integrity-check replayable solver evidence. A checked counterexample
 - domain: the same bounded QF_LIA/QF_LRA claim, solver, resource, size, variable, and timeout contract as smt.solve
 - shape: finite set / three-valued logic
 - returns: `SmtResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - effects: `proc.run`
 - example: `smt.check("\"x\" < \"y\" implies \"x\" + 1 <= \"y\"", "QF_LRA")`
 
@@ -39,6 +41,7 @@ Produce an immutable sema.smt-proof/v1 object only after solver-independent exha
 - domain: one UTF-8 equation-language QF_LIA/QF_LRA claim up to 64 KiB; exact linear normalization followed by exhaustive replay of at most 4,096 formula nodes and all valuations of at most 12 independent normalized atoms; returns typed Unknown outside this deliberately bounded proof calculus and never invokes an external solver
 - shape: finite set / three-valued logic
 - returns: `SmtResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `smt.prove("\"x\" < 0 or \"x\" >= 0", "QF_LRA")`
 
 ## `smt.verify(claim, proof) -> SmtResult`
@@ -48,6 +51,7 @@ Replay a checked SMT proof against the caller-supplied claim and return a fresh 
 - domain: one UTF-8 equation-language claim up to 64 KiB plus an exact sema.smt-proof/v1 SmtProofObject; the proof-carried QF_LIA/QF_LRA theory, every identity field, canonical obligation, atom valuation, and native unsat core are re-derived; malformed objects fail typed and rejected proofs remain unaccepted
 - shape: scalar
 - returns: `SmtResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `smt.verify("\"x\" = \"x\"", smt.prove("\"x\" = \"x\"", "QF_LIA").proof_object)`
 
 

@@ -10,6 +10,8 @@ deterministic, and that makes authority conspicuous rather than ambient.
 
 ## The shape of a function
 
+**Named real-context fragment — `language-functions-and-effects-1`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 def candidate_score(bank: BankLine, entry: LedgerEntry) -> f32 !{model.embed}:
     return (bank.memo ~= entry.memo).score
@@ -25,6 +27,8 @@ Parameters are typed; the return type follows `->`; the effect row follows the
 return type. Keyword arguments, defaults, `*args`, and `**kwargs` all work as in
 Python:
 
+**Named real-context fragment — `language-functions-and-effects-2`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 def total(*nums) -> int !{}:              # *args -> tuple of surplus positionals
     mut acc = 0
@@ -32,13 +36,15 @@ def total(*nums) -> int !{}:              # *args -> tuple of surplus positional
     return acc
 
 def configured(**opts) -> Config !{}:     # **kwargs -> dict of surplus keywords
-    return Config.from_options(opts)
+    return Config(retries=opts.get("retries", 3))
 ```
 
 ## Effects are rows on the type
 
 Sema types effects in **rows**, Koka-style. Each capability names a namespaced
 operation. The full, canonical vocabulary (shared across the whole language) is:
+
+**Non-runnable sketch.** Reference/output diagram, not executable source.
 
 ```
 model.invoke  model.embed   model.load
@@ -85,8 +91,10 @@ Two rules make this enforceable rather than aspirational:
   at `bronze` and errors at `silver`+, and the runtime refuses to admit a `!{*}`
   row under any policy that bounds capability.
 
+**Named real-context fragment — `language-functions-and-effects-4`.** Both variants are exercised under distinct names; the inference example deliberately uses bronze rather than claiming silver admission. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
-def summarize(text: str) -> str:          # no row written → inferred from the body
+def summarize_inferred(text: str) -> str:          # no row written → inferred from the body
     return text.strip().slice(0, 200)     # touches nothing → inferred !{}
 
 def summarize(text: str) -> str !{}:      # better: state it, so drift is a signature diff
@@ -123,6 +131,8 @@ Because the effect row is part of the function *type*, a higher-order function
 cannot smuggle effects its own row does not admit. A parameter of function type
 carries its callee's row:
 
+**Named real-context fragment — `language-functions-and-effects-5`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 # This function's own row must admit whatever `render` can do — you can't hide it.
 def render_all(items: list[Renderer], render: (Renderer) -> str !{}) -> str !{}:
@@ -133,6 +143,8 @@ def render_all(items: list[Renderer], render: (Renderer) -> str !{}) -> str !{}:
 
 Lambdas are first-class typed closures — same effect-row-in-type discipline as
 named functions. Two spellings, identical meaning:
+
+**Named real-context fragment — `language-functions-and-effects-6`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 inc    = lambda x: x + 1
@@ -149,18 +161,31 @@ that admits only `!{}` is a type error.
 Model calls cost tokens and money. Rather than thread a `(result, usage)` tuple
 through every call, Sema accumulates usage **ambiently** in a scope:
 
-```sema
-with meter as u:
-    answer = write_report(facts)          # returns the value only
-log.info("run", tokens=u.total_tokens, cost=u.cost, calls=u.total_calls)
+**Complete executable program — `language-functions-and-effects-7`.** Explicit deterministic test engine in the fixture manifest; not evidence of model quality. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
-with budget(calls=200, tokens=1_000_000) as b:
-    research = deep_search(query)          # BudgetExceeded if it overspends
+```sema
+model writer = model("fixture-writer")
+
+simulate def write_report(facts: str) -> str by writer:
+    sem "Summarize the supplied facts in one short sentence."
+    budget model_calls=1, tokens=128
+    ensure len(result) > 0
+
+def main() -> None !{model.invoke, observe.record}:
+    with meter as u:
+        answer = write_report("Solar output rose.")
+        ensure len(answer) > 0
+        ensure u.total_calls == 1
+        print(f"calls={u.total_calls}")
+    with budget(model_calls=2, tokens=512) as b:
+        research = write_report("Wind output fell.")
+        ensure len(research) > 0
+        ensure b.total_calls == 1
 ```
 
 `with meter as u:` accumulates `u.total_calls`, `u.prompt_tokens`,
 `u.completion_tokens`, `u.total_tokens`, and `u.cost` (priced from `[pricing]
-per_token`). `with budget(tokens=N, calls=M) as b:` is a meter with a hard cap: a
+per_token`). `with budget(tokens=N, model_calls=M) as b:` is a meter with a hard cap: a
 call that pushes spend past the cap raises `BudgetExceeded` rather than silently
 overspending. Meters and budgets nest; each call attributes to all enclosing
 frames. See [/governance/budget/](/governance/budget/).
@@ -169,6 +194,8 @@ frames. See [/governance/budget/](/governance/budget/).
 
 Effects tie into Sema's gradual-guarantee lattice — the status every obligation
 (type, contract, semantic predicate, policy) carries:
+
+**Non-runnable sketch.** Reference/output diagram, not executable source.
 
 ```
 proved  >  checked  >  statistical(α)  >  best_effort  >  unchecked

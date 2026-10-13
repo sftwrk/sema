@@ -83,8 +83,34 @@ fn usage_text(interp: &Interp, ctx: &Ctx, span: Span, value: &Value) -> ExecResu
     }
 }
 
-/// Dispatch a `simulate def` / `simulate operator` through the mock engine.
+/// Dispatch a `simulate def` / `simulate operator` through the generation
+/// seam. A `budget` clause caps this one invocation (§5.54): its frame is
+/// active for the generation, the repair pass, and every contract check.
 pub fn simulate_call(interp: &mut Interp, ctx: &Ctx, def: &Rc<FnDef>) -> ExecResult<Value> {
+    if is_runtime_agent(def) {
+        // A native agent's budget frame is owned by its call boundary.
+        return simulate_call_inner(interp, ctx, def);
+    }
+    let owner = format!("simulate def `{}`", def.name);
+    let spec = match interp.declared_budget(
+        sema_core::budget::BudgetSite::Simulate,
+        &ctx.module,
+        &owner,
+        &def.body,
+    ) {
+        Ok(spec) => spec,
+        Err(message) => return interp.err_at(ctx, def.span, "BudgetError", &message),
+    };
+    if spec.is_empty() {
+        return simulate_call_inner(interp, ctx, def);
+    }
+    interp.push_budget(spec, owner, None);
+    let result = simulate_call_inner(interp, ctx, def);
+    interp.budget_stack.pop();
+    result
+}
+
+fn simulate_call_inner(interp: &mut Interp, ctx: &Ctx, def: &Rc<FnDef>) -> ExecResult<Value> {
     let signature = callable_signature_preamble(&def.body);
     let tail = &def.body[signature.len()..];
     let internal_agent_marker = matches!(
@@ -105,111 +131,177 @@ pub fn simulate_call(interp: &mut Interp, ctx: &Ctx, def: &Rc<FnDef>) -> ExecRes
             ),
         );
     }
-    let enforce_contracts = interp.contract_depth == 0;
-    if enforce_contracts {
-        interp.contract_depth += 1;
-        let preconditions = (|| {
+    // Only authorized tokenizer preparation may perform read-only setup here;
+    // the canonical planner executes no providers, inference or context work.
+    if !is_runtime_agent(def)
+        && crate::bounded_model_plan::completion_limit(interp, ctx, def)?.is_some()
+    {
+        interp.prepare_complete_backend(ctx, def.span)?;
+    }
+    let complete_plan = if is_runtime_agent(def) {
+        None
+    } else {
+        crate::bounded_model_plan::CompletePlan::build(interp, ctx, def)?
+    };
+    if let Some(plan) = &complete_plan {
+        plan.admit(interp, def)?;
+    }
+    let previous_verifiers = if let Some(plan) = &complete_plan {
+        interp.complete_verifiers.replace(plan.verifier_permits())
+    } else {
+        None
+    };
+    let execution = (|| -> ExecResult<Value> {
+        let enforce_contracts = interp.contract_depth == 0;
+        if enforce_contracts {
+            interp.contract_depth += 1;
+            let preconditions = (|| {
+                for stmt in signature {
+                    if let StmtKind::Require(e) = &stmt.kind {
+                        if !interp.eval_truth(ctx, e)? {
+                            return interp.err_at(
+                                ctx,
+                                e.span,
+                                "ContractViolation",
+                                &format!("simulate {}() require failed", def.name),
+                            );
+                        }
+                    }
+                }
+                Ok(())
+            })();
+            interp.contract_depth -= 1;
+            preconditions?;
+        }
+        let binding = resolve_model_binding(interp, ctx, def)?;
+        let mut fields = vec![("fn", def.name.clone())];
+        fields.extend(
+            binding
+                .iter()
+                .map(|(key, value)| (key.as_str(), value.clone())),
+        );
+        interp.journal.record("simulate", &fields);
+
+        // Context owns its declared slots; an explicit template is ADDITIONAL
+        // content, never implicitly deduplicated. Roles are stably canonicalized.
+        let mut template: Option<String> = None;
+        if let Some(plan) = &complete_plan {
+            plan.execute_context(interp)?;
+        } else {
+            let mut messages = Vec::new();
             for stmt in signature {
-                if let StmtKind::Require(e) = &stmt.kind {
-                    if !interp.eval_truth(ctx, e)? {
-                        return interp.err_at(
-                            ctx,
-                            e.span,
-                            "ContractViolation",
-                            &format!("simulate {}() require failed", def.name),
+                if let StmtKind::Directive {
+                    name, args, kwargs, ..
+                } = &stmt.kind
+                {
+                    if name == &Directive::Use {
+                        let kind = args.first().and_then(|argument| match &argument.kind {
+                            ExprKind::Name(name) => Some(name.as_str()),
+                            _ => None,
+                        });
+                        match (kind, args.get(1)) {
+                            (Some("context"), Some(second)) => {
+                                if let ExprKind::Call {
+                                    func,
+                                    args: call_args,
+                                } = &second.kind
+                                {
+                                    if let ExprKind::Attr {
+                                        obj,
+                                        name: transition,
+                                    } = &func.kind
+                                    {
+                                        if let ExprKind::Name(context) = &obj.kind {
+                                            let value = interp.run_context_transition(
+                                                ctx, context, transition, call_args,
+                                            )?;
+                                            messages.extend(context_prompt_lines(
+                                                interp,
+                                                ctx,
+                                                second.span,
+                                                &value,
+                                            )?);
+                                        }
+                                    }
+                                }
+                            }
+                            (Some("template"), Some(call)) => match interp.eval(ctx, call)? {
+                                Value::Prompt(prompt) => {
+                                    interp.journal.record(
+                                        "simulate.use",
+                                        &[("fn", def.name.clone()), ("kind", "template".into())],
+                                    );
+                                    messages.extend(prompt.lines.iter().cloned());
+                                }
+                                other => {
+                                    return interp.err_at(
+                                        ctx,
+                                        call.span,
+                                        "TypeError",
+                                        &format!(
+                                            "use template must call a template (got {})",
+                                            other.type_name()
+                                        ),
+                                    )
+                                }
+                            },
+                            _ => {}
+                        }
+                    } else if name == &Directive::Budget {
+                        let dimensions = kwargs
+                            .iter()
+                            .map(|(key, expression)| {
+                                format!("{key}={}", interp.span_text(&ctx.module, expression.span))
+                            })
+                            .collect::<Vec<_>>()
+                            .join(",");
+                        interp.journal.record(
+                            "simulate.budget",
+                            &[("fn", def.name.clone()), ("dimensions", dimensions)],
                         );
                     }
                 }
             }
-            Ok(())
-        })();
-        interp.contract_depth -= 1;
-        preconditions?;
-    }
-    let model = def
-        .by
-        .as_ref()
-        .and_then(|e| match &e.kind {
-            ExprKind::Name(n) => Some(n.clone()),
-            _ => None,
-        })
-        .unwrap_or_else(|| "mock-model".into());
-    interp.journal.record(
-        "simulate",
-        &[("fn", def.name.clone()), ("model", model.clone())],
-    );
-
-    // Run body directives for effect. `use context` drives the state machine;
-    // `budget` is journaled (advisory under the mock — enforced when a real model
-    // backs the call and reports tokens — but recorded, never silently dropped).
-    for stmt in signature {
-        if let StmtKind::Directive {
-            name, args, kwargs, ..
-        } = &stmt.kind
-        {
-            if name == &Directive::Use {
-                // `use context Ctx.transition(args)` — drive the state machine.
-                let kind = args.first().and_then(|a| match &a.kind {
-                    ExprKind::Name(n) => Some(n.as_str()),
-                    _ => None,
+            if !messages.is_empty() {
+                messages.sort_by_key(|(role, _)| {
+                    CANONICAL_ROLES
+                        .iter()
+                        .position(|known| known == role)
+                        .unwrap_or(usize::MAX)
                 });
-                if kind == Some("context") {
-                    if let Some(second) = args.get(1) {
-                        if let ExprKind::Call { func, .. } = &second.kind {
-                            if let ExprKind::Attr { obj, name: tname } = &func.kind {
-                                if let ExprKind::Name(cname) = &obj.kind {
-                                    interp.run_context_transition(ctx, cname, tname)?;
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    // `use template ...` / `use protocol ...`: bound to the model
-                    // call on the real path; under the mock, journal so the clause
-                    // is observable rather than silently dropped.
-                    interp.journal.record(
-                        "simulate.use",
-                        &[
-                            ("fn", def.name.clone()),
-                            ("kind", kind.unwrap_or("?").to_string()),
-                        ],
-                    );
-                }
-            } else if name == &Directive::Budget {
-                let dimensions = kwargs
-                    .iter()
-                    .map(|(key, expr)| {
-                        format!("{key}={}", interp.span_text(&ctx.module, expr.span))
-                    })
-                    .collect::<Vec<_>>()
-                    .join(",");
-                interp.journal.record(
-                    "simulate.budget",
-                    &[("fn", def.name.clone()), ("dimensions", dimensions)],
-                );
+                template = Some(PromptVal { lines: messages }.text());
             }
         }
-    }
 
-    let ret = def.ret.as_ref();
-    let ret_name = ret.map(type_last_name).unwrap_or_default();
+        let ret = def.ret.as_ref();
+        let ret_name = ret.map(type_last_name).unwrap_or_default();
 
-    // Base value: when a real generation backend exists (a `@provides("generate")`
-    // provider or a configured real model), `simulate` runs for real — the prompt
-    // is rendered from the sem descriptor, the inputs, and the return schema, then
-    // generated and decoded into the declared type. With no backend, `simulate`
-    // fails loud (`SimulationUnavailable`) unless `[engine] deterministic` is set
-    // — then the byte-identical schema-fill runs so the stdlib equivalence
-    // tests stay reproducible (§5.5, D-log). Never a silent mock.
-    let base = match agent_executor_generate(interp, ctx, def, &ret_name)? {
-        Some(value) => value,
-        None => match agent_tools_generate(interp, ctx, def, &ret_name)? {
-            Some(value) => value,
-            None => match simulate_generate(interp, ctx, def, &ret_name)? {
+        // Base value: when a real generation backend exists (a `@provides("generate")`
+        // provider or a configured real model), `simulate` runs for real — the prompt
+        // is rendered from the sem descriptor, the inputs, and the return schema, then
+        // generated and decoded into the declared type. With no backend, `simulate`
+        // fails loud (`SimulationUnavailable`) unless `[engine] deterministic` is set
+        // — then the byte-identical schema-fill runs so the stdlib equivalence
+        // tests stay reproducible (§5.5, D-log). Never a silent mock.
+        let base = if let Some(plan) = &complete_plan {
+            complete_generate(interp, ctx, def, plan)?
+        } else {
+            match agent_executor_generate(interp, ctx, def, &ret_name)? {
                 Some(value) => value,
                 None => {
-                    if !interp.config.deterministic {
-                        return interp.err_at(
+                    match agent_tools_generate(interp, ctx, def, &ret_name, template.as_deref())? {
+                        Some(value) => value,
+                        None => match simulate_generate(
+                            interp,
+                            ctx,
+                            def,
+                            &ret_name,
+                            template.as_deref(),
+                        )? {
+                            Some(value) => value,
+                            None => {
+                                if !interp.config.deterministic {
+                                    return interp.err_at(
                             ctx,
                             def.span,
                             "SimulationUnavailable",
@@ -218,68 +310,257 @@ pub fn simulate_call(interp: &mut Interp, ctx: &Ctx, def: &Rc<FnDef>) -> ExecRes
                                 def.name
                             ),
                         );
+                                }
+                                // The deterministic engine stands in for one model call:
+                                // pre-flight it, clamp it to the completion ceiling, and
+                                // charge it, exactly like a real one.
+                                let (prompt, max_tokens) = render_simulate_prompt(
+                                    interp,
+                                    ctx,
+                                    def,
+                                    &ret_name,
+                                    template.as_deref(),
+                                )?;
+                                let ceiling = if usage_meter_active(interp) {
+                                    Some(
+                                        interp.preflight_model_call(&prompt, max_tokens).map_err(
+                                            |breach| interp.breach_at_call_site(&breach),
+                                        )?,
+                                    )
+                                } else {
+                                    None
+                                };
+                                let mut value = build_base_result(interp, ctx, def, &ret_name);
+                                if let Some(ceiling) = ceiling {
+                                    // A text fill is cut to the ceiling like a clamped
+                                    // generation; a structured fill cannot be cut, so one
+                                    // that does not fit is refused before anything is
+                                    // charged.
+                                    if let Value::Str(text) = &value {
+                                        value = Value::str(crate::budget::truncate_to_tokens(
+                                            (**text).clone(),
+                                            ceiling,
+                                        ));
+                                    }
+                                    let output = usage_text(interp, ctx, def.span, &value)?;
+                                    if let Some(breach) = interp.completion_breach(&prompt, &output)
+                                    {
+                                        return Err(interp.breach_at_call_site(&breach));
+                                    }
+                                    interp.record_model_usage(&prompt, &output);
+                                }
+                                value
+                            }
+                        },
                     }
-                    let value = build_base_result(interp, ctx, def, &ret_name);
-                    if is_runtime_agent(def) && usage_meter_active(interp) {
-                        let (prompt, _) = render_simulate_prompt(interp, ctx, def, &ret_name);
-                        let output = usage_text(interp, ctx, def.span, &value)?;
-                        interp.record_model_usage(&prompt, &output);
-                        if let Some(reason) = interp.budget_exceeded() {
-                            return interp.err_at(ctx, def.span, "BudgetExceeded", &reason);
-                        }
-                    }
-                    value
                 }
-            },
-        },
-    };
-    ctx.env.declare("result", base.clone());
+            }
+        };
+        ctx.env.declare("result", base.clone());
 
-    // Repair and verify only public signature contracts.  Statement-position
-    // assertions belong to executable bodies and are never generation hints.
-    let mut result = base;
-    if enforce_contracts {
-        interp.contract_depth += 1;
-        let postconditions = (|| {
-            for stmt in signature {
-                match &stmt.kind {
-                    StmtKind::Ensure(e) if crate::totality::is_total_claim(e) => {
-                        // Simulate defs are model-backed and can never claim
-                        // totality (§3.6) — verified modules cannot reach
-                        // here; unverified paths fail closed.
-                        return interp.err_at(
+        // Repair and verify only public signature contracts.  Statement-position
+        // assertions belong to executable bodies and are never generation hints.
+        let mut result = base;
+        if enforce_contracts {
+            interp.contract_depth += 1;
+            let postconditions = (|| {
+                for stmt in signature {
+                    match &stmt.kind {
+                        StmtKind::Ensure(e) if crate::totality::is_total_claim(e) => {
+                            // Simulate defs are model-backed and can never claim
+                            // totality (§3.6) — verified modules cannot reach
+                            // here; unverified paths fail closed.
+                            return interp.err_at(
                             ctx,
                             e.span,
                             "ContractViolation",
                             "`ensure total` cannot hold on a model-backed `simulate` def (§3.6)",
                         );
-                    }
-                    StmtKind::Ensure(e) => {
-                        repair_for_ensure(interp, ctx, e, &result)?;
-                        result = ctx.env.get("result").unwrap_or(result.clone());
-                        if !interp.eval_truth(ctx, e)? {
-                            return interp.err_at(
-                                ctx,
-                                e.span,
-                                "ContractViolation",
-                                &format!(
-                                    "simulate {}() could not satisfy ensure: {}",
-                                    def.name,
-                                    interp.span_text(&ctx.module, e.span)
-                                ),
-                            );
                         }
+                        StmtKind::Ensure(e) => {
+                            repair_for_ensure(interp, ctx, e, &result, complete_plan.is_some())?;
+                            result = ctx.env.get("result").unwrap_or(result.clone());
+                            if complete_plan.is_some() {
+                                result = validate_complete_result(interp, ctx, def, result)?;
+                                ctx.env.declare("result", result.clone());
+                            }
+                            if !interp.eval_truth(ctx, e)? {
+                                return interp.err_at(
+                                    ctx,
+                                    e.span,
+                                    "ContractViolation",
+                                    &format!(
+                                        "simulate {}() could not satisfy ensure: {}",
+                                        def.name,
+                                        interp.span_text(&ctx.module, e.span)
+                                    ),
+                                );
+                            }
+                        }
+                        StmtKind::Check(e) => interp.run_check(ctx, e)?,
+                        _ => {}
                     }
-                    StmtKind::Check(e) => interp.run_check(ctx, e)?,
-                    _ => {}
                 }
-            }
-            Ok(())
-        })();
-        interp.contract_depth -= 1;
-        postconditions?;
+                Ok(result)
+            })();
+            interp.contract_depth -= 1;
+            result = postconditions?;
+        }
+        if let Some(plan) = &complete_plan {
+            // Repairs retain their existing semantics, but cannot turn a bounded
+            // complete result into an unbounded returned document.
+            result = validate_complete_result(interp, ctx, def, result)?;
+            ctx.env.declare("result", result.clone());
+            let output = usage_text(interp, ctx, def.span, &result)?;
+            enforce_complete_output(interp, ctx, def.span, plan, &output)?;
+            interp
+                .check_time_budget("returning complete document")
+                .map_err(|breach| interp.breach_at_call_site(&breach))?;
+        }
+        Ok(result)
+    })();
+    if complete_plan.is_some() {
+        interp.complete_verifiers = previous_verifiers;
     }
-    Ok(result)
+    execution
+}
+
+fn validate_complete_result(
+    interp: &mut Interp,
+    ctx: &Ctx,
+    def: &FnDef,
+    value: Value,
+) -> ExecResult<Value> {
+    let Some(ret) = &def.ret else {
+        return interp.err_at(
+            ctx,
+            def.span,
+            "SimulationFailed",
+            "complete simulation requires a return type",
+        );
+    };
+    let value = interp.coerce_to_type(value, ret).map_err(|reason| {
+        crate::errors::Flow::Error(crate::errors::RtError::new(
+            "SimulationFailed",
+            format!("complete model output type mismatch: {reason}"),
+        ))
+    })?;
+    interp.validate_complete_value(ctx, &value, def.span)?;
+    Ok(value)
+}
+
+/// Prompt-valued context slots compose lexically, then by canonical role.
+/// Other slots remain general context state; repeated prompt text is retained.
+fn context_prompt_lines(
+    interp: &Interp,
+    ctx: &Ctx,
+    span: Span,
+    value: &Value,
+) -> ExecResult<Vec<(String, String)>> {
+    let Value::Struct(context) = value else {
+        return interp.err_at(
+            ctx,
+            span,
+            "TypeError",
+            "context transition did not return context slots",
+        );
+    };
+    let mut lines = Vec::new();
+    for (name, value) in context.fields.borrow().iter() {
+        if !name.starts_with("slot_") {
+            continue;
+        }
+        if let Value::Prompt(prompt) = value {
+            lines.extend(prompt.lines.iter().cloned());
+        }
+    }
+    Ok(lines)
+}
+
+fn enforce_complete_output(
+    interp: &Interp,
+    ctx: &Ctx,
+    span: Span,
+    plan: &crate::bounded_model_plan::CompletePlan,
+    output: &str,
+) -> ExecResult<()> {
+    if interp.count_complete_tokens(output)? > plan.completion_tokens() as u64 {
+        return interp.err_at(ctx, span, "ModelCompletionCapExceeded",
+            "backend or repair returned more than the admitted complete-output ceiling; output is rejected, never truncated");
+    }
+    Ok(())
+}
+
+fn complete_generate(
+    interp: &mut Interp,
+    ctx: &Ctx,
+    def: &FnDef,
+    plan: &crate::bounded_model_plan::CompletePlan,
+) -> ExecResult<Value> {
+    crate::prelude::authorize_configured_model(interp, ctx, def.span, "generate", "generate")?;
+    interp.check_effect_op(ctx, def.span, "model.invoke")?;
+    // Prechecks are retained. If some unanticipated effect spent budget, this
+    // is a real post-admission BudgetExceeded, never an invalid-input filter.
+    let ret_name = def.ret.as_ref().map(type_last_name).unwrap_or_default();
+    if !has_generate_backend(interp) {
+        if !interp.config.deterministic {
+            return interp.err_at(
+                ctx,
+                def.span,
+                "SimulationUnavailable",
+                "complete-document generation requires a configured backend",
+            );
+        }
+        plan.preflight_execution(interp)?;
+        let value = build_base_result(interp, ctx, def, &ret_name);
+        let output = usage_text(interp, ctx, def.span, &value)?;
+        let completion_tokens = interp.count_complete_tokens(&output)?;
+        interp.record_counted_model_usage(plan.prompt_tokens(), completion_tokens as i64);
+        interp.record_complete_decision(
+            "complete.generate",
+            plan.model_identity(),
+            plan.tokenizer_identity(),
+            plan.prompt(),
+            plan.prompt_tokens() as u64,
+            plan.completion_tokens(),
+            Some(&output),
+            Some(completion_tokens),
+            None,
+            None,
+            if completion_tokens > plan.completion_tokens() as u64 {
+                "completion_cap"
+            } else {
+                "returned"
+            },
+            false,
+            if completion_tokens > plan.completion_tokens() as u64 {
+                "ModelCompletionCapExceeded"
+            } else {
+                ""
+            },
+        );
+        if completion_tokens > plan.completion_tokens() as u64 {
+            return interp.err_at(ctx, def.span, "ModelCompletionCapExceeded", "deterministic complete output exceeds the admitted ceiling; no truncation is permitted");
+        }
+        if let Some(breach) = interp.budget_overrun() {
+            return Err(interp.breach_at_call_site(&breach));
+        }
+        return validate_complete_result(interp, ctx, def, value);
+    }
+    let text = interp.generate_complete_observed(ctx, def.span, plan)?;
+    // A complete JSON document only. No extracting a prefix/fence/object out of
+    // incomplete or trailing output; declared type decoding remains mandatory.
+    let parsed = crate::json::parse(text.trim()).map_err(|error| {
+        crate::errors::Flow::Error(crate::errors::RtError::new(
+            "SimulationFailed",
+            format!("complete model response is not exactly one JSON value: {error}"),
+        ))
+    })?;
+    let value = validate_complete_result(interp, ctx, def, parsed)?;
+    interp
+        .journal
+        .record("simulate.generated", &[("fn", def.name.clone())]);
+    Ok(value)
 }
 
 /// A local or remote `@provides("agent.execute")` adapter may execute the
@@ -301,13 +582,10 @@ fn agent_executor_generate(
             ctx.env.get(&param.name).unwrap_or(Value::None),
         );
     }
-    let model = def
-        .by
-        .as_ref()
-        .and_then(|expr| match &expr.kind {
-            ExprKind::Name(name) => Some(name.clone()),
-            _ => None,
-        })
+    let model = resolve_model_binding(interp, ctx, def)?
+        .into_iter()
+        .find(|(key, _)| key == "model_id" || key == "model")
+        .map(|(_, value)| value)
         .unwrap_or_default();
     let mut packet = BTreeMap::new();
     packet.insert("agent".to_string(), Value::str(def.name.clone()));
@@ -315,18 +593,26 @@ fn agent_executor_generate(
     packet.insert("return_type".to_string(), Value::str(ret_name));
     packet.insert("inputs".to_string(), Value::dict(inputs));
     let packet = Value::dict(packet);
+    let packet_text = if usage_meter_active(interp) {
+        let packet_text = usage_text(interp, ctx, def.span, &packet)?;
+        interp
+            .preflight_model_call(&packet_text, 512)
+            .map_err(|breach| interp.breach_at_call_site(&breach))?;
+        Some(packet_text)
+    } else {
+        None
+    };
     let output = match interp.dispatch_provider("agent.execute", vec![packet.clone()]) {
         Ok(Some(output)) => output,
         Ok(None) => return Ok(None),
         Err(error) => return interp.model_err_at(ctx, def.span, &error),
     };
-    if usage_meter_active(interp) {
-        let packet_text = usage_text(interp, ctx, def.span, &packet)?;
+    if let Some(packet_text) = packet_text {
         let output_text = usage_text(interp, ctx, def.span, &output)?;
         interp.record_model_usage(&packet_text, &output_text);
-    }
-    if let Some(reason) = interp.budget_exceeded() {
-        return interp.err_at(ctx, def.span, "BudgetExceeded", &reason);
+        if let Some(breach) = interp.budget_overrun() {
+            return Err(interp.breach_at_call_site(&breach));
+        }
     }
     let output = match &output {
         Value::Str(text) if ret_name != "str" && ret_name != "String" => {
@@ -344,7 +630,86 @@ fn agent_executor_generate(
     Ok(Some(output))
 }
 
-fn is_runtime_agent(def: &FnDef) -> bool {
+/// D-4: the identity `by X` binds — a declared `model` (name, id, and every
+/// identity kwarg such as `rev=`/`calibration=`) or a `models.<capability>`
+/// seam. Generation is routed through the runtime's generation seam and
+/// journaled under this identity; an unbound name is a typed error.
+pub(crate) fn resolve_model_binding(
+    interp: &mut Interp,
+    ctx: &Ctx,
+    def: &FnDef,
+) -> ExecResult<Vec<(String, String)>> {
+    let Some(by) = def.by.as_ref() else {
+        return Ok(vec![("model".into(), "unbound".into())]);
+    };
+    if let ExprKind::Attr { obj, name } = &by.kind {
+        if matches!(&obj.kind, ExprKind::Name(seam) if seam == "models") {
+            // A seam names a capability the runtime knows or `[models]`
+            // configures — never a free-form label (D151).
+            if !interp.config.models.contains_key(name) {
+                return interp.err_at(
+                    ctx,
+                    by.span,
+                    "ModelBindingError",
+                    &format!(
+                        "`{}()` is bound `by models.{name}`, but `{name}` is not a model capability; configure `[models] {name}` in sema.toml",
+                        def.name
+                    ),
+                );
+            }
+            return Ok(vec![("model".into(), format!("models.{name}"))]);
+        }
+    }
+    if let (ExprKind::Name(name), Some(admitted)) = (&by.kind, &interp.admitted_model) {
+        if name == admitted {
+            return Ok(vec![
+                ("model".into(), name.clone()),
+                ("model_admission".into(), "envelope".into()),
+            ]);
+        }
+    }
+    let rendered = match &by.kind {
+        ExprKind::Name(name) => name.clone(),
+        ExprKind::Attr { name, .. } => format!("….{name}"),
+        _ => "<expression>".into(),
+    };
+    match interp.eval(ctx, by) {
+        Ok(Value::Model(model)) => {
+            let mut identity = vec![
+                ("model".to_string(), model.name.clone()),
+                ("model_id".to_string(), model.id.clone()),
+            ];
+            identity.extend(
+                model
+                    .identity
+                    .iter()
+                    .map(|(key, value)| (format!("model_{key}"), value.clone())),
+            );
+            Ok(identity)
+        }
+        Ok(other) => interp.err_at(
+            ctx,
+            by.span,
+            "ModelBindingError",
+            &format!(
+                "`{}()` is bound `by` a {}, not a declared `model`",
+                def.name,
+                other.type_name()
+            ),
+        ),
+        Err(_) => interp.err_at(
+            ctx,
+            by.span,
+            "ModelBindingError",
+            &format!(
+                "`{}()` is bound `by {rendered}`, which is not a declared `model`",
+                def.name,
+            ),
+        ),
+    }
+}
+
+pub(crate) fn is_runtime_agent(def: &FnDef) -> bool {
     def.body.iter().any(
         |stmt| matches!(&stmt.kind, StmtKind::Directive { name, .. } if name == &Directive::AgentRuntime),
     )
@@ -437,7 +802,7 @@ fn build_base_struct(interp: &mut Interp, _ctx: &Ctx, name: &str, seed: &str) ->
 /// `@provides("generate")` provider, or a configured real GGUF model whose
 /// files exist. This is the gate that decides whether `simulate` generates for
 /// real or falls back to the deterministic mock schema-fill.
-fn has_generate_backend(interp: &Interp) -> bool {
+pub(crate) fn has_generate_backend(interp: &Interp) -> bool {
     if interp.capability_providers.contains_key("generate") {
         return true;
     }
@@ -449,14 +814,18 @@ fn has_generate_backend(interp: &Interp) -> bool {
 /// Render the prompt a `simulate def` sends to the generation seam. A stable
 /// `[sema:simulate fn=<name>]` marker leads so a fixture provider can select a
 /// canned response by operation name (never by fuzzy prompt text); the sem
-/// descriptor, input values, and a compact return-schema hint follow for a real
-/// model. Returns the prompt and the token budget.
-fn render_simulate_prompt(
+/// descriptor, the rendered `use template` messages, input values, and a
+/// compact return-schema hint follow for a real model. Returns the prompt and
+/// the completion ceiling: the def's own `budget tokens=` when declared
+/// (pre-flight then clamps it to what remains after the prompt), else the
+/// documented default of 512 (§5.5).
+pub(crate) fn render_simulate_prompt(
     interp: &Interp,
     ctx: &Ctx,
     def: &FnDef,
     ret_name: &str,
-) -> (String, usize) {
+    template: Option<&str>,
+) -> ExecResult<(String, usize)> {
     let mut p = format!("[sema:simulate fn={}]\n", def.name);
     for stmt in &def.body {
         if let StmtKind::Sem { text, .. } = &stmt.kind {
@@ -465,10 +834,19 @@ fn render_simulate_prompt(
             p.push('\n');
         }
     }
+    if let Some(template) = template {
+        p.push_str(template);
+        p.push('\n');
+    }
     for param in &def.params {
         if let Some(v) = ctx.env.get(&param.name) {
             let mut s = String::new();
-            v.flat_text(&mut s);
+            v.try_flat_text(&mut s).map_err(|error| {
+                crate::errors::Flow::Error(crate::errors::RtError::new(
+                    "ValueEncodingError",
+                    format!("cannot render model input: {error}"),
+                ))
+            })?;
             p.push_str("input ");
             p.push_str(&param.name);
             p.push_str(": ");
@@ -497,8 +875,27 @@ fn render_simulate_prompt(
             p.push_str(" and no prose.\n");
         }
     }
-    (p, 512)
+    let max_tokens = interp
+        .declared_budget(
+            if is_runtime_agent(def) {
+                sema_core::budget::BudgetSite::Agent
+            } else {
+                sema_core::budget::BudgetSite::Simulate
+            },
+            &ctx.module,
+            &def.name,
+            &def.body,
+        )
+        .ok()
+        .and_then(|spec| spec.tokens)
+        .map_or(SIMULATE_DEFAULT_MAX_TOKENS, |tokens| {
+            usize::try_from(tokens).unwrap_or(usize::MAX)
+        });
+    Ok((p, max_tokens))
 }
+
+/// Completion ceiling of a `simulate` call whose def declares no `tokens`.
+const SIMULATE_DEFAULT_MAX_TOKENS: usize = 512;
 
 /// A recursive JSON schema hint for a return type, so a real backend fills the
 /// right nested shape (e.g. a TableSet expands to
@@ -571,6 +968,7 @@ fn simulate_generate(
     ctx: &Ctx,
     def: &FnDef,
     ret_name: &str,
+    template: Option<&str>,
 ) -> ExecResult<Option<Value>> {
     if !has_generate_backend(interp) {
         return Ok(None);
@@ -579,11 +977,8 @@ fn simulate_generate(
         return Ok(None);
     };
     crate::prelude::authorize_configured_model(interp, ctx, def.span, "generate", "generate")?;
-    let (prompt, max_tokens) = render_simulate_prompt(interp, ctx, def, ret_name);
+    let (prompt, max_tokens) = render_simulate_prompt(interp, ctx, def, ret_name, template)?;
     let text = interp.agent_generate_observed(ctx, def.span, &prompt, max_tokens, String::new)?;
-    if let Some(reason) = interp.budget_exceeded() {
-        return interp.err_at(ctx, def.span, "BudgetExceeded", &reason);
-    }
     if text.trim().is_empty() {
         return interp.err_at(
             ctx,
@@ -592,7 +987,10 @@ fn simulate_generate(
             &format!("simulate {}() backend produced no output", def.name),
         );
     }
-    let Some(parsed) = extract_json(text.trim()).and_then(|s| crate::json::parse(s).ok()) else {
+    let Some(parsed) = crate::json::parse(text.trim())
+        .ok()
+        .or_else(|| extract_json(text.trim()).and_then(|json| crate::json::parse(json).ok()))
+    else {
         return interp.err_at(
             ctx,
             def.span,
@@ -654,14 +1052,11 @@ fn agent_tools_generate(
     ctx: &Ctx,
     def: &FnDef,
     ret_name: &str,
+    template: Option<&str>,
 ) -> ExecResult<Option<Value>> {
     let mut tools = Vec::new();
-    let mut max_steps = 8usize;
     for stmt in &def.body {
-        let StmtKind::Directive {
-            name, args, kwargs, ..
-        } = &stmt.kind
-        else {
+        let StmtKind::Directive { name, args, .. } = &stmt.kind else {
             continue;
         };
         if name == &Directive::Use
@@ -674,22 +1069,15 @@ fn agent_tools_generate(
                 }
             }
         }
-        if name == &Directive::Budget {
-            if let Some((_, expr)) = kwargs.iter().find(|(key, _)| key == "model_calls") {
-                max_steps = interp
-                    .eval(ctx, expr)?
-                    .as_f64()
-                    .map(|value| value as usize)
-                    .unwrap_or(8)
-                    .clamp(1, 100);
-            }
-        }
     }
     if tools.is_empty() {
         return Ok(None);
     }
-    let (prompt, _) = render_simulate_prompt(interp, ctx, def, ret_name);
-    let result = interp.run_agent(ctx, &prompt, &tools, max_steps, def.span)?;
+    // Turns are bounded by the `model_calls` budget (each turn is one
+    // pre-flighted model call), a final answer, or loop detection — there is
+    // no hidden step cap (§5.54).
+    let (prompt, _) = render_simulate_prompt(interp, ctx, def, ret_name, template)?;
+    let result = interp.run_agent(ctx, &prompt, &tools, None, def.span)?;
     let answer = match result {
         Value::Dict(fields) => fields
             .borrow()
@@ -730,16 +1118,22 @@ fn agent_tools_generate(
 /// Adjust `result` so the given ensure clause becomes satisfiable. Handles the
 /// clause shapes that appear across the corpus; unrecognized shapes are left
 /// for the honest post-repair verification.
-fn repair_for_ensure(interp: &mut Interp, ctx: &Ctx, e: &Expr, result: &Value) -> ExecResult<()> {
+fn repair_for_ensure(
+    interp: &mut Interp,
+    ctx: &Ctx,
+    e: &Expr,
+    result: &Value,
+    protect_inputs: bool,
+) -> ExecResult<()> {
     match &e.kind {
         ExprKind::Binary {
             op: BinOp::And,
             left,
             right,
         } => {
-            repair_for_ensure(interp, ctx, left, result)?;
+            repair_for_ensure(interp, ctx, left, result, protect_inputs)?;
             let result = ctx.env.get("result").unwrap_or(result.clone());
-            repair_for_ensure(interp, ctx, right, &result)?;
+            repair_for_ensure(interp, ctx, right, &result, protect_inputs)?;
         }
         // result.F == EXPR  /  EXPR == result.F
         ExprKind::Binary {
@@ -749,14 +1143,17 @@ fn repair_for_ensure(interp: &mut Interp, ctx: &Ctx, e: &Expr, result: &Value) -
         } => {
             if let Some(field) = result_field(left) {
                 let v = interp.eval(ctx, right)?;
+                let v = if protect_inputs { v.deep_clone() } else { v };
                 set_result_field(interp, ctx, e.span, result, &field, v)?;
             } else if let Some(field) = result_field(right) {
                 let v = interp.eval(ctx, left)?;
+                let v = if protect_inputs { v.deep_clone() } else { v };
                 set_result_field(interp, ctx, e.span, result, &field, v)?;
             } else if is_result(left) {
                 // bare `result == EXPR`
                 let v = interp.eval(ctx, right)?;
-                ctx.env.declare("result", v);
+                ctx.env
+                    .declare("result", if protect_inputs { v.deep_clone() } else { v });
             }
         }
         // result.F != EXPR  (typically != "")
@@ -809,6 +1206,11 @@ fn repair_for_ensure(interp: &mut Interp, ctx: &Ctx, e: &Expr, result: &Value) -
         } => {
             if let Some(field) = result_field(right) {
                 let item = interp.eval(ctx, left)?;
+                let item = if protect_inputs {
+                    item.deep_clone()
+                } else {
+                    item
+                };
                 append_result_list(interp, ctx, e.span, result, &field, item)?;
             }
         }
@@ -824,6 +1226,7 @@ fn repair_for_ensure(interp: &mut Interp, ctx: &Ctx, e: &Expr, result: &Value) -
                         {
                             if bfield == field && !bpath.starts_with("result") {
                                 let v = interp.eval(ctx, b)?;
+                                let v = if protect_inputs { v.deep_clone() } else { v };
                                 set_result_field(interp, ctx, e.span, result, &field, v)?;
                             }
                         }

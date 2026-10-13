@@ -1,6 +1,8 @@
-from finops_ledger.domain import BankLine, LedgerEntry, ReconciliationDecision, RiskTier, SuspiciousActivityDraft, high_risk
+from finops_ledger.domain import BankLine, LedgerEntry, ReconciliationDecision, RiskTier, SuspiciousActivityDraft, find_bank_line, high_risk
 from finops_ledger.models import anomaly_writer, policy_judge, report_grounder
 from finops_ledger.policies import RegulatedExport, redact_account_number
+
+from std.json import encode as encode_json
 
 assure gold
 
@@ -15,7 +17,7 @@ struct AnalystApproval:
 simulate def draft_suspicious_activity(decision: ReconciliationDecision, bank: BankLine, ledger: list[LedgerEntry]) -> SuspiciousActivityDraft by anomaly_writer:
     sem "Draft a cautious case summary for a compliance analyst"
     sem "Do not claim criminality; state uncertainty and cite evidence references"
-    budget tokens=768, time="3s"
+    budget tokens=768, time=3s
     ensure len(result.reasons) >= 1
     ensure result.subject_counterparty_id != ""
     check semantics(
@@ -39,6 +41,20 @@ pub def sanitize_draft(draft: SuspiciousActivityDraft) -> SuspiciousActivityDraf
     )
 
 @RegulatedExport
+def write_report(report_path: str, draft: SuspiciousActivityDraft) -> None !{fs.write}:
+    fs.write_text(report_path, encode_json(draft))?
+
+@RegulatedExport
+def submit_report(gateway_url: str, draft: SuspiciousActivityDraft) -> None !{net.connect}:
+    response = net.fetch(gateway_url, {
+        "method": "POST",
+        "headers": {"content-type": "application/json"},
+        "body": encode_json(draft),
+    })
+    # Only a 2xx acknowledgement counts as a filed draft.
+    ensure 200 <= response["status"] < 300
+
+@RegulatedExport
 def export_after_approval(draft: SuspiciousActivityDraft, approval: AnalystApproval) -> None !{fs.write, net.connect, model.invoke, observe.record}:
     # Human approval is the only path from generated draft to export. The
     # semantic guard verifies scope and tone but does not replace the approval.
@@ -56,7 +72,7 @@ def export_after_approval(draft: SuspiciousActivityDraft, approval: AnalystAppro
         log.info("regulated export prepared", notice=analyst_notice)
         submit_report("https://regulator-gateway.internal:443/drafts", safe)
     except SemanticsViolation as violation:
-        quarantine(safe, evidence=violation)
+        quarantine({"subject": safe, "evidence": violation})
 
 @RegulatedExport
 pub def prepare_case_drafts(decisions: list[ReconciliationDecision], lines: list[BankLine], ledger: list[LedgerEntry]) -> list[SuspiciousActivityDraft] !{model.invoke, model.embed}:
@@ -70,7 +86,6 @@ pub def prepare_case_drafts(decisions: list[ReconciliationDecision], lines: list
 
 monitor suspicious_activity_draft_drift on draft_suspicious_activity:
     capture summary.embedding, reasons, recommended_next_steps
-    baseline from assure
     test conformal_martingale(alpha=0.01)
     on drifted: alert("suspicious activity drafts drifted")
     on undecided: log.debug("draft monitor undecided")

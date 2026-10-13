@@ -1,0 +1,52 @@
+# Quantity literals (LANGUAGE §5.55), the one budget vocabulary (§5.54
+# Budgets), duration-valued supervise/service/bridge clauses, and `by` on
+# either side of the effect row (§5.6).
+
+model drafter = model("drafter-model")
+
+def durations() -> list[any] !{}:
+    return [250ms, 90s, 1.5s, 5min, 2h, 100us, 20ns, 1_000ms]
+
+def elapsed(start: any) -> bool !{}:
+    return start + 250ms < 2s
+
+simulate def summarize(text: str) -> str !{model.invoke} by drafter:
+    sem "One-line summary"
+    budget model_calls=1, tokens=512, time=2s
+
+simulate def classify(text: str) -> str by drafter !{model.invoke}:
+    sem "Label the text"
+    budget tokens=64
+
+agent researcher(topic: str) -> str by drafter:
+    sem "Research one topic"
+    budget model_calls=4, tokens=4096, agent_calls=2, spawn_depth=1, time=90s
+
+circuit pipeline(topic: str) -> str:
+    budget agent_calls=1
+    return researcher(topic)
+
+def capped(topic: str) -> str !{model.invoke}:
+    with budget(model_calls=2, time=5s) as meter:
+        return summarize(topic)
+
+def run_cycle() -> str !{model.invoke, code.patch}:
+    supervise ingest:
+        restart limit=3, window=60s
+        fallback "degraded"
+        heal attempts=2, window=1h:
+            require true
+            rollout shadow -> canary -> full
+        return "ok"
+    return "after"
+
+service Ranker at endpoints.ranker:
+    budget time=250ms, retries=2
+    def rank(query: str) -> list[str]
+
+bridge python.inline scorer from "foreign/scorer.py":
+    deps "python>=3.12,<3.13"
+    timeout 5min
+    expose:
+        def score(payload: any) -> float !{ffi.call}:
+            sem "Score one payload"

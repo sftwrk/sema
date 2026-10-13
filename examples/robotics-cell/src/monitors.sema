@@ -1,34 +1,28 @@
-from robotics_cell.domain import TelemetryFrame
+from robotics_cell.domain import CellFaultDetected
+from robotics_cell.interop import hardware_safe_stop
 from robotics_cell.planner import detect_fault, propose_recovery
 
-event CellFaultDetected:
-    sem "Robot telemetry left the calibrated envelope; the cell needs a deterministic reaction"
-    order_id: str sem "Work order active when the drift verdict fired"
-    observed: TelemetryFrame sem "Telemetry frame that triggered the verdict"
-
 monitor telemetry_fault_drift on detect_fault:
-    capture frame.pose.embedding, frame.gripper_force_n, frame.vibration_rms, result
-    baseline "calsets/robot-telemetry@v2"
+    # Physical channels remain geometry, never a model embedding of a Pose.
+    # The optional structured fault is projected to its observed presence.
+    capture frame.pose.x_mm, frame.pose.y_mm, frame.pose.z_mm, frame.pose.roll_rad, frame.pose.pitch_rad, frame.pose.yaw_rad, frame.gripper_force_n, frame.vibration_rms, result != None
     test conformal_martingale(alpha=0.005)
     on drifted:
-        # degrade() only swaps models at simulate sites (LANGUAGE §5.9);
-        # deterministic reactions to drift are event emissions (§5.19). Before
-        # burn-in this stays an alarm because the runtime null is not armed.
-        emit CellFaultDetected(order_id=order.id, observed=frame)
+        # A drift verdict is a statement about the telemetry distribution, not
+        # about one frame, so it raises an alarm. The deterministic reaction to
+        # a faulted frame is the CellFaultDetected event synchronous live execution emits.
         alert("robot telemetry distribution drifted")
     on undecided:
         log.debug("telemetry fault monitor undecided")
 
 subscriber safe_stop on CellFaultDetected:
-    sem "Bring the cell to a deterministic safe stop when telemetry drifts"
-    queue ring(64), on_full=block
-    handle event !{ffi.call}:
+    sem "Bring the cell to a deterministic safe stop when a telemetry fault is detected"
+    handle event !{ffi.call, observe.record}:
         hardware_safe_stop()
-        log.info("cell safe-stopped after telemetry drift", order=event.order_id)
+        log.info("cell safe-stop requested after telemetry fault", order=event.order_id)
 
 monitor recovery_plan_drift on propose_recovery:
     capture summary.embedding, safe_steps, requires_operator
-    baseline from assure
     test conformal_martingale(alpha=0.01)
     on drifted: alert("recovery procedure drafts drifted")
     on undecided: log.debug("recovery monitor undecided")

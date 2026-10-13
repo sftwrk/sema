@@ -42,6 +42,16 @@ impl SemaProject {
             .map_err(Error::from_reason)
     }
 
+    #[napi]
+    pub fn call_json(&mut self, func: String, arg: Option<String>, module: Option<String>) -> Result<String> {
+        self.session.as_mut()
+            .ok_or_else(|| Error::from_reason("Sema project is closed"))?
+            .call_json(&module.unwrap_or_else(|| "main".to_string()), &func,
+                       &arg.unwrap_or_else(|| "null".to_string()))
+            .map(|outcome| outcome.value_json)
+            .map_err(Error::from_reason)
+    }
+
     /// Flush and verify the terminal run evidence. Idempotent.
     #[napi]
     pub fn close(&mut self) -> Result<()> {

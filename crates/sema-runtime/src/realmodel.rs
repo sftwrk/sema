@@ -16,6 +16,8 @@ pub const MAX_PROMPT_BYTES: usize = 1024 * 1024;
 #[cfg(feature = "real-model")]
 pub struct RealBackend {
     model: Option<sema_model::LocalModel>,
+    prepared_tokenizer: Option<sema_model::PreparedGenerationTokenizer>,
+    prepared_model_bound: bool,
     loaded_key: Option<String>,
     loaded_request: Option<String>,
     embedder: Option<sema_model::LocalEmbedder>,
@@ -32,9 +34,104 @@ pub struct RealBackend {
 
 #[cfg(feature = "real-model")]
 impl RealBackend {
+    /// Initialize only the FIRST-call canonical tokenizer. Every preparation
+    /// manifest/tokenizer/legacy-metadata read invokes `authorize(path)` before
+    /// access. The caller supplies fs.read authorization, NOT model.load.
+    /// Model loading is reserved for admitted generation. This method borrows
+    /// only the tokenizer slot, so cached weights cannot be dropped or reloaded.
+    pub fn prepare_complete_tokenizer(
+        &mut self,
+        root: &std::path::Path,
+        config: &crate::config::Config,
+        authorize: impl FnMut(&std::path::Path) -> Result<(), String>,
+    ) -> Result<(), String> {
+        prepare_complete_tokenizer_slot(&mut self.prepared_tokenizer, root, config, authorize)
+    }
+
+    /// Text/completion metering excludes tokenizer-added request special tokens.
+    /// Both counters use the exact prepared object, before and after admission.
+    pub fn count_tokens(&self, text: &str) -> Option<usize> {
+        match &self.prepared_tokenizer {
+            Some(prepared) => prepared.count_tokens(text),
+            None => self.model.as_ref()?.count_tokens(text),
+        }
+    }
+
+    /// Canonical request count includes the same special-token/postprocessor
+    /// encoding as generation. Use this for prompt admission and prompt usage.
+    pub fn count_request_tokens(&self, text: &str) -> Option<usize> {
+        match &self.prepared_tokenizer {
+            Some(prepared) => prepared.count_request_tokens(text),
+            None => self.model.as_ref()?.count_request_tokens(text),
+        }
+    }
+
+    pub(crate) fn tokenizer_identity(&self) -> Option<&str> {
+        self.prepared_tokenizer
+            .as_ref()
+            .map(|prepared| prepared.identity())
+            .or_else(|| self.model.as_ref().and(self.loaded_key.as_deref()))
+    }
+
+    /// Match configured requests, not the presence of already-loaded weights.
+    pub(crate) fn matches_generation(
+        &self,
+        bundle: Option<&str>,
+        legacy: Option<&(String, String)>,
+    ) -> bool {
+        self.prepared_tokenizer
+            .as_ref()
+            .is_some_and(|prepared| prepared.matches_generation(bundle, legacy))
+    }
+
+    /// Observe the actual weight cache; no synthetic operation counter.
+    #[cfg(test)]
+    pub(crate) fn complete_model_is_loaded(&self) -> bool {
+        self.model.is_some()
+    }
+
+    /// Only called by actual generation, after the caller's resource admission
+    /// and model.load authorization. Preparation never invokes this function.
+    fn ensure_prepared_generation(&mut self) -> Result<(), String> {
+        let prepared = self
+            .prepared_tokenizer
+            .as_ref()
+            .ok_or_else(|| "ModelLoadError: tokenizer was not prepared".to_string())?;
+        if self.prepared_model_bound {
+            return prepared
+                .verify_current()
+                .map_err(|error| format!("ModelTokenizerChanged: {error}"));
+        }
+        let artifacts = prepared
+            .open_artifacts()
+            .map_err(|error| format!("ModelTokenizerChanged: {error}"))?;
+        // Reuse matching cached weights, but bind the EXACT prepared tokenizer
+        // object. A different generation replaces weights only here, after admission.
+        let rebound = self
+            .model
+            .as_mut()
+            .is_some_and(|model| model.rebind_artifact_tokenizer(&artifacts));
+        if !rebound {
+            let model = sema_model::LocalModel::load_artifacts(&artifacts)
+                .map_err(|error| typed_model_error("ModelLoadError", &format!("{error:#}")))?;
+            self.model = Some(model);
+        }
+        self.loaded_key = Some(artifacts.identity().to_string());
+        self.loaded_request = None;
+        self.prepared_model_bound = true;
+        Ok(())
+    }
+
+    /// Actual loaded artifact identity, not merely a prepared tokenizer.
+    pub(crate) fn loaded_model_identity(&self) -> Option<&str> {
+        self.loaded_key.as_deref()
+    }
+
     pub fn new() -> Self {
         RealBackend {
             model: None,
+            prepared_tokenizer: None,
+            prepared_model_bound: false,
             loaded_key: None,
             loaded_request: None,
             embedder: None,
@@ -344,6 +441,15 @@ impl RealBackend {
         manifest: &str,
         identity: &str,
     ) -> Result<(), String> {
+        if let Some(prepared) = &self.prepared_tokenizer {
+            if !prepared.matches_bundle(root, manifest, identity) {
+                return Err(
+                    "ModelTokenizerChanged: bundle request differs from the prepared tokenizer"
+                        .into(),
+                );
+            }
+            return self.ensure_prepared_generation();
+        }
         if self.loaded_key.as_deref() == Some(identity) {
             return Ok(());
         }
@@ -363,6 +469,15 @@ impl RealBackend {
         gguf: &str,
         tokenizer: &str,
     ) -> Result<(), String> {
+        if let Some(prepared) = &self.prepared_tokenizer {
+            if !prepared.matches_legacy(root, gguf, tokenizer) {
+                return Err(
+                    "ModelTokenizerChanged: legacy request differs from the prepared tokenizer"
+                        .into(),
+                );
+            }
+            return self.ensure_prepared_generation();
+        }
         let request = format!("{}:{gguf}|{}:{tokenizer}", gguf.len(), tokenizer.len());
         if self.loaded_request.as_deref() == Some(&request) {
             return Ok(());
@@ -418,6 +533,60 @@ impl RealBackend {
     }
 }
 
+/// Deliberately cannot access RealBackend's model or weight-cache fields. Even
+/// rejected admission may retain this read-only tokenizer, never mutate weights.
+#[cfg(feature = "real-model")]
+fn prepare_complete_tokenizer_slot(
+    slot: &mut Option<sema_model::PreparedGenerationTokenizer>,
+    root: &std::path::Path,
+    config: &crate::config::Config,
+    mut authorize: impl FnMut(&std::path::Path) -> Result<(), String>,
+) -> Result<(), String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if let Some(prepared) = slot.as_ref() {
+            let matches = match (
+                config.model_bundle.as_deref(),
+                config.model_bundle_identity.as_deref(),
+                config.legacy_model_paths.as_ref(),
+            ) {
+                (Some(manifest), Some(identity), None) => prepared.matches_bundle(root, manifest, identity),
+                (None, None, Some((gguf, tokenizer))) => prepared.matches_legacy(root, gguf, tokenizer),
+                _ => false,
+            };
+            if !matches {
+                return Err("ModelTokenizerChanged: generation configuration differs from the prepared tokenizer".into());
+            }
+            return prepared.verify_tokenizer_authorized(&mut authorize).map_err(|error| {
+                match error {
+                    sema_model::ModelBundleError::Authorization(error) => error,
+                    error => format!("ModelTokenizerChanged: {error}"),
+                }
+            });
+        }
+        let prepared = match (
+            config.model_bundle.as_deref(),
+            config.model_bundle_identity.as_deref(),
+            config.legacy_model_paths.as_ref(),
+        ) {
+            (Some(manifest), Some(identity), None) => {
+                let prepared = sema_model::PreparedGenerationTokenizer::prepare_bundle(root, manifest, &mut authorize)
+                    .map_err(|error| error.to_string())?;
+                if prepared.identity() != identity {
+                    return Err("ModelTokenizerChanged: bundle identity changed after configuration".into());
+                }
+                prepared
+            }
+            (None, None, Some((gguf, tokenizer))) => {
+                sema_model::PreparedGenerationTokenizer::prepare_legacy(root, gguf, tokenizer, &mut authorize)
+                    .map_err(|error| error.to_string())?
+            }
+            _ => return Err("ModelConfigError: complete-tokenizer preparation requires exactly one configured generation backend".into()),
+        };
+        *slot = Some(prepared);
+        Ok(())
+    })).map_err(|panic| format!("ModelLoadError: tokenizer initialization panicked: {}", panic_detail(&panic)))?
+}
+
 #[cfg(feature = "real-model")]
 fn typed_model_error(default_kind: &str, message: &str) -> String {
     if message.starts_with("Model") && message.contains(": ") {
@@ -461,6 +630,222 @@ fn panic_detail(panic: &Box<dyn std::any::Any + Send>) -> String {
 #[cfg(all(test, feature = "real-model"))]
 mod tests {
     use super::catch_backend;
+
+    // Feature-local canonical tokenization, not actual-model qualification.
+    // None of these tests invokes inference or requires valid GGUF weights.
+    const PLANNING_TOKENIZER: &[u8] = br#"{"version":"1.0","truncation":null,"padding":null,"added_tokens":[],"normalizer":null,"pre_tokenizer":{"type":"Whitespace"},"post_processor":null,"decoder":null,"model":{"type":"WordLevel","vocab":{"<unk>":0,"hello":1,"world":2},"unk_token":"<unk>"}}"#;
+
+    fn tokenizer_fixture() -> (tempfile::TempDir, crate::config::Config) {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("model.gguf"),
+            b"invalid weights are not loaded by preparation",
+        )
+        .unwrap();
+        std::fs::write(root.path().join("tokenizer.json"), PLANNING_TOKENIZER).unwrap();
+        let mut config = crate::config::Config::default();
+        config.legacy_model_paths = Some(("model.gguf".into(), "tokenizer.json".into()));
+        (root, config)
+    }
+
+    #[test]
+    fn first_call_preparation_counts_without_loading_weights() {
+        let (root, config) = tokenizer_fixture();
+        let mut backend = super::RealBackend::new();
+        assert_eq!(backend.count_tokens("hello world"), None);
+        backend
+            .prepare_complete_tokenizer(root.path(), &config, |_| Ok(()))
+            .unwrap();
+        let identity = backend.tokenizer_identity().unwrap().to_string();
+        assert_eq!(backend.count_tokens("hello world"), Some(2));
+        assert!(backend.model.is_none());
+        assert!(backend.loaded_key.is_none());
+        assert!(backend.matches_generation(None, config.legacy_model_paths.as_ref()));
+        assert!(!backend.matches_generation(Some(&identity), None));
+        backend
+            .prepare_complete_tokenizer(root.path(), &config, |_| Ok(()))
+            .unwrap();
+        assert_eq!(backend.tokenizer_identity(), Some(identity.as_str()));
+        assert!(backend.model.is_none());
+    }
+
+    #[test]
+    fn prepared_runtime_denies_tokenizer_and_configuration_changes() {
+        let (root, mut config) = tokenizer_fixture();
+        let mut backend = super::RealBackend::new();
+        backend
+            .prepare_complete_tokenizer(root.path(), &config, |_| Ok(()))
+            .unwrap();
+        let identity = backend.tokenizer_identity().unwrap().to_string();
+        config.legacy_model_paths = Some(("other.gguf".into(), "tokenizer.json".into()));
+        assert!(!backend.matches_generation(None, config.legacy_model_paths.as_ref()));
+        let error = backend
+            .prepare_complete_tokenizer(root.path(), &config, |_| Ok(()))
+            .unwrap_err();
+        assert!(error.starts_with("ModelTokenizerChanged:"), "{error}");
+        // This public generation call must fail at request identity checking,
+        // before touching weights or invoking any inference.
+        let error = backend
+            .generate_legacy_paths(root.path(), "other.gguf", "tokenizer.json", "hello", 1)
+            .unwrap_err();
+        assert!(error.starts_with("ModelTokenizerChanged:"), "{error}");
+        config.legacy_model_paths = Some(("model.gguf".into(), "tokenizer.json".into()));
+        std::fs::write(root.path().join("tokenizer.json"), b"{}").unwrap();
+        let error = backend
+            .prepare_complete_tokenizer(root.path(), &config, |_| Ok(()))
+            .unwrap_err();
+        assert!(error.starts_with("ModelTokenizerChanged:"), "{error}");
+        let error = backend
+            .generate_legacy_paths(root.path(), "model.gguf", "tokenizer.json", "hello", 1)
+            .unwrap_err();
+        assert!(error.starts_with("ModelTokenizerChanged:"), "{error}");
+        assert_eq!(backend.count_tokens("hello world"), Some(2));
+        assert_eq!(backend.tokenizer_identity(), Some(identity.as_str()));
+        assert!(backend.model.is_none());
+    }
+
+    #[test]
+    fn prepared_runtime_denies_stream_and_root_switches_before_inference() {
+        let (root, config) = tokenizer_fixture();
+        let (other, _) = tokenizer_fixture();
+        let mut backend = super::RealBackend::new();
+        backend
+            .prepare_complete_tokenizer(root.path(), &config, |_| Ok(()))
+            .unwrap();
+        let error = backend
+            .generate_legacy_paths_stream(
+                other.path(),
+                "model.gguf",
+                "tokenizer.json",
+                "hello",
+                1,
+                |_| panic!("no callback before generation admission"),
+            )
+            .unwrap_err();
+        assert!(error.starts_with("ModelTokenizerChanged:"), "{error}");
+        assert!(backend.model.is_none());
+        assert!(backend
+            .prepare_complete_tokenizer(other.path(), &config, |_| Ok(()))
+            .is_err());
+    }
+
+    #[test]
+    fn preparation_observes_reads_preserves_cache_and_propagates_denial() {
+        let (root, config) = tokenizer_fixture();
+        let mut backend = super::RealBackend::new();
+        // These are cache-metadata sentinels, not mock weights or model
+        // qualification. The slot helper cannot borrow or alter cached weights.
+        backend.loaded_key = Some("existing-generation".into());
+        backend.loaded_request = Some("existing-request".into());
+        let mut operations = Vec::new();
+        backend
+            .prepare_complete_tokenizer(root.path(), &config, |path| {
+                operations.push(("fs.read", path.file_name().unwrap().to_owned()));
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            operations,
+            vec![
+                ("fs.read", std::ffi::OsString::from("model.gguf")),
+                ("fs.read", std::ffi::OsString::from("tokenizer.json")),
+            ]
+        );
+        assert_eq!(backend.loaded_key.as_deref(), Some("existing-generation"));
+        assert_eq!(backend.loaded_request.as_deref(), Some("existing-request"));
+        assert!(!backend.prepared_model_bound);
+        assert!(backend.model.is_none());
+        let identity = backend.tokenizer_identity().unwrap().to_string();
+        operations.clear();
+        let error = backend
+            .prepare_complete_tokenizer(root.path(), &config, |path| {
+                operations.push(("fs.read", path.file_name().unwrap().to_owned()));
+                Err("CapabilityDenied: tokenizer fs.read".into())
+            })
+            .unwrap_err();
+        assert_eq!(error, "CapabilityDenied: tokenizer fs.read");
+        assert_eq!(
+            operations,
+            vec![("fs.read", std::ffi::OsString::from("tokenizer.json"))]
+        );
+        assert_eq!(backend.tokenizer_identity(), Some(identity.as_str()));
+        assert_eq!(backend.loaded_key.as_deref(), Some("existing-generation"));
+        assert_eq!(backend.loaded_request.as_deref(), Some("existing-request"));
+        assert!(!backend.prepared_model_bound);
+        assert!(backend.model.is_none());
+    }
+
+    #[test]
+    fn denied_initial_read_does_not_touch_weights_or_initialize_tokenizer() {
+        let root = tempfile::tempdir().unwrap();
+        let mut config = crate::config::Config::default();
+        config.legacy_model_paths = Some(("absent.gguf".into(), "absent.json".into()));
+        let mut backend = super::RealBackend::new();
+        let mut reads = Vec::new();
+        let error = backend
+            .prepare_complete_tokenizer(root.path(), &config, |path| {
+                reads.push(path.to_path_buf());
+                Err("CapabilityDenied: metadata fs.read".into())
+            })
+            .unwrap_err();
+        assert_eq!(error, "CapabilityDenied: metadata fs.read");
+        assert_eq!(reads, vec![root.path().join("absent.gguf")]);
+        assert!(backend.prepared_tokenizer.is_none());
+        assert!(backend.model.is_none());
+    }
+
+    #[test]
+    fn prepared_request_counter_includes_bos_but_text_counter_does_not() {
+        // Tokenizer-only qualification: invalid weights are never loaded.
+        let (root, config) = tokenizer_fixture();
+        let mut tokenizer: serde_json::Value = serde_json::from_slice(PLANNING_TOKENIZER).unwrap();
+        tokenizer["model"]["vocab"]["<s>"] = serde_json::json!(3);
+        tokenizer["added_tokens"] = serde_json::json!([{
+            "id": 3, "content": "<s>", "single_word": false,
+            "lstrip": false, "rstrip": false, "normalized": false, "special": true
+        }]);
+        tokenizer["post_processor"] = serde_json::json!({
+            "type": "TemplateProcessing",
+            "single": [
+                {"SpecialToken": {"id": "<s>", "type_id": 0}},
+                {"Sequence": {"id": "A", "type_id": 0}}
+            ],
+            "pair": [
+                {"SpecialToken": {"id": "<s>", "type_id": 0}},
+                {"Sequence": {"id": "A", "type_id": 0}},
+                {"Sequence": {"id": "B", "type_id": 1}}
+            ],
+            "special_tokens": {"<s>": {"id": "<s>", "ids": [3], "tokens": ["<s>"]}}
+        });
+        std::fs::write(
+            root.path().join("tokenizer.json"),
+            serde_json::to_vec(&tokenizer).unwrap(),
+        )
+        .unwrap();
+        let mut backend = super::RealBackend::new();
+        assert_eq!(backend.count_request_tokens("hello world"), None);
+        assert!(!backend.complete_model_is_loaded());
+        backend
+            .prepare_complete_tokenizer(root.path(), &config, |_| Ok(()))
+            .unwrap();
+        let identity = backend.tokenizer_identity().unwrap().to_string();
+        assert_eq!(backend.count_tokens("hello world"), Some(2));
+        assert_eq!(backend.count_request_tokens("hello world"), Some(3));
+        assert_eq!(
+            backend
+                .prepared_tokenizer
+                .as_ref()
+                .unwrap()
+                .count_request_tokens("hello world"),
+            Some(3)
+        );
+        backend
+            .prepare_complete_tokenizer(root.path(), &config, |_| Ok(()))
+            .unwrap();
+        assert_eq!(backend.count_request_tokens("hello world"), Some(3));
+        assert_eq!(backend.tokenizer_identity(), Some(identity.as_str()));
+        assert!(!backend.complete_model_is_loaded());
+    }
 
     #[test]
     fn configured_backend_panics_are_typed() {

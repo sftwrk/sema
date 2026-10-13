@@ -35,38 +35,22 @@ pub struct Quantity64 {
     dimensions: [i16; 7],
 }
 
-/// Seven SI base dimensions in the stored order: length, mass, time, electric
-/// current, temperature, amount of substance, and luminous intensity.
-pub const SI_BASE_UNITS: &[(&str, [i16; 7])] = &[
-    ("m", [1, 0, 0, 0, 0, 0, 0]),
-    ("kg", [0, 1, 0, 0, 0, 0, 0]),
-    ("s", [0, 0, 1, 0, 0, 0, 0]),
-    ("A", [0, 0, 0, 1, 0, 0, 0]),
-    ("K", [0, 0, 0, 0, 1, 0, 0]),
-    ("mol", [0, 0, 0, 0, 0, 1, 0]),
-    ("cd", [0, 0, 0, 0, 0, 0, 1]),
-];
-
-/// Curated coherent SI derived units accepted by the bounded quantity domain.
-pub const SI_DERIVED_UNITS: &[(&str, [i16; 7])] = &[
-    ("rad", [0, 0, 0, 0, 0, 0, 0]),
-    ("Hz", [0, 0, -1, 0, 0, 0, 0]),
-    ("N", [1, 1, -2, 0, 0, 0, 0]),
-    ("Pa", [-1, 1, -2, 0, 0, 0, 0]),
-    ("J", [2, 1, -2, 0, 0, 0, 0]),
-    ("W", [2, 1, -3, 0, 0, 0, 0]),
-    ("C", [0, 0, 1, 1, 0, 0, 0]),
-    ("V", [2, 1, -3, -1, 0, 0, 0]),
-    ("ohm", [2, 1, -3, -2, 0, 0, 0]),
-];
+/// The seven SI base units and curated derived units live in the one unit
+/// table (`sema_core::units`, LANGUAGE §5.55); re-exported for existing callers.
+pub use sema_core::units::{canonical_unit, SI_BASE_UNITS, SI_DERIVED_UNITS};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ScientificDomainError {
     Domain(String),
-    IncompatibleUnits { left: [i16; 7], right: [i16; 7] },
+    IncompatibleUnits {
+        left: [i16; 7],
+        right: [i16; 7],
+    },
     NonFinite(String),
     Resource(String),
     UnknownUnit(String),
+    /// A malformed unit expression (`m//s`, `m^1.5`).
+    InvalidUnit(String),
 }
 
 impl fmt::Display for ScientificDomainError {
@@ -76,12 +60,15 @@ impl fmt::Display for ScientificDomainError {
             Self::IncompatibleUnits { left, right } => {
                 write!(
                     formatter,
-                    "UnitError: incompatible dimensions {left:?} and {right:?}"
+                    "DimensionError: incompatible dimensions {} and {}",
+                    canonical_unit(*left),
+                    canonical_unit(*right)
                 )
             }
             Self::NonFinite(message) => write!(formatter, "NonFinite: {message}"),
             Self::Resource(message) => write!(formatter, "ResourceLimit: {message}"),
             Self::UnknownUnit(unit) => write!(formatter, "UnitError: unknown unit `{unit}`"),
+            Self::InvalidUnit(message) => write!(formatter, "UnitError: {message}"),
         }
     }
 }
@@ -427,6 +414,15 @@ impl Quantity64 {
                 "quantity magnitude must be finite".into(),
             ));
         }
+        if dimensions
+            .iter()
+            .any(|exponent| exponent.unsigned_abs() > sema_core::units::MAX_EXPONENT.unsigned_abs())
+        {
+            return Err(ScientificDomainError::Resource(format!(
+                "dimension exponent exceeds ±{}",
+                sema_core::units::MAX_EXPONENT
+            )));
+        }
         Ok(Self {
             value_si,
             dimensions,
@@ -460,7 +456,8 @@ impl Quantity64 {
     pub fn checked_mul(self, other: Self) -> Result<Self, ScientificDomainError> {
         Self::from_si(
             self.value_si * other.value_si,
-            combine_dimensions(self.dimensions, other.dimensions, i16::checked_add)?,
+            sema_core::units::add_dims(self.dimensions, other.dimensions)
+                .map_err(exponent_limit)?,
         )
     }
 
@@ -472,7 +469,8 @@ impl Quantity64 {
         }
         Self::from_si(
             self.value_si / other.value_si,
-            combine_dimensions(self.dimensions, other.dimensions, i16::checked_sub)?,
+            sema_core::units::add_dims(self.dimensions, negated(other.dimensions))
+                .map_err(exponent_limit)?,
         )
     }
 
@@ -481,15 +479,16 @@ impl Quantity64 {
     }
 
     pub fn checked_pow(self, exponent: i32) -> Result<Self, ScientificDomainError> {
-        let exponent_dimension = i16::try_from(exponent).map_err(|_| {
-            ScientificDomainError::Resource("unit exponent exceeds i16 bounds".into())
-        })?;
-        let mut dimensions = self.dimensions;
-        for dimension in &mut dimensions {
-            *dimension = dimension.checked_mul(exponent_dimension).ok_or_else(|| {
-                ScientificDomainError::Resource("unit exponent exceeds i16 bounds".into())
+        let dimensions = i16::try_from(exponent)
+            .map_err(|_| {
+                ScientificDomainError::Resource(format!(
+                    "dimension exponent exceeds ±{}",
+                    sema_core::units::MAX_EXPONENT
+                ))
+            })
+            .and_then(|exponent| {
+                sema_core::units::scale_dims(self.dimensions, exponent).map_err(exponent_limit)
             })?;
-        }
         Self::from_si(self.value_si.powi(exponent), dimensions)
     }
 
@@ -517,168 +516,53 @@ fn map_interval(error: IntervalError) -> ScientificDomainError {
 }
 
 fn unit_definition(unit: &str) -> Result<(f64, [i16; 7]), ScientificDomainError> {
-    let definition = match unit {
-        "1" | "rad" => (1.0, [0, 0, 0, 0, 0, 0, 0]),
-        "m" => (1.0, [1, 0, 0, 0, 0, 0, 0]),
-        "km" => (1_000.0, [1, 0, 0, 0, 0, 0, 0]),
-        "cm" => (0.01, [1, 0, 0, 0, 0, 0, 0]),
-        "mm" => (0.001, [1, 0, 0, 0, 0, 0, 0]),
-        "s" => (1.0, [0, 0, 1, 0, 0, 0, 0]),
-        "min" => (60.0, [0, 0, 1, 0, 0, 0, 0]),
-        "h" => (3_600.0, [0, 0, 1, 0, 0, 0, 0]),
-        "kg" => (1.0, [0, 1, 0, 0, 0, 0, 0]),
-        "g" => (0.001, [0, 1, 0, 0, 0, 0, 0]),
-        "A" => (1.0, [0, 0, 0, 1, 0, 0, 0]),
-        "K" => (1.0, [0, 0, 0, 0, 1, 0, 0]),
-        "mol" => (1.0, [0, 0, 0, 0, 0, 1, 0]),
-        "cd" => (1.0, [0, 0, 0, 0, 0, 0, 1]),
-        "Hz" => (1.0, [0, 0, -1, 0, 0, 0, 0]),
-        "N" => (1.0, [1, 1, -2, 0, 0, 0, 0]),
-        "Pa" => (1.0, [-1, 1, -2, 0, 0, 0, 0]),
-        "J" => (1.0, [2, 1, -2, 0, 0, 0, 0]),
-        "W" => (1.0, [2, 1, -3, 0, 0, 0, 0]),
-        "C" => (1.0, [0, 0, 1, 1, 0, 0, 0]),
-        "V" => (1.0, [2, 1, -3, -1, 0, 0, 0]),
-        "ohm" => (1.0, [2, 1, -3, -2, 0, 0, 0]),
-        _ => return canonical_unit_definition(unit),
-    };
-    Ok(definition)
+    sema_core::units::resolve(unit).map_err(|error| match error {
+        sema_core::units::UnitError::Unknown(unit) => ScientificDomainError::UnknownUnit(unit),
+        sema_core::units::UnitError::Resource(message) => ScientificDomainError::Resource(message),
+        affine @ sema_core::units::UnitError::Affine(_) => {
+            ScientificDomainError::Domain(affine.to_string())
+        }
+        sema_core::units::UnitError::Syntax(message) => ScientificDomainError::InvalidUnit(message),
+    })
 }
 
-fn canonical_unit_definition(unit: &str) -> Result<(f64, [i16; 7]), ScientificDomainError> {
-    const MAX_CANONICAL_UNIT_BYTES: usize = 128;
-    if unit.is_empty() || unit.len() > MAX_CANONICAL_UNIT_BYTES {
-        return Err(ScientificDomainError::UnknownUnit(unit.into()));
-    }
-    let mut dimensions = [0_i16; 7];
-    let mut factors = 0_usize;
-    for factor in unit.split('*') {
-        factors += 1;
-        if factors > SI_BASE_UNITS.len() {
-            return Err(ScientificDomainError::Resource(format!(
-                "unit expression exceeds {} factors",
-                SI_BASE_UNITS.len()
-            )));
-        }
-        let (name, exponent) = match factor.split_once('^') {
-            Some((name, exponent)) => (
-                name,
-                exponent
-                    .parse::<i16>()
-                    .map_err(|_| ScientificDomainError::UnknownUnit(unit.into()))?,
-            ),
-            None => (factor, 1),
-        };
-        let factor_dimensions = SI_BASE_UNITS
-            .iter()
-            .chain(SI_DERIVED_UNITS)
-            .find(|(candidate, _)| *candidate == name)
-            .map(|(_, dimensions)| *dimensions)
-            .ok_or_else(|| ScientificDomainError::UnknownUnit(unit.into()))?;
-        for (target, factor) in dimensions.iter_mut().zip(factor_dimensions) {
-            let contribution = factor
-                .checked_mul(exponent)
-                .ok_or_else(|| ScientificDomainError::Resource("unit exponent overflow".into()))?;
-            *target = target
-                .checked_add(contribution)
-                .ok_or_else(|| ScientificDomainError::Resource("unit exponent overflow".into()))?;
-        }
-    }
-    Ok((1.0, dimensions))
-}
-
-/// Return one deterministic coherent SI spelling for a dimension vector.
-pub fn canonical_unit(dimensions: [i16; 7]) -> String {
-    if dimensions == [0; 7] {
-        return "1".into();
-    }
-    if let Some((name, _)) = SI_DERIVED_UNITS
-        .iter()
-        .find(|(_, candidate)| *candidate == dimensions)
-    {
-        return (*name).into();
-    }
-    if let Some((name, _)) = SI_BASE_UNITS
-        .iter()
-        .find(|(_, candidate)| *candidate == dimensions)
-    {
-        return (*name).into();
-    }
-    let mut factors = Vec::with_capacity(7);
-    for ((name, _), exponent) in SI_BASE_UNITS.iter().zip(dimensions) {
-        if exponent == 1 {
-            factors.push((*name).to_string());
-        } else if exponent != 0 {
-            factors.push(format!("{name}^{exponent}"));
-        }
-    }
-    factors.join("*")
-}
-
-/// Resolve one explicit SI prefix to its decimal scale.
+/// Resolve one explicit SI prefix (`sema_core::units::PREFIXES`; the empty
+/// prefix is 1) to its decimal scale.
 pub fn si_prefix_scale(prefix: &str) -> Result<f64, ScientificDomainError> {
-    match prefix {
-        "Q" => Ok(1e30),
-        "R" => Ok(1e27),
-        "Y" => Ok(1e24),
-        "Z" => Ok(1e21),
-        "E" => Ok(1e18),
-        "P" => Ok(1e15),
-        "T" => Ok(1e12),
-        "G" => Ok(1e9),
-        "M" => Ok(1e6),
-        "k" => Ok(1e3),
-        "h" => Ok(1e2),
-        "da" => Ok(1e1),
-        "" => Ok(1.0),
-        "d" => Ok(1e-1),
-        "c" => Ok(1e-2),
-        "m" => Ok(1e-3),
-        "u" | "µ" => Ok(1e-6),
-        "n" => Ok(1e-9),
-        "p" => Ok(1e-12),
-        "f" => Ok(1e-15),
-        "a" => Ok(1e-18),
-        "z" => Ok(1e-21),
-        "y" => Ok(1e-24),
-        "r" => Ok(1e-27),
-        "q" => Ok(1e-30),
-        _ => Err(ScientificDomainError::Domain(format!(
-            "unknown SI prefix `{prefix}`"
-        ))),
+    if prefix.is_empty() {
+        return Ok(1.0);
     }
+    sema_core::units::PREFIXES
+        .iter()
+        .find(|candidate| candidate.symbol == prefix)
+        .map(|candidate| candidate.scale)
+        .ok_or_else(|| ScientificDomainError::Domain(format!("unknown SI prefix `{prefix}`")))
 }
 
-/// Resolve one pinned SI physical constant to its SI value and dimensions.
+/// Resolve one physical constant (CODATA 2018, the one table in
+/// `sema_core::units::CONSTANTS`) to its SI value and dimensions.
 pub fn physical_constant(name: &str) -> Result<Quantity64, ScientificDomainError> {
-    let (value_si, dimensions) = match name {
-        "c" | "speed_of_light" => (299_792_458.0, [1, 0, -1, 0, 0, 0, 0]),
-        "h" | "planck_constant" => (6.626_070_15e-34, [2, 1, -1, 0, 0, 0, 0]),
-        "G" | "gravitational_constant" => (6.674_30e-11, [3, -1, -2, 0, 0, 0, 0]),
-        "e" | "elementary_charge" => (1.602_176_634e-19, [0, 0, 1, 1, 0, 0, 0]),
-        "k_B" | "boltzmann_constant" => (1.380_649e-23, [2, 1, -2, 0, -1, 0, 0]),
-        "N_A" | "avogadro_constant" => (6.022_140_76e23, [0, 0, 0, 0, 0, -1, 0]),
-        _ => {
-            return Err(ScientificDomainError::Domain(format!(
-                "unknown physical constant `{name}`"
-            )))
-        }
-    };
-    Quantity64::from_si(value_si, dimensions)
+    let constant = sema_core::units::constant_named(name).ok_or_else(|| {
+        ScientificDomainError::Domain(format!(
+            "unknown physical constant `{name}`; known: {}",
+            sema_core::units::CONSTANTS
+                .iter()
+                .map(|constant| constant.name)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))
+    })?;
+    Quantity64::from_si(constant.value_si, constant.dims)
 }
 
-fn combine_dimensions(
-    left: [i16; 7],
-    right: [i16; 7],
-    operation: fn(i16, i16) -> Option<i16>,
-) -> Result<[i16; 7], ScientificDomainError> {
-    let mut result = [0; 7];
-    for index in 0..7 {
-        result[index] = operation(left[index], right[index]).ok_or_else(|| {
-            ScientificDomainError::Resource("unit exponent exceeds i16 bounds".into())
-        })?;
-    }
-    Ok(result)
+/// Every quantity's exponents stay within ±`sema_core::units::MAX_EXPONENT`,
+/// the bound unit expressions parse, so each value prints and round-trips.
+fn exponent_limit(error: sema_core::units::UnitError) -> ScientificDomainError {
+    ScientificDomainError::Resource(error.to_string())
+}
+
+fn negated(dimensions: [i16; 7]) -> [i16; 7] {
+    dimensions.map(i16::saturating_neg)
 }
 
 fn binomial(n: usize, k: usize) -> BigInt {

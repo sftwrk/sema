@@ -191,12 +191,12 @@ fn meter_and_budget_scopes() {
     );
     assert_eq!(
         out["prompt_tokens"],
-        vec!["5"],
-        "meter should sum prompt tokens (3 + 2 words)"
+        vec!["6"],
+        "meter should sum prompt tokens (ceil(16/4) + ceil(7/4) bytes-based tokens)"
     );
     assert_eq!(
         out["budget_raised"],
         vec!["1"],
-        "budget(calls=1) should raise on the 2nd call"
+        "budget(model_calls=1) should raise before the 2nd call"
     );
 }

@@ -21,6 +21,8 @@ below.
 
 ## `if` / `elif` / `else`
 
+**Named real-context fragment — `language-control-flow-1`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 def tier(score: f32) -> str !{}:
     if score >= 0.9:
@@ -35,6 +37,8 @@ A binding made inside an `if` arm is visible after the block — blocks do not o
 new scope. For the concise expression form (only the taken branch is evaluated),
 use the conditional expression `x if cond else y`, which chains:
 
+**Named real-context fragment — `language-control-flow-2`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 label = "hot" if score > 0.9 else ("warm" if score > 0.5 else "cold")
 ```
@@ -43,33 +47,62 @@ label = "hot" if score > 0.9 else ("warm" if score > 0.5 else "cold")
 
 `for` iterates any `Iterable` — lists, dicts, sets, ranges, and `Stream[T]`:
 
-```sema
-mut best_score = 0.0
-for resource in resources:
-    if resource.capacity <= 0:
-        continue
-    score = fit(incident, resource)
-    if score > best_score:
-        best_score = score
+**Complete executable program — `language-control-flow-3`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
-for incident in stream:          # Stream[T] is Iterable, with backpressure
-    handle(incident)
+```sema
+stream def readings() -> Stream[int] !{}:
+    yield 0
+    yield 3
+    yield 7
+
+def main() -> int !{observe.record}:
+    mut best = 0
+    for capacity in [0, 3, 7]:
+        if capacity <= 0:
+            continue
+        if capacity > best:
+            best = capacity
+    mut total = 0
+    for capacity in readings():
+        total += capacity
+    ensure best == 7
+    ensure total == 10
+    print(f"best={best} total={total}")
+    return total
 ```
 
 Comprehensions are the expression form of the same protocol:
 
+**Named real-context fragment — `language-control-flow-4`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
-kept = [x for x in xs if p(x)]
+struct User:
+    id: int
+
+def positive(x: int) -> bool !{}:
+    return x > 0
+
+xs = [-1, 0, 2, 3]
+users = [User(id=1), User(id=2)]
+kept = [x for x in xs if positive(x)]
 by_id = {u.id: u for u in users}
 ```
 
 ## `while`
 
+**Complete executable program — `language-control-flow-5`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
-mut i = 0
-while i < len(rows) and not done:
-    process(rows[i])
-    i = i + 1
+def main() -> int !{}:
+    rows = [2, 3, 8]
+    mut i = 0
+    mut total = 0
+    while i < len(rows) and total < 5:
+        total += rows[i]
+        i += 1
+    ensure i == 2
+    ensure total == 5
+    return total
 ```
 
 `while` runs under a runaway guard. For agent-style "keep going until a condition
@@ -82,11 +115,25 @@ Alongside `while`/`for`, `loop … until` is the declarative surface for a **bou
 agentic loop**. The body runs, *then* the condition is checked — it is a do-until,
 so it runs **at least once**:
 
+**Complete executable program — `language-control-flow-6`.** Complete finite evidence-accumulation loop; confidence is the observed fraction of this fixed evidence list, not a model-calibrated probability. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
-loop until decision.confidence >= 0.9 max_iters 8:
-    analysis  = breakdown(query, state)
-    state.facts += fact_extract(search(query_gen(analysis)))
-    decision   = decide(query, state)
+struct ResearchState:
+    facts: list[str]
+
+def main() -> int !{observe.record}:
+    evidence = ["A measured 3", "B measured 5", "C measured 8"]
+    mut state = ResearchState(facts=[])
+    mut confidence = 0.0
+    mut index = 0
+    loop until confidence >= 0.9 max_iters len(evidence):
+        state.facts += [evidence[index]]
+        index += 1
+        confidence = f64(len(state.facts)) / f64(len(evidence))
+    ensure state.facts == evidence
+    ensure index == 3
+    print(f"facts={len(state.facts)} iterations={index}")
+    return index
 ```
 
 - `max_iters <n>` bounds the iteration count. Omit it and the loop runs until the
@@ -95,16 +142,26 @@ loop until decision.confidence >= 0.9 max_iters 8:
 - It replaces the hand-rolled counter-and-break pattern with something that states
   its intent and its bound.
 
-A real, runnable use from the [`research-agent`
-example](/reference/examples-api/research-agent/) — iterate until a Bayesian
-belief crosses a confidence threshold, bounded by the evidence available:
+A complete finite example using the same `Belief` API as the
+[`research-agent` example](/reference/examples-api/research-agent/): iterate
+until the Beta-Bernoulli posterior mean crosses a threshold, bounded by the
+evidence available. This numerical threshold alone is not a calibration claim:
+
+**Complete executable program — `language-control-flow-7`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
-mut belief = Belief(alpha=1.0, beta=1.0, history=[0.5])
-mut iters = 0
-loop until belief.confidence() >= 0.7 max_iters len(decisions):
-    belief.update(decisions[iters])
-    iters = iters + 1
+from std.belief import Belief
+
+def main() -> int !{}:
+    decisions = [1.0, 1.0, 1.0, 0.0]
+    mut belief = Belief(alpha=1.0, beta=1.0, history=[0.5])
+    mut iters = 0
+    loop until belief.confidence() >= 0.7 max_iters len(decisions):
+        belief.update(decisions[iters])
+        iters += 1
+    ensure iters == 2
+    ensure belief.confidence() == 0.75
+    return iters
 ```
 
 :::tip[The value-returning form]
@@ -122,7 +179,9 @@ at scope exit — on success, failure, *and* cancellation, in reverse acquisitio
 order. There are **no user destructors or finalizers**, because nondeterministic
 finalization would break replay.
 
-```sema
+**Non-runnable sketch.** Resource-lifetime shape only; cfg, the database connection/provider and query belong to an application, not this standalone page.
+
+```text
 with db.connect(cfg.ledger_dsn) as conn:      # acquire is an effect; release is deterministic
     rows = conn.query(query)
 # `conn` is released here and cannot be referenced afterwards
@@ -131,7 +190,9 @@ with db.connect(cfg.ledger_dsn) as conn:      # acquire is an effect; release is
 The same construct expresses three things — policy scoping, model rebinding, and
 resource lifetimes are all one mechanism:
 
-```sema
+**Non-runnable sketch.** Three independent scope shapes, not one program; each needs its application policy/model/callable declarations. Meter values must be copied inside the scope before using them outside.
+
+```text
 with policy(NoExecFromGen):                    # scope a governance policy
     run_pipeline(inputs)
 
@@ -160,7 +221,9 @@ table](/language/error-handling/#no-cascade-tax--the-mainstream-vocabulary-flat)
 `match`/`case` is the structural branching construct — it destructures structs,
 enums, tuples, and regex captures, with exhaustiveness checking and guards:
 
-```sema
+**Non-runnable sketch.** Option-handling shape only; application assignment, commit and defer operations are intentionally not defined here.
+
+```text
 match choose_assignment(incident, resources):
     case Some(assignment): commit(assignment)
     case None:             defer(incident)

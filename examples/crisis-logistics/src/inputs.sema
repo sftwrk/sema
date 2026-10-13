@@ -1,0 +1,215 @@
+from crisis_logistics.domain import GeoPoint, Incident, IncidentKind, Report, Resource, ResourceKind, RouteRisk, Severity, SourceKind
+from crisis_logistics.policies import CrisisService
+
+assure silver
+
+pub struct NormalizedReport:
+    report: Report
+    incident: Incident
+
+pub struct OfflineRoute:
+    resource_id: str
+    incident_id: str
+    risk: RouteRisk
+    invariant len(resource_id) > 0 and len(incident_id) > 0
+
+def parse_source(value: str) -> SourceKind !{}:
+    require value in ["agency", "responder", "sensor", "public_tip", "media"]
+    match value:
+        case "agency":
+            return SourceKind.agency
+        case "responder":
+            return SourceKind.responder
+        case "sensor":
+            return SourceKind.sensor
+        case "public_tip":
+            return SourceKind.public_tip
+        case _:
+            return SourceKind.media
+
+def parse_kind(value: str) -> IncidentKind !{}:
+    require value in ["flood", "wildfire", "medical", "shelter", "road_block", "power", "water", "unknown"]
+    match value:
+        case "flood":
+            return IncidentKind.flood
+        case "wildfire":
+            return IncidentKind.wildfire
+        case "medical":
+            return IncidentKind.medical
+        case "shelter":
+            return IncidentKind.shelter
+        case "road_block":
+            return IncidentKind.road_block
+        case "power":
+            return IncidentKind.power
+        case "water":
+            return IncidentKind.water
+        case _:
+            return IncidentKind.unknown
+
+def parse_severity(value: str) -> Severity !{}:
+    require value in ["watch", "urgent", "critical", "life_safety"]
+    match value:
+        case "watch":
+            return Severity.watch
+        case "urgent":
+            return Severity.urgent
+        case "critical":
+            return Severity.critical
+        case _:
+            return Severity.life_safety
+
+def parse_resource_kind(value: str) -> ResourceKind !{}:
+    require value in ["ambulance", "rescue_boat", "water_truck", "generator", "shelter_bed", "drone", "debris_team"]
+    match value:
+        case "ambulance":
+            return ResourceKind.ambulance
+        case "rescue_boat":
+            return ResourceKind.rescue_boat
+        case "water_truck":
+            return ResourceKind.water_truck
+        case "generator":
+            return ResourceKind.generator
+        case "shelter_bed":
+            return ResourceKind.shelter_bed
+        case "drone":
+            return ResourceKind.drone
+        case _:
+            return ResourceKind.debris_team
+
+def require_keys(raw, keys: list[str]) -> None !{}:
+    require domain_of(raw) == "dict"
+    for key in keys:
+        ensure key in raw
+
+def admit_text(raw) -> str !{}:
+    require domain_of(raw) == "str"
+    return raw
+
+def admit_strings(raw) -> list[str] !{}:
+    require domain_of(raw) == "list"
+    for item in raw:
+        ensure domain_of(item) == "str"
+    return raw
+
+def admit_integer(raw) -> int !{}:
+    require domain_of(raw) == "machine_int"
+    return raw
+
+def admit_real(raw) -> f64 !{}:
+    require domain_of(raw) in ["machine_int", "real"]
+    number = f64(raw)
+    ensure is_finite(number)
+    return number
+
+@CrisisService
+pub def read_json_rows(path: str) -> list[any] !{fs.read}:
+    rows = json.read(path)
+    ensure domain_of(rows) == "list"
+    return rows
+
+def decode_point(raw) -> GeoPoint !{}:
+    require_keys(raw, ["lat", "lon", "label"])
+    point = GeoPoint(lat=admit_real(raw["lat"]), lon=admit_real(raw["lon"]), label=admit_text(raw["label"]))
+    ensure len(point.label) > 0
+    return point
+
+def decode_report(raw) -> Report !{}:
+    require_keys(raw, ["id", "source", "body", "received_epoch_s", "location_hint", "attachments"])
+    report = Report(id=admit_text(raw["id"]), source=parse_source(admit_text(raw["source"])), body=admit_text(raw["body"]), received_epoch_s=admit_integer(raw["received_epoch_s"]), location_hint=admit_text(raw["location_hint"]), attachments=admit_strings(raw["attachments"]))
+    ensure report.received_epoch_s >= 0 and len(report.location_hint) > 0
+    return report
+
+def decode_incident(raw) -> Incident !{}:
+    require_keys(raw, ["id", "kind", "severity", "location", "summary", "evidence_report_ids", "opened_epoch_s", "updated_epoch_s"])
+    incident = Incident(id=admit_text(raw["id"]), kind=parse_kind(admit_text(raw["kind"])), severity=parse_severity(admit_text(raw["severity"])), location=decode_point(raw["location"]), summary=admit_text(raw["summary"]), evidence_report_ids=admit_strings(raw["evidence_report_ids"]), opened_epoch_s=admit_integer(raw["opened_epoch_s"]), updated_epoch_s=admit_integer(raw["updated_epoch_s"]))
+    ensure len(incident.id) > 0 and len(incident.summary) > 0
+    ensure incident.opened_epoch_s >= 0
+    ensure len(unique(incident.evidence_report_ids)) == len(incident.evidence_report_ids)
+    ensure all([len(id) > 0 for id in incident.evidence_report_ids])
+    return incident
+
+def decode_resource(raw) -> Resource !{}:
+    require_keys(raw, ["id", "kind", "base", "capacity", "available_epoch_s", "owning_agency"])
+    resource = Resource(id=admit_text(raw["id"]), kind=parse_resource_kind(admit_text(raw["kind"])), base=decode_point(raw["base"]), capacity=admit_integer(raw["capacity"]), available_epoch_s=admit_integer(raw["available_epoch_s"]), owning_agency=admit_text(raw["owning_agency"]))
+    ensure len(resource.id) > 0 and len(resource.owning_agency) > 0
+    ensure resource.available_epoch_s >= 0
+    return resource
+
+def decode_route(raw) -> OfflineRoute !{}:
+    require_keys(raw, ["resource_id", "incident_id", "risk"])
+    risk = raw["risk"]
+    require_keys(risk, ["blocked_segments", "flood_risk", "fire_risk", "eta_seconds"])
+    return OfflineRoute(resource_id=admit_text(raw["resource_id"]), incident_id=admit_text(raw["incident_id"]), risk=RouteRisk(blocked_segments=admit_strings(risk["blocked_segments"]), flood_risk=admit_real(risk["flood_risk"]), fire_risk=admit_real(risk["fire_risk"]), eta_seconds=admit_integer(risk["eta_seconds"])))
+
+@CrisisService
+pub def read_normalized_reports(path: str, now_epoch_s: i64) -> list[NormalizedReport] !{fs.read}:
+    mut rows: list[NormalizedReport] = []
+    mut ids: list[str] = []
+    for raw in read_json_rows(path):
+        require_keys(raw, ["report", "incident"])
+        report = decode_report(raw["report"])
+        incident = decode_incident(raw["incident"])
+        ensure report.id not in ids
+        ensure incident.evidence_report_ids == [report.id]
+        ensure incident.location.label == report.location_hint
+        ensure report.received_epoch_s <= now_epoch_s
+        ensure incident.updated_epoch_s <= now_epoch_s
+        ids.append(report.id)
+        rows.append(NormalizedReport(report=report, incident=incident))
+    return rows
+
+@CrisisService
+pub def read_resources(path: str) -> list[Resource] !{fs.read}:
+    mut rows: list[Resource] = []
+    mut ids: list[str] = []
+    for raw in read_json_rows(path):
+        row = decode_resource(raw)
+        ensure row.id not in ids
+        ids.append(row.id)
+        rows.append(row)
+    return rows
+
+@CrisisService
+pub def read_incidents(path: str) -> list[Incident] !{fs.read}:
+    mut rows: list[Incident] = []
+    mut ids: list[str] = []
+    for raw in read_json_rows(path):
+        row = decode_incident(raw)
+        ensure row.id not in ids
+        ids.append(row.id)
+        rows.append(row)
+    return rows
+
+@CrisisService
+pub def read_routes(path: str) -> list[OfflineRoute] !{fs.read}:
+    mut rows: list[OfflineRoute] = []
+    mut keys: list[str] = []
+    for raw in read_json_rows(path):
+        row = decode_route(raw)
+        key = json.stringify([row.resource_id, row.incident_id])
+        ensure key not in keys
+        keys.append(key)
+        rows.append(row)
+    return rows
+
+pub struct InputProvenance:
+    reports_sha256: str
+    resources_sha256: str
+    incidents_sha256: str
+    routes_sha256: str
+    invariant len(reports_sha256) == 64
+    invariant len(resources_sha256) == 64
+    invariant len(incidents_sha256) == 64
+    invariant len(routes_sha256) == 64
+
+pub struct InputBundle:
+    reports: list[NormalizedReport]
+    resources: list[Resource]
+    prior_incidents: list[Incident]
+    routes: list[OfflineRoute]
+    provenance: InputProvenance
+
+@CrisisService
+pub def load_inputs(now_epoch_s: i64, reports_path: str = "inbound/reports.json", resources_path: str = "config/resources.json", incidents_path: str = "state/incidents.json", routes_path: str = "config/route-risks.json") -> InputBundle !{fs.read}:
+    return InputBundle(reports=read_normalized_reports(reports_path, now_epoch_s), resources=read_resources(resources_path), prior_incidents=read_incidents(incidents_path), routes=read_routes(routes_path), provenance=InputProvenance(reports_sha256=file_sha256(reports_path), resources_sha256=file_sha256(resources_path), incidents_sha256=file_sha256(incidents_path), routes_sha256=file_sha256(routes_path)))

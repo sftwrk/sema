@@ -28,16 +28,24 @@ typed SQL templates), because they interlock with matching.
 Enum variant payloads destructure positionally or by name. Enum `match` is
 **exhaustiveness-checked** — if you miss a variant, `sema check` tells you:
 
+**Complete executable program — `language-pattern-matching-1`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 enum Escalation:
     none
     notify(channel: str)
-    page(oncall: str, deadline: Duration)
+    page(oncall: str, deadline: duration)
 
-match esc:
-    case Escalation.page(oncall, deadline): dispatch(oncall, deadline)
-    case Escalation.notify(channel):        post(channel)
-    case Escalation.none:                   pass
+def describe(esc: Escalation) -> str !{}:
+    match esc:
+        case Escalation.page(oncall, deadline): return f"page {oncall}"
+        case Escalation.notify(channel): return f"notify {channel}"
+        case Escalation.none: return "none"
+
+def main() -> None !{}:
+    ensure describe(Escalation.page("Ada", 5min)) == "page Ada"
+    ensure describe(Escalation.notify("ops")) == "notify ops"
+    ensure describe(Escalation.none) == "none"
 ```
 
 ## Matching `Option` and `Result`
@@ -45,7 +53,9 @@ match esc:
 Because there is no `null`, you consume `Option`/`Result` by matching — it is the
 exhaustive way to handle presence and failure:
 
-```sema
+**Non-runnable sketch.** Application Option/Result handling sketch: choose_assignment, commit, defer, load_rows, reconcile and quarantine are application operations.
+
+```text
 match choose_assignment(incident, resources):
     case Some(assignment): commit(assignment)
     case None:             defer(incident)
@@ -61,15 +71,31 @@ Struct patterns bind fields by name; a **field subset is legal**, and positional
 struct patterns are **forbidden** (fields are named, not ordered). Tuple patterns
 destructure positionally:
 
-```sema
-match price:
-    case Money(currency=c, minor_units=m) if m > 0: settle(c, m)
-    case Money(minor_units=0):                      skip()      # field subset
+**Complete executable program — `language-pattern-matching-3`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
-match pair:
-    case (0, y): on_y_axis(y)
-    case (x, 0): on_x_axis(x)
-    case (x, y): interior(x, y)
+```sema
+struct Money:
+    currency: str
+    minor_units: int
+
+def price_label(price: Money) -> str !{}:
+    match price:
+        case Money(currency=c, minor_units=m) if m > 0: return f"{c} {m}"
+        case Money(minor_units=0): return "zero"
+        case _: return "negative"
+
+def point_label(pair: tuple[int, int]) -> str !{}:
+    match pair:
+        case (0, y): return f"y={y}"
+        case (x, 0): return f"x={x}"
+        case (x, y): return f"inside={x},{y}"
+
+def main() -> None !{}:
+    ensure price_label(Money(currency="EUR", minor_units=2)) == "EUR 2"
+    ensure price_label(Money(currency="EUR", minor_units=0)) == "zero"
+    ensure point_label((0, 4)) == "y=4"
+    ensure point_label((3, 0)) == "x=3"
+    ensure point_label((3, 4)) == "inside=3,4"
 ```
 
 ## Guards
@@ -78,7 +104,9 @@ A `case … if <guard>:` arm only matches when the guard also holds. Guards can 
 ordinary expressions — or a **semantic predicate**, which types the branch as
 `statistical(α)` and requires monitor coverage like any semantic decision site:
 
-```sema
+**Non-runnable sketch.** Semantic classification body sketch; return variants, a calibrated judge and monitor coverage belong to the application.
+
+```text
 match memo:
     case text if semantics("memo describes a chargeback", text, alpha=0.02):
         return ChargebackMemo(raw=text)
@@ -94,7 +122,9 @@ See [/neurosymbolic/verification/](/neurosymbolic/verification/) for how
 `P1 | P2` matches either alternative. Both alternatives must **bind the same names
 at the same types**, and exhaustiveness accounts for the union:
 
-```sema
+**Non-runnable sketch.** Or-pattern syntax sketch: Cached is an application sum variant, not a built-in Result variant; result here denotes that application outcome.
+
+```text
 match result:
     case Ok(v) | Cached(v): use(v)      # both bind `v: T`
     case Err(e):            report(e)
@@ -106,6 +136,8 @@ match result:
   *assignment*: `a, b = pair`, `Money(currency=c, minor_units=m) = price`.
 - A **refutable** pattern may fail to match — it belongs in a `match`. A refutable
   pattern in assignment position is a **compile error** directing you to `match`.
+
+**Named real-context fragment — `language-pattern-matching-6`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 a, b = pair                                       # ok: irrefutable
@@ -139,6 +171,8 @@ Prefixes bind only when lowercase and immediately adjacent to the quote:
 - f-string holes take a format spec after `:` — `{total:>8.2f}` right-aligns to
   width 8 with two decimals.
 
+**Named real-context fragment — `language-pattern-matching-7`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 total   = 1234.5
 single  = 'single quotes'                  # same string type as "double quotes"
@@ -159,6 +193,8 @@ Interpolated string literals are **typed templates**, not string concatenation.
 of all interpolated values and the literal text — so tainted data stays tainted
 through interpolation:
 
+**Named real-context fragment — `language-pattern-matching-8`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 summary = f"latest={latest.major}.{latest.minor} top={top.name}"
 bullet  = f"- {self.item}"
@@ -169,6 +205,8 @@ bullet  = f"- {self.item}"
 `validate <expr>:` introduces a local contract boundary where `value` names the
 constructed candidate. This is the one-line validator hook for composed strings and
 templates:
+
+**Named real-context fragment — `language-pattern-matching-9`.** Explicit deterministic test engine in the fixture manifest; not evidence of model quality. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 notice = validate f"Case {case_id}: {summary}":
@@ -185,15 +223,38 @@ locals in `match` cases, and a capture may declare a **deterministic parser** wi
 boundary parse, so a **failed parse makes the case not match** (it is a non-match,
 never an exception):
 
+**Complete executable program — `language-pattern-matching-10`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
-match memo:
-    case re"^ACH CREDIT (?P<counterparty>[A-Z0-9 .-]+) REF (?P<ref>[A-Z0-9-]+)$":
-        return PaymentMemo(counterparty=counterparty, reference=ref)
-    case re"^FEE (?P<minor_units:int>\d+) (?P<currency>[A-Z]{3})$":
-        return FeeMemo(amount=Money(currency=parse_currency(currency),
-                                    minor_units=minor_units))
-    case _:
-        return UnknownMemo(raw=memo)
+struct Money:
+    currency: str
+    minor_units: int
+
+enum Memo:
+    payment(counterparty: str, reference: str)
+    fee(amount: Money)
+    unknown(raw: str)
+
+def parse_memo(memo: str) -> Memo !{}:
+    match memo:
+        case re"^ACH CREDIT (?P<counterparty>[A-Z0-9 .-]+) REF (?P<ref>[A-Z0-9-]+)$":
+            return Memo.payment(counterparty=counterparty, reference=ref)
+        case re"^FEE (?P<minor_units:int>\d+) (?P<currency>[A-Z]{3})$":
+            return Memo.fee(amount=Money(currency=currency,
+                                        minor_units=minor_units))
+        case _:
+            return Memo.unknown(raw=memo)
+
+def main() -> None !{}:
+    match parse_memo("FEE 120 EUR"):
+        case Memo.fee(amount): ensure amount.minor_units == 120 and amount.currency == "EUR"
+        case _: ensure false
+    match parse_memo("ACH CREDIT ACME REF R-1"):
+        case Memo.payment(counterparty, reference): ensure counterparty == "ACME" and reference == "R-1"
+        case _: ensure false
+    match parse_memo("other"):
+        case Memo.unknown(raw): ensure raw == "other"
+        case _: ensure false
 ```
 
 ### Typed SQL templates
@@ -203,6 +264,8 @@ match memo:
 impossible. Identifier and fragment interpolation are separate, explicit
 capabilities (`sql.ident(trusted_name)`, `sql.fragment(validated_fragment)`), and a
 raw string cannot be executed as SQL:
+
+**Named real-context fragment — `language-pattern-matching-11`.** Finite SQL construction only; no database is opened. Model judging uses explicit deterministic test mode, not evidence of tenant-isolation accuracy. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 query = validate sql"""

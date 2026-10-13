@@ -56,6 +56,14 @@ impl Interp {
         }
         let (entry, tools, sandbox) = match &entries[0].kind {
             DeclKind::Def(def) => {
+                if args.len() > 1 || kwargs.iter().any(|(name, _)| name == "under") {
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "TypeError",
+                        "compile of a function does not accept an agent envelope",
+                    );
+                }
                 if let Some(message) = validate_staged_fn(def) {
                     return Ok(compile_error(&message));
                 }
@@ -66,6 +74,9 @@ impl Interp {
                 )
             }
             DeclKind::Agent(agent) => {
+                if kwargs.iter().any(|(name, _)| name == "sandbox") {
+                    return self.err_at(ctx, span, "TypeError", "compile of an agent uses its governed envelope sandbox; sandbox= is not an override");
+                }
                 let envelope = kwargs
                     .iter()
                     .find(|(name, _)| name == "under")
@@ -99,6 +110,9 @@ impl Interp {
             module: ctx.module.clone(),
             source: source.to_string(),
             digest,
+            semantic_identity: crate::replay_identity::semantic(source).map_err(|message| {
+                crate::errors::Flow::Error(crate::errors::RtError::new("CodeError", message))
+            })?,
             sandbox,
             tools,
             policies: self.policies.clone(),
@@ -133,6 +147,7 @@ impl Interp {
                     def: def.clone(),
                     module: code.module.clone(),
                     captured: Some(code.captured.clone()),
+                    policies: code.policies.clone(),
                 },
                 args,
                 kwargs,
@@ -146,8 +161,8 @@ impl Interp {
                     dynamic_tools: code.tools.clone(),
                     policies: code.policies.clone(),
                     completion: "contract".to_string(),
-                    validated: true,
-                    semantic_source: code.source.clone(),
+                    envelope_admitted: true,
+                    semantic_identity: code.semantic_identity.clone(),
                 }),
                 args,
                 kwargs,
@@ -212,15 +227,29 @@ impl Interp {
             }
             tools.push(value);
         }
-        let calls = literal_budget(def, "model_calls")
-            .ok_or_else(|| "staged agent requires an explicit model_calls budget".to_string())?;
-        let tokens = literal_budget(def, "tokens").unwrap_or(0);
-        if calls < 1
-            || calls > struct_int(envelope, "max_model_calls")?
-            || tokens > struct_int(envelope, "max_tokens")?
-        {
-            return Err("staged agent budget exceeds its envelope".to_string());
+        // The staged agent's `budget` clause must sit inside the envelope's
+        // `Budget` on every key the envelope caps (§5.54); staged source is
+        // admitted literally, so values must be literals.
+        let declared = crate::budget::construct_budget(
+            sema_core::budget::BudgetSite::Agent,
+            &format!("staged agent `{}`", def.name),
+            &def.body,
+            &mut |expr| crate::budget::fold(expr, &mut |_| None),
+        )
+        .map_err(|errors| {
+            errors
+                .into_iter()
+                .map(|(_, message)| message)
+                .collect::<Vec<_>>()
+                .join("; ")
+        })?;
+        if declared.model_calls.is_none() {
+            return Err("staged agent requires an explicit model_calls budget".to_string());
         }
+        let envelope_budget = crate::budget::record_budget(&struct_field(envelope, "budget")?)?;
+        declared
+            .within(&envelope_budget)
+            .map_err(|reason| format!("staged agent budget exceeds its envelope: {reason}"))?;
         self.journal
             .record("code.agent_envelope", &[("site", span.start.to_string())]);
         Ok(tools)
@@ -267,19 +296,6 @@ fn agent_tool_names(def: &FnDef) -> Result<Vec<String>, String> {
     Ok(names)
 }
 
-fn literal_budget(def: &FnDef, key: &str) -> Option<i64> {
-    def.body.iter().find_map(|stmt| match &stmt.kind {
-        StmtKind::Directive { name, kwargs, .. } if name == &Directive::Budget => kwargs
-            .iter()
-            .find(|(name, _)| name == key)
-            .and_then(|(_, expr)| match expr.kind {
-                ExprKind::Lit(Lit::Int(value)) if value >= 0 => Some(value),
-                _ => None,
-            }),
-        _ => None,
-    })
-}
-
 fn expr_path(expr: &Expr) -> Option<String> {
     match &expr.kind {
         ExprKind::Name(name) => Some(name.clone()),
@@ -315,13 +331,6 @@ fn struct_text(value: &StructVal, name: &str) -> Result<String, String> {
     match struct_field(value, name)? {
         Value::Str(text) => Ok(text.to_string()),
         _ => Err(format!("agent envelope `{name}` must be str")),
-    }
-}
-
-fn struct_int(value: &StructVal, name: &str) -> Result<i64, String> {
-    match struct_field(value, name)? {
-        Value::Int(number) => Ok(number),
-        _ => Err(format!("agent envelope `{name}` must be int")),
     }
 }
 

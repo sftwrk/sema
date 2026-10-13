@@ -179,3 +179,85 @@ fn prefixes_are_lowercase_and_adjacent_only() {
         .iter()
         .any(|t| matches!(&t.tok, Tok::Ident(i) if i == "r")));
 }
+
+#[test]
+fn interpolation_tokens_retain_exact_original_source_spans() {
+    let source = concat!(
+        "def render(value: int, obj: any) -> str !{}:\n",
+        "    a = f\"😀\\n\\u03bb {{literal}} { value } {obj.value}\"\n",
+        "    b = rf\"\\n{value}\"\n",
+        "    c = f\"{f'{value}'}\"\n",
+        "    d = f\"{[value][0:1]}\"\n",
+        "    e = f\"{len('}') + value}\"\n",
+        "    return f\"{\\u0076alue}\"\n",
+    );
+    let (module, tokens) = sema_core::parser::parse_with_tokens(source).unwrap();
+    let selected: Vec<_> = tokens
+        .iter()
+        .filter(|t| matches!(&t.tok,Tok::Ident(name) if name=="value"))
+        .map(|t| &source[t.span.start as usize..t.span.end as usize])
+        .collect();
+    assert!(
+        selected
+            .iter()
+            .all(|text| *text == "value" || *text == "\\u0076alue"),
+        "{selected:?}"
+    );
+    for needle in [
+        " value }",
+        "obj.value",
+        "\\n{value}",
+        "f'{value}'",
+        "[value][",
+        " + value}",
+        "\\u0076alue",
+    ] {
+        let start = source.find(needle).unwrap();
+        assert!(
+            tokens
+                .iter()
+                .any(|t| matches!(&t.tok,Tok::Ident(name) if name=="value")
+                    && t.span.start as usize >= start
+                    && (t.span.start as usize) < start + needle.len()),
+            "unmapped {needle}"
+        );
+    }
+    let DeclKind::Def(function) = &module.decls[0].kind else {
+        panic!("function");
+    };
+    let StmtKind::Return(Some(returned)) = &function.body.last().unwrap().kind else {
+        panic!("return");
+    };
+    let ExprKind::FString(parts) = &returned.kind else {
+        panic!("fstring");
+    };
+    let FStringPart::Expr { expr, .. } = &parts[0] else {
+        panic!("interpolation");
+    };
+    assert_eq!(
+        &source[expr.span.start as usize..expr.span.end as usize],
+        "\\u0076alue"
+    );
+}
+
+#[test]
+fn interpolation_termination_uses_canonical_raw_and_triple_rules() {
+    for body in ["f\"\"\"{'''a\\'''}\"\"\"", "f\"\"\"{r\"\\\\\"end\"}\"\"\""] {
+        let source = ret(body);
+        assert!(
+            parse(&source).is_ok(),
+            "valid canonical string termination rejected: {source:?}"
+        );
+    }
+}
+
+#[test]
+fn interpolation_comments_do_not_open_quoted_state() {
+    let source="def render(value: int) -> str !{}:\n    return f\"\"\"{value # don't change this\n    }\"\"\"\n";
+    let (_, tokens) = sema_core::parser::parse_with_tokens(source)
+        .expect("comment apostrophe is not a string delimiter");
+    let start = source.find("value #").unwrap() as u32;
+    assert!(tokens.iter().any(
+        |token| matches!(&token.tok,Tok::Ident(name) if name=="value") && token.span.start == start
+    ));
+}

@@ -147,16 +147,50 @@ fn merge_unknown_reasons(left: &str, right: &str) -> Rc<str> {
 
 /// A callable defined by an equation (top-level `equation f(..):` or a local
 /// `f(x) := ...`). Pure by construction (§5.28).
+#[derive(Clone)]
 pub struct FuncVal {
     pub params: Vec<String>,
     pub param_types: Vec<Option<sema_core::ast::Type>>,
     pub ret: Option<sema_core::ast::Type>,
     pub body: FuncBody,
+    /// Only referenced lexical values are captured by local math functions.
+    pub captures: Rc<std::collections::BTreeMap<String, MathValue>>,
+    pub scope: Option<FuncScope>,
 }
 
+#[derive(Clone)]
+pub enum FuncScope {
+    /// Weak program-table ownership avoids sibling-equation cycles.
+    Module(std::rc::Weak<std::cell::OnceCell<Rc<crate::eval::FuncTable>>>),
+    /// Local snapshots share immutable tables; their original functions have
+    /// no back-reference, so escaped callbacks retain siblings without cycles.
+    Local {
+        locals: Rc<crate::eval::FuncTable>,
+        program: Rc<crate::eval::FuncTable>,
+    },
+}
+
+impl FuncVal {
+    pub fn scope_table(&self) -> Option<Rc<crate::eval::FuncTable>> {
+        match self.scope.as_ref()? {
+            FuncScope::Module(scope) => scope.upgrade()?.get().cloned(),
+            FuncScope::Local { locals, program } => {
+                let mut table = (**program).clone();
+                table.extend(
+                    locals
+                        .iter()
+                        .map(|(name, function)| (name.clone(), function.clone())),
+                );
+                Some(Rc::new(table))
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
 pub enum FuncBody {
     /// `f(x) := <expr>`
-    Expr(MathExpr),
+    Expr(Rc<MathExpr>),
     /// `equation f(..): <items>`. Holds the shared `EquationDef` rather than a
     /// copy of its `body`, so registering an equation is a refcount bump
     /// instead of a deep clone of the whole body AST.
@@ -223,6 +257,12 @@ pub enum MathError {
     ResourceLimit {
         msg: String,
     },
+    /// A native-kernel backend failure (codegen, invalid
+    /// `SEMA_KERNEL_BACKEND`) or a kernel-required equation outside the
+    /// kernel fragment (LANGUAGE §5.28 "Native kernels").
+    KernelError {
+        msg: String,
+    },
 }
 
 impl fmt::Display for MathError {
@@ -267,6 +307,7 @@ impl fmt::Display for MathError {
             MathError::Undefined { name } => write!(f, "Undefined: {name}"),
             MathError::DomainError { msg } => write!(f, "DomainError: {msg}"),
             MathError::ResourceLimit { msg } => write!(f, "ResourceLimit: {msg}"),
+            MathError::KernelError { msg } => write!(f, "KernelError: {msg}"),
         }
     }
 }

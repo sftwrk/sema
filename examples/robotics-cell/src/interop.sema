@@ -35,17 +35,23 @@ def validate_joint_vector(joints: JointVector):
 
 @CellRuntime
 pub def send_motion_plan(plan: MotionPlan) -> None !{ffi.call, net.connect}:
-    # The PLC call is the actual actuation boundary. It only accepts verified
-    # MotionPlan values, not model-generated recovery text.
+    # Actual actuation boundary: accept a typed nominal MotionPlan after the
+    # live caller's physical-duration admission, never model recovery text.
     require len(plan.segments) >= 1
     plc.submit_motion(plan)
+
+pub def hardware_safe_stop() -> None !{ffi.call}:
+    # Request the commissioned backend's hardwired safe-torque-off operation.
+    # Real driver/controller latching and interlocks are external acceptance
+    # prerequisites; this checkout supplies no vendor driver or stop receipt.
+    plc.safe_torque_off()
 
 @OfflineSafeMode
 pub def safe_stop() -> None !{ffi.call}:
     hardware_safe_stop()
 
 @CellRuntime
-def read_telemetry() -> TelemetryFrame !{ffi.call, net.connect}:
+pub def read_telemetry() -> TelemetryFrame !{ffi.call, net.connect}:
     raw = plc.read_frame()
     frame = TelemetryFrame(
         epoch_us=raw.epoch_us,

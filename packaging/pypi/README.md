@@ -26,8 +26,17 @@ backend (candle/Metal), install the `real-model` variant or build from source:
 
 ```bash
 maturin build -m packaging/pypi/pyproject.toml --release   # build the wheel
-maturin publish -m packaging/pypi/pyproject.toml           # or: twine upload target/wheels/*
+maturin publish -m packaging/pypi/pyproject.toml --no-sdist # or: twine upload target/wheels/*
 ```
+
+Build source distributions only via `bash packaging/pypi/validate_packages.sh`.
+It builds each Rust-backed sdist from a temporary copy staged in the sdist's own
+layout, which carries the vendored `[patch.crates-io]` trees from
+`security/rust-vendor.json`. It then extracts the sdist, requires
+`cargo metadata --offline --locked` to resolve every vendored crate to its
+in-sdist path with `paste` absent, and rebuilds the wheel from the extracted
+sources. A plain `maturin sdist` or `maturin publish` from this directory omits
+`vendor/`, so its sdist is not self-contained.
 
 Publishing requires PyPI credentials. No generated cargo-dist release workflow
 is currently committed, and no per-platform wheel lifecycle has been exercised;

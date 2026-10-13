@@ -13,11 +13,15 @@
 //! | `GROUP_EXCLUDES` | `sema-runtime::calls` | [`Directive::is_config_group`] |
 //! | the preamble word list | `sema-core::ast` | [`Directive::in_preamble`] |
 //!
-//! [`Directive::Custom`] keeps the escape hatch: an unknown word still parses
-//! exactly as before and still reaches `sema check`'s unrecognized-directive
-//! lint. The point of the enum is not to close the vocabulary — the surface is
-//! deliberately open — it is that the *decisions* about known words are made in
-//! one place instead of four.
+//! [`Directive::Custom`] keeps the *parse* open: an unknown word still parses
+//! as a directive, so a typo is reported against the construct it sits in
+//! rather than as a confusing syntax error. It does not keep the *semantics*
+//! open: every body and every suite has a closed vocabulary
+//! ([`Directive::handling`] for executable bodies, [`Directive::read_in_suite`]
+//! for declaration suites), and a word outside it — `Custom` included — is a
+//! `sema check` error and a load error (LANGUAGE §3.6, D152). The one place an
+//! unknown word means something is a user-named `config`/`args` group, which
+//! [`Directive::is_config_group`] admits only with a `: block`.
 
 use core::fmt;
 
@@ -35,13 +39,17 @@ pub enum Directive {
     Bind,
     /// `budget tokens=..., time=...` — callable-signature preamble clause.
     Budget,
-    /// `config` group inside a `config` suite.
+    /// `capture expr, ...` — monitor channel list.
+    Capture,
+    /// `config` group inside a `config` suite; `config C` in a container.
     Config,
     /// `constraint <expr>` inside a `solve:` block.
     Constraint,
-    /// `deny eff` — policy denial.
+    /// `deny eff` — not a policy rule (the rule is `forbid`); `deny:` is legal
+    /// only as the denied-example block inside `examples:`.
     Deny,
-    /// `differential "path"` — preamble clause pinning a ported reference.
+    /// `differential "path"` — not implemented: nothing reads it, so every
+    /// body rejects it (D152).
     Differential,
     /// The parser-synthesized carrier for one entry of a policy `allow:`/`deny:`
     /// block; never written in source.
@@ -52,48 +60,52 @@ pub enum Directive {
     Export,
     /// `expose ...` — bridge/service surface.
     Expose,
-    /// `fallback <expr>` — supervise clause.
+    /// `fallback <expr>` — supervise clause: exactly one expression.
     Fallback,
-    /// `forbid eff` — policy prohibition (stronger than `deny`).
+    /// `forbid eff` — policy prohibition.
     Forbid,
-    /// `handle X: block` — container/service handler.
+    /// `handle X [!{row}]: block` — subscriber handler.
     Handle,
     /// `heal: block` — supervise repair gauntlet.
     Heal,
     /// `inject T` — dependency injection request.
     Inject,
+    /// `justification "..."` — a policy's reason, quoted in every denial.
+    Justification,
     /// `law <name>: block` — trait property obligation.
     Law,
-    /// `lifetime <mode>` — provider lifetime.
+    /// `lifetime <mode>` — component lifetime (`singleton`).
     Lifetime,
     /// `link "..."` — bridge link directive.
     Link,
-    /// `on <event>: block` — monitor/event/template reaction.
+    /// `on drifted: block` — monitor reaction.
     On,
-    /// `on_error <expr>` — supervise clause.
-    OnError,
     /// `open ...` — protocol session opener.
     Open,
-    /// `queue ...` — worker queue configuration.
+    /// `queue ...` — read by nothing: subscriber `queue` is rejected (D152).
     Queue,
-    /// `repair <expr>` — preamble repair clause.
+    /// `repair <expr>` — not implemented: nothing reads it, so every body
+    /// rejects it (D152).
     Repair,
-    /// `replace <name>` — container override.
+    /// `replace slot <name> = <expr>` — rebinds a context slot inside a
+    /// context `transition` body.
     Replace,
-    /// `restart <kwargs>` — supervise clause.
+    /// `restart limit=N[, window=D]` — supervise clause: options only.
     Restart,
     /// `role user: block` — template role.
     Role,
-    /// `rollout <kwargs>` — heal-block clause.
+    /// `rollout a -> b -> c` — the stage list of a `heal:` block.
     Rollout,
-    /// `scope: block` — nested supervision/assurance scope.
+    /// `scope:` — a nested block executed in the enclosing frame.
     Scope,
-    /// `slot <name>` — component slot.
+    /// `slot <name> = <expr>` — a context slot.
     Slot,
     /// `solve: block` — constraint-solver block.
     Solve,
     /// `source yaml|json|env|cli ...` — config overlay source.
     Source,
+    /// `state a | b | c` — a context's declared states (the first is initial).
+    State,
     /// `supervise: block` — supervision scope.
     Supervise,
     /// `symbol <name>` — bridge C-ABI symbol / preamble symbol clause.
@@ -102,21 +114,22 @@ pub enum Directive {
     Test,
     /// `text f"..."` — template body text.
     Text,
-    /// `timeout_ms <n>` — bridge call timeout.
-    TimeoutMs,
+    /// `timeout <duration>` — bridge call timeout (`timeout 5s`).
+    Timeout,
     /// `transition A -> B` — protocol session type.
     Transition,
-    /// `use <name>` / `use tools [...]` — preamble import of a template,
-    /// protocol, context, or tool set.
+    /// `use tools [...]` / `use context C.t(...)` / `use template t(...)` —
+    /// a model-backed callable's clause (`use protocol` is rejected).
     Use,
     /// `var <name>` inside a `solve:` block.
     Var,
     /// The parser/engine-synthesized marker that an `agent` body is a runtime
     /// agent loop rather than a hand-written body; never written in source.
     AgentRuntime,
-    /// Any other statement-leading word (LANGUAGE §5.9). Unknown directives
-    /// parse, journal, and get flagged by `sema check` exactly as they always
-    /// have; this arm is the escape hatch, not a fallback for known words.
+    /// Any other statement-leading word (LANGUAGE §5.9). It parses, so the
+    /// error names the construct it sits in; `sema check` and the loader then
+    /// reject it everywhere except as a user-named `config`/`args` group
+    /// with a `: block` (D152).
     Custom(String),
 }
 
@@ -141,6 +154,58 @@ pub enum DirectiveHandling {
 }
 
 impl Directive {
+    /// Every known directive — each variant except the open
+    /// [`Directive::Custom`] tail. The clause vocabularies offered in
+    /// diagnostics are derived from it (`sema-runtime::clauses`), so they
+    /// cannot drift from [`Directive::handling`] / [`Directive::read_in_suite`];
+    /// `round_trips_through_as_str` and `spellings_are_unique` iterate it.
+    pub const ALL: &'static [Directive] = &[
+        Directive::Allow,
+        Directive::Args,
+        Directive::Bind,
+        Directive::Budget,
+        Directive::Capture,
+        Directive::Config,
+        Directive::Constraint,
+        Directive::Deny,
+        Directive::Differential,
+        Directive::EffectItem,
+        Directive::Examples,
+        Directive::Export,
+        Directive::Expose,
+        Directive::Fallback,
+        Directive::Forbid,
+        Directive::Handle,
+        Directive::Heal,
+        Directive::Inject,
+        Directive::Justification,
+        Directive::Law,
+        Directive::Lifetime,
+        Directive::Link,
+        Directive::On,
+        Directive::Open,
+        Directive::Queue,
+        Directive::Repair,
+        Directive::Replace,
+        Directive::Restart,
+        Directive::Role,
+        Directive::Rollout,
+        Directive::Scope,
+        Directive::Slot,
+        Directive::Solve,
+        Directive::Source,
+        Directive::State,
+        Directive::Supervise,
+        Directive::Symbol,
+        Directive::Test,
+        Directive::Text,
+        Directive::Timeout,
+        Directive::Transition,
+        Directive::Use,
+        Directive::Var,
+        Directive::AgentRuntime,
+    ];
+
     /// Classify a statement-leading word. Total: an unrecognized word becomes
     /// [`Directive::Custom`] rather than an error, preserving the tier-0 escape.
     #[allow(clippy::should_implement_trait)] // total, so `FromStr` would carry an uninhabited error
@@ -150,6 +215,7 @@ impl Directive {
             "args" => Self::Args,
             "bind" => Self::Bind,
             "budget" => Self::Budget,
+            "capture" => Self::Capture,
             "config" => Self::Config,
             "constraint" => Self::Constraint,
             "deny" => Self::Deny,
@@ -163,11 +229,11 @@ impl Directive {
             "handle" => Self::Handle,
             "heal" => Self::Heal,
             "inject" => Self::Inject,
+            "justification" => Self::Justification,
             "law" => Self::Law,
             "lifetime" => Self::Lifetime,
             "link" => Self::Link,
             "on" => Self::On,
-            "on_error" => Self::OnError,
             "open" => Self::Open,
             "queue" => Self::Queue,
             "repair" => Self::Repair,
@@ -179,11 +245,12 @@ impl Directive {
             "slot" => Self::Slot,
             "solve" => Self::Solve,
             "source" => Self::Source,
+            "state" => Self::State,
             "supervise" => Self::Supervise,
             "symbol" => Self::Symbol,
             "test" => Self::Test,
             "text" => Self::Text,
-            "timeout_ms" => Self::TimeoutMs,
+            "timeout" => Self::Timeout,
             "transition" => Self::Transition,
             "use" => Self::Use,
             "var" => Self::Var,
@@ -199,6 +266,7 @@ impl Directive {
             Self::Args => "args",
             Self::Bind => "bind",
             Self::Budget => "budget",
+            Self::Capture => "capture",
             Self::Config => "config",
             Self::Constraint => "constraint",
             Self::Deny => "deny",
@@ -212,11 +280,11 @@ impl Directive {
             Self::Handle => "handle",
             Self::Heal => "heal",
             Self::Inject => "inject",
+            Self::Justification => "justification",
             Self::Law => "law",
             Self::Lifetime => "lifetime",
             Self::Link => "link",
             Self::On => "on",
-            Self::OnError => "on_error",
             Self::Open => "open",
             Self::Queue => "queue",
             Self::Repair => "repair",
@@ -228,11 +296,12 @@ impl Directive {
             Self::Slot => "slot",
             Self::Solve => "solve",
             Self::Source => "source",
+            Self::State => "state",
             Self::Supervise => "supervise",
             Self::Symbol => "symbol",
             Self::Test => "test",
             Self::Text => "text",
-            Self::TimeoutMs => "timeout_ms",
+            Self::Timeout => "timeout",
             Self::Transition => "transition",
             Self::Use => "use",
             Self::Var => "var",
@@ -288,45 +357,51 @@ impl Directive {
             Self::Supervise | Self::Scope | Self::Solve | Self::Role | Self::Text => Executed,
             // Consumed by the construct that owns them: `solve:` reads var and
             // constraint, `supervise:`/`heal:` read the recovery clauses, and
-            // event/template bodies read `on`/`handle`.
+            // model-backed callables read `budget`/`use`. Where each is legal
+            // is decided by the body walker (`clauses.rs`), which knows the
+            // owning construct.
             Self::Var
             | Self::Constraint
             | Self::Budget
             | Self::Use
-            | Self::Repair
-            | Self::Differential
             | Self::Heal
             | Self::Restart
             | Self::Fallback
-            | Self::Rollout
-            | Self::On
-            | Self::Handle => Clause,
-            // Declarative elsewhere (suite, policy, config, protocol bodies).
-            // In an executable body nothing reads them, so the lint reports
-            // them rather than letting them look effective.
+            | Self::Rollout => Clause,
+            // Declarative elsewhere (suite, policy, config, protocol bodies) or
+            // read by nothing at all: `repair` and `differential` were
+            // documented generation/translation knobs that no runtime path
+            // ever consumed (D152). In an executable body nothing reads them,
+            // so `sema check` and the loader reject them.
             Self::Allow
             | Self::Args
             | Self::Bind
+            | Self::Capture
             | Self::Config
             | Self::Deny
+            | Self::Differential
             | Self::EffectItem
             | Self::Examples
             | Self::Export
             | Self::Expose
             | Self::Forbid
             | Self::Inject
+            | Self::Handle
+            | Self::Justification
             | Self::Law
             | Self::Lifetime
             | Self::Link
-            | Self::OnError
+            | Self::On
             | Self::Open
             | Self::Queue
+            | Self::Repair
             | Self::Replace
             | Self::Slot
             | Self::Source
+            | Self::State
             | Self::Symbol
             | Self::Test
-            | Self::TimeoutMs
+            | Self::Timeout
             | Self::Transition
             | Self::AgentRuntime
             | Self::Custom(_) => Inert,
@@ -342,12 +417,52 @@ impl Directive {
     /// directive with no runtime effect, which is the §5.9 silent-no-op
     /// footgun the lint exists to surface.
     ///
-    /// `lane` and `enter` are deliberately inert (LANGUAGE D128): the runtime
-    /// only journals them in a def body, so accepting them silently *was* the
-    /// footgun. `lane` remains a real clause in `worker` profiles, and suite
-    /// bodies are never walked by that lint.
+    /// `lane` and `enter` are deliberately inert (LANGUAGE D128), as are
+    /// `repair` and `differential` (D152): nothing reads them, so accepting
+    /// them silently *was* the footgun.
     pub fn in_def_body(&self) -> bool {
         !matches!(self.handling(), DirectiveHandling::Inert)
+    }
+
+    /// Whether the runtime consumer of a `kind` suite reads this directive as
+    /// a top-level clause of the suite body (LANGUAGE §3.6 "closed clause
+    /// vocabularies", D152).
+    ///
+    /// The companion of [`Directive::handling`] for declaration suites, and
+    /// like it exhaustive over the suite kinds: a new kind fails to compile
+    /// until its vocabulary is decided here. A `true` answer says only that
+    /// the word is *read*; the per-construct argument shape (a `capture` list,
+    /// `test conformal_martingale(alpha=…)`, `lifetime singleton`, …) is
+    /// validated by `sema-runtime::clauses`, which owns the AST. Kinds whose
+    /// body nothing reads at all answer `false` for every word and are
+    /// rejected wholesale by [`SuiteKind::unread_reason`](crate::SuiteKind).
+    ///
+    /// `config`/`args` groups are user-named, so a [`Directive::Custom`] with
+    /// a `: block` is read there; that decision needs the body and is made by
+    /// [`Directive::is_config_group`] at the call site.
+    pub fn read_in_suite(&self, kind: crate::SuiteKind) -> bool {
+        use crate::SuiteKind as K;
+        match kind {
+            K::Policy => matches!(
+                self,
+                Self::Allow | Self::Forbid | Self::Examples | Self::Justification
+            ),
+            K::Monitor => matches!(self, Self::Capture | Self::Test | Self::On),
+            K::Subscriber => matches!(self, Self::Handle),
+            K::Context => matches!(self, Self::Slot | Self::State | Self::Transition),
+            K::Config => matches!(self, Self::Source),
+            K::Container => matches!(self, Self::Bind | Self::Args | Self::Config),
+            K::Component => matches!(self, Self::Inject | Self::Lifetime),
+            K::Collector => matches!(self, Self::Export),
+            K::Protocol => matches!(self, Self::Transition),
+            K::Service => matches!(self, Self::Budget),
+            // A template body is *executed* (`eval_template`), so it follows
+            // the executable-body vocabulary instead of a suite vocabulary.
+            K::Template => self.in_def_body(),
+            // Declarations whose only content is fields, or whose body nothing
+            // reads at all.
+            K::Event | K::Args | K::Worker | K::Supervise | K::Scope | K::Trait => false,
+        }
     }
 
     /// Whether a directive carrying a `: block` inside a `config` suite declares
@@ -396,52 +511,7 @@ impl fmt::Display for Directive {
 mod tests {
     use super::*;
 
-    /// Every variant, so the round-trip and table-equivalence tests below are
-    /// exhaustive rather than a sample. `Custom` stands in for the open tail.
-    const ALL: &[Directive] = &[
-        Directive::Allow,
-        Directive::Args,
-        Directive::Bind,
-        Directive::Budget,
-        Directive::Config,
-        Directive::Constraint,
-        Directive::Deny,
-        Directive::Differential,
-        Directive::EffectItem,
-        Directive::Examples,
-        Directive::Export,
-        Directive::Expose,
-        Directive::Fallback,
-        Directive::Forbid,
-        Directive::Handle,
-        Directive::Heal,
-        Directive::Inject,
-        Directive::Law,
-        Directive::Lifetime,
-        Directive::Link,
-        Directive::On,
-        Directive::OnError,
-        Directive::Open,
-        Directive::Queue,
-        Directive::Repair,
-        Directive::Replace,
-        Directive::Restart,
-        Directive::Role,
-        Directive::Rollout,
-        Directive::Scope,
-        Directive::Slot,
-        Directive::Solve,
-        Directive::Source,
-        Directive::Supervise,
-        Directive::Symbol,
-        Directive::Test,
-        Directive::Text,
-        Directive::TimeoutMs,
-        Directive::Transition,
-        Directive::Use,
-        Directive::Var,
-        Directive::AgentRuntime,
-    ];
+    const ALL: &[Directive] = Directive::ALL;
 
     #[test]
     fn round_trips_through_as_str() {
@@ -468,9 +538,9 @@ mod tests {
         }
     }
 
-    /// The four predicates must answer exactly what the four deleted tables
-    /// answered — this phase is a representation change, not a behaviour change.
-    /// Each expected set below is the historical table verbatim.
+    /// The predicates must answer what the deleted tables answered, except
+    /// where a decision deliberately changed it (each such change is named
+    /// next to its table).
     #[test]
     fn predicates_match_the_historical_tables() {
         fn check(name: &str, expected: &[&str], predicate: fn(&Directive) -> bool) {
@@ -505,6 +575,10 @@ mod tests {
             ],
             Directive::takes_block,
         );
+        // Historical table minus `repair` and `differential`, which nothing
+        // ever read and which D152 rejects in every body, and minus `on` and
+        // `handle`: they are monitor/subscriber clauses that no executable
+        // body reads (D152 follow-up).
         check(
             "KNOWN_DEF_DIRECTIVES",
             &[
@@ -515,16 +589,12 @@ mod tests {
                 "constraint",
                 "budget",
                 "use",
-                "repair",
-                "differential",
                 "heal",
                 "restart",
                 "fallback",
                 "rollout",
                 "role",
                 "text",
-                "on",
-                "handle",
             ],
             Directive::in_def_body,
         );
@@ -558,5 +628,26 @@ mod tests {
         assert!(!custom.takes_block());
         assert!(!custom.in_def_body());
         assert!(!custom.in_preamble());
+        for kind in crate::SuiteKind::ALL {
+            assert!(
+                !custom.read_in_suite(kind),
+                "an unknown word is never a `{kind}` clause"
+            );
+        }
+    }
+
+    #[test]
+    fn unread_suites_read_nothing_and_read_suites_have_a_reason_to_exist() {
+        for kind in crate::SuiteKind::ALL {
+            if kind.unread_reason().is_some() {
+                assert!(
+                    ALL.iter().all(|directive| !directive.read_in_suite(kind)),
+                    "`{kind}` is rejected wholesale, so it must read no clause"
+                );
+            }
+        }
+        assert!(Directive::Justification.read_in_suite(crate::SuiteKind::Policy));
+        assert!(!Directive::Deny.read_in_suite(crate::SuiteKind::Policy));
+        assert!(!Directive::Queue.read_in_suite(crate::SuiteKind::Subscriber));
     }
 }

@@ -1,0 +1,77 @@
+{
+  "schema": "sema.sast-dispositions/v1",
+  "reviews": [
+    {
+      "fingerprint": "024aa21b3053f185da21f74dedac5240937364b7eddc293d77a592b4d027599e",
+      "language": "rust",
+      "status": "false-positive",
+      "reviewer": "agent:ReleaseRepair-2026-10-13",
+      "rationale": "std::mem::zeroed() builds a libc::rlimit, a plain C struct of two integer fields for which all-zero is a valid value; getrlimit overwrites it before any read and failure returns early, so no uninitialized or invalid value is ever observed.",
+      "reviewed": "2026-10-13",
+      "expires": "2027-01-10"
+    },
+    {
+      "fingerprint": "819eb58166a34160670cf8bdfcda9b21cb37758a0d6ea45725a2a9a66e43a55a",
+      "language": "rust",
+      "status": "false-positive",
+      "reviewer": "agent:ReleaseRepair-2026-10-13",
+      "rationale": "std::mem::zeroed() builds a libc::rlimit, a plain C struct of two integer fields for which all-zero is a valid value; getrlimit overwrites it before any read and failure returns early, so no uninitialized or invalid value is ever observed.",
+      "reviewed": "2026-10-13",
+      "expires": "2027-01-10"
+    },
+    {
+      "fingerprint": "d653cf6dfa4db947273bbed724900921bd56990197fda2e7a1d32f7a9868b8f3",
+      "language": "rust",
+      "status": "false-positive",
+      "reviewer": "agent:ReleaseRepair-2026-10-13",
+      "rationale": "std::mem::zeroed() builds a libc::rlimit, a plain C struct of two integer fields for which all-zero is a valid value; getrlimit overwrites it before any read and failure returns early, so no uninitialized or invalid value is ever observed.",
+      "reviewed": "2026-10-13",
+      "expires": "2027-01-10"
+    },
+    {
+      "fingerprint": "0792ef17cc781db3382ab23fad050bcb370061a36887b0efc5a6885b2eae68d0",
+      "language": "rust",
+      "status": "false-positive",
+      "reviewer": "agent:ReleaseRepair-2026-10-13",
+      "rationale": "std::mem::zeroed() builds libc::rusage_info_v0, a plain C struct of integer counters for which all-zero is valid; proc_pid_rusage fills it and the value is only read when the call returns 0.",
+      "reviewed": "2026-10-13",
+      "expires": "2027-01-10"
+    },
+    {
+      "fingerprint": "e3dd4beeb104bf3cdcbc84fa2d552a1b26971f16f8ebcb813f311dc2f3c380a4",
+      "language": "rust",
+      "status": "false-positive",
+      "reviewer": "agent:ReleaseRepair-2026-10-13",
+      "rationale": "The sh -c invocation is inside #[cfg(test)] test completed_shell_cannot_leave_pipe_holding_descendants with the constant script 'sleep 5 &'; no runtime path or external input reaches a shell.",
+      "reviewed": "2026-10-13",
+      "expires": "2027-01-10"
+    },
+    {
+      "fingerprint": "5429fd7035e7b67cd634f079efee28ea2ccec4f57215b2d8fecc0afa6432753d",
+      "language": "python",
+      "status": "false-positive",
+      "reviewer": "agent:ReleaseRepair-2026-10-13",
+      "rationale": "extract_sdist validates every member with validate_sdist_contents (exact allowed paths, regular files, size/count caps) before extraction and extracts with PEP 706 filter='data', which rejects absolute paths, traversal, links and special files.",
+      "reviewed": "2026-10-13",
+      "expires": "2027-01-10"
+    },
+    {
+      "fingerprint": "652f35a75507d34557d61400b46ebc67925756d99ee96aff570816d070ffe201",
+      "language": "actions",
+      "status": "false-positive",
+      "reviewer": "agent:ReleaseRepair-2026-10-13",
+      "rationale": "cargo-dist generated step: matrix.packages_install comes from the plan job's dist plan over this repository's own dist configuration; pull_request runs have read-only permissions and no secrets, and publishing jobs run only on maintainer workflow_dispatch of a tag.",
+      "reviewed": "2026-10-13",
+      "expires": "2027-01-10"
+    },
+    {
+      "fingerprint": "62e9c7628a170d9239abceaffb408ccdb816ccf2de7bccaf69ae1613b0d9a3f7",
+      "language": "actions",
+      "status": "false-positive",
+      "reviewer": "agent:ReleaseRepair-2026-10-13",
+      "rationale": "cargo-dist generated container expression: the repository's dist configuration declares no build container for any target, so matrix.container is null and the job runs on the pinned GitHub-hosted runner image without a container.",
+      "reviewed": "2026-10-13",
+      "expires": "2027-01-10"
+    }
+  ]
+}

@@ -48,7 +48,9 @@ gates stay complete at three tiers: strict `and`/`or`/`not`/`xor`; bitwise `& | 
 A semantic operator needs a *representation* of its operands, and the type decides
 which. A struct opts in by implementing either method:
 
-```sema
+**Non-runnable sketch.** Representation-protocol sketch, not runnable: vision_model and the image/document instances are application data; this does not configure an image model.
+
+```text
 struct Image:
     caption: str
     pixels: Tensor[u8]
@@ -84,16 +86,18 @@ effect-typed.
 The `semantic` namespace holds the primitive verbs. Each takes a subject plus a
 natural-language instruction:
 
+**Named real-context fragment — not standalone.** Compose with the complete [`neurosymbolic-semantic-verbs`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs. Its model operations explicitly use deterministic fixture mode; this is not real model inference.
+
 ```sema
-kept   = semantic.filter(names, "names that sound Chinese")
-ranked = semantic.rank(candidates, by="fit for the on-call rotation")
-mapped = semantic.map(rows, "one-sentence risk note")
-gist   = semantic.summarize(report)
-label  = semantic.classify(ticket, options=["bug", "feature", "question"])
-de     = semantic.translate(text, to="German")
-ans    = semantic.query(doc, "what is the counterparty?")
-groups = semantic.cluster(facts, threshold=0.9)     # group near-duplicates
-merged = semantic.dedup(facts, threshold=0.9)        # keep one per group
+    kept   = semantic.filter(names, "names that sound Chinese")
+    ranked = semantic.rank(candidates, by="fit for the on-call rotation")
+    mapped = semantic.map(rows, "one-sentence risk note")
+    gist   = semantic.summarize(report)
+    label  = semantic.classify(ticket, options=["bug", "feature", "question"])
+    de     = semantic.translate(text, to="German")
+    ans    = semantic.query(doc, "what is the counterparty?")
+    groups = semantic.cluster(facts, threshold=0.9)     # group near-duplicates
+    merged = semantic.dedup(facts, threshold=0.9)        # keep one per group
 ```
 
 The **full verb set**:
@@ -129,18 +133,29 @@ replace a lot of hand-rolled code:
 From the verified corpus, this is `dedup`/`cluster` behaving deterministically under
 the opt-in deterministic engine (a real embedder plugs into the same `~=` path):
 
+**Complete executable project — [`neurosymbolic-semantic-operations-3`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+
 ```sema
-items = ["cat", "cat", "dog", "cat", "dog"]
-deduped = semantic.dedup(items, 0.99)          # -> ["cat", "dog"]
-groups = semantic.cluster(items, 0.99)         # -> [[cat,cat,cat],[dog,dog]]
+def main() -> None !{model.embed, observe.record}:
+    items = ["cat", "cat", "dog", "cat", "dog"]
+    deduped = semantic.dedup(items, 0.99)          # -> ["cat", "dog"]
+    groups = semantic.cluster(items, 0.99)         # -> [[cat,cat,cat],[dog,dog]]
+    ensure deduped == ["cat", "dog"]
+    ensure len(groups) == 2
+    print(deduped)
 ```
 
 And in an end-to-end pipeline, `semantic.dedup` collapses candidate facts before
 they are written into a report:
 
+**Complete executable project — [`neurosymbolic-semantic-operations-4`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+
 ```sema
-# Candidate facts, de-duplicated semantically.
-unique_facts = semantic.dedup(["costs fell", "costs fell", "capacity grew"], 0.99)
+def main() -> None !{model.embed, observe.record}:
+    # Candidate facts, de-duplicated semantically.
+    unique_facts = semantic.dedup(["costs fell", "costs fell", "capacity grew"], 0.99)
+    ensure unique_facts == ["costs fell", "capacity grew"]
+    print(unique_facts)
 ```
 
 :::tip[Thresholds are the calibrated cosine]
@@ -157,13 +172,17 @@ Every semantic operation runs through the same staged pipeline — the same runt
 engine that powers [`simulate`](/neurosymbolic/simulate/) and
 [decode-with-repair](/neurosymbolic/schemas/):
 
+**Non-runnable sketch.** Non-runnable diagram or explanatory notation.
+
 ```
 query → [pre-processors] → inference → [post-processors] → [validate + self-repair] → result
 ```
 
 Pipelines attach with an ordinary scoped `with`:
 
-```sema
+**Non-runnable sketch.** Pipeline adapter sketch, not runnable: transcribe_audio, redact_pii, strip, Invoice and recording must be real configured adapters/data. The sketch does not imply those helpers are builtins.
+
+```text
 with pipeline(pre=[transcribe_audio, redact_pii], post=[strip, as_json(Invoice)]):
     inv = semantic.extract(recording, "the invoice fields")
     # `recording` is transcribed and redacted before inference; the output is

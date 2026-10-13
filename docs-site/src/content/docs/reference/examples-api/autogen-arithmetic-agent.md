@@ -1,28 +1,34 @@
 ---
 title: "autogen-arithmetic-agent"
-description: "The autogen-arithmetic-agent worked example."
+description: "Scripted arithmetic. Explicit consumer/numerical evidence, not external production qualification."
 sidebar:
   order: 14
 ---
 
-> The autogen-arithmetic-agent worked example.
+> Scripted arithmetic. Explicit consumer/numerical evidence, not external production qualification.
 
-Run it from `sema/`:
+Classification: **example**. Required assurance: **silver**. These are requirements, not a claim of passing evidence.
 
-```bash
-sema check examples/autogen-arithmetic-agent
-SEMA_STRICT=1 sema run examples/autogen-arithmetic-agent
-sema assure examples/autogen-arithmetic-agent --grade silver
-```
+The [canonical release manifest](https://github.com/Xpitfire/sema/blob/main/scripts/examples-manifest.json) owns admitted source/data, profile environment, package bootstrap and behavioral validators. Portable consumer evidence does not certify real models, clinical decisions, hardware or qualified performance.
 
-## Source
+Read the maintained [project README and prerequisites](https://github.com/Xpitfire/sema/blob/main/examples/autogen-arithmetic-agent/README.md) before running.
 
-### `src/main.sema`
+## Profiles and prerequisites
 
-```sema
+- **scripted-arithmetic**: lane `portable`, expected `success`; program arguments `[]`.
+  Explicit profile environment: `{}`.
+
+## Source preview
+
+Named real-context fragment: [`examples/autogen-arithmetic-agent/src/main.sema`](https://github.com/Xpitfire/sema/blob/main/examples/autogen-arithmetic-agent/src/main.sema), lines 1–80 of 297. This bounded preview is not a standalone runnable program. Run the admitted whole project; do not paste an excerpt as a demo.
+
+```text
 """Bounded AutoGen arithmetic-team parity with persisted typed state."""
 
 assure silver
+
+model arithmetic_model = model("arithmetic-model")
+model verifier_model = model("verifier-model")
 
 enum OutcomeKind:
     success | failure
@@ -97,719 +103,61 @@ def outcome_value(outcome: Outcome) -> int:
             return 0
 
 def outcome_error(outcome: Outcome) -> str:
-    match outcome.error:
-        case Some(error):
-            return error
-        case None:
-            return ""
-
-def outcome_tag(outcome: Outcome):
-    return "ok" if outcome.kind == OutcomeKind.success else "error"
-
-def candidate_for(request: Request):
-    if request.rhs == 0:
-        outcome = failure("ZeroDivisionError")
-        return Candidate(outcome=outcome, content="candidate:error:" + outcome_error(outcome))
-    outcome = success(request.lhs // request.rhs)
-    return Candidate(outcome=outcome, content="candidate:ok:" + str(outcome_value(outcome)))
-
-def verdict_for(candidate: Candidate):
-    if candidate.outcome.kind == OutcomeKind.failure:
-        return Verdict(outcome=candidate.outcome,
-                       content="final:error:" + outcome_error(candidate.outcome) + ":TERMINATE")
-    return Verdict(outcome=candidate.outcome,
-                   content="final:ok:" + str(outcome_value(candidate.outcome)) + ":TERMINATE")
-
-@provides("agent.execute")
-def scripted_model(packet: dict[str, any]) -> any:
-    if packet["agent"] == "solver":
-        return candidate_for(packet["inputs"]["request"])
-    if packet["agent"] == "verifier":
-        return verdict_for(packet["inputs"]["candidate"])
-    return None
-
-agent solver(request: Request) -> Candidate by arithmetic_model:
-    sem "Compute exact signed floor division or return a typed zero-division outcome"
-    budget model_calls=1, tokens=64
-
-agent verifier(candidate: Candidate) -> Verdict by verifier_model:
-    sem "Verify the candidate and emit the bounded terminal verdict"
-    budget model_calls=1, tokens=64
-
-def user_event(request: Request):
-    return {"ordinal": 0, "source": "user", "kind": "TextMessage",
-            "content": "floor_div " + str(request.lhs) + " " + str(request.rhs)}
-
-def agent_event(ordinal: int, source: str, content: str):
-    return {"ordinal": ordinal, "source": source, "kind": "TextMessage", "content": content}
-
-def outcome_payload(outcome: Outcome):
-    if outcome.kind == OutcomeKind.failure:
-        return {"kind": "error", "value": None, "error": outcome_error(outcome)}
-    return {"kind": "ok", "value": outcome_value(outcome), "error": None}
-
-def outcome_from_payload(raw: dict[str, any]):
-    require raw["kind"] == "ok" or raw["kind"] == "error"
-    if raw["kind"] == "ok":
-        ensure raw["value"] != None
-        ensure raw["error"] == None
-        return success(raw["value"])
-    ensure raw["value"] == None
-    ensure raw["error"] != None
-    ensure len(raw["error"]) > 0
-    return failure(raw["error"])
-
-def save_midpoint(request: Request, candidate: Candidate, generation: int):
-    return TeamState(request=request, candidate=candidate,
-                     messages=[user_event(request), agent_event(1, "solver", candidate.content)],
-                     next_speaker="verifier", generation=generation)
-
-def serialize_midpoint(state: TeamState):
-    return json.dumps({"request": {"lhs": state.request.lhs, "rhs": state.request.rhs},
-                       "candidate": {"outcome": outcome_payload(state.candidate.outcome),
-                                     "content": state.candidate.content},
-                       "messages": state.messages, "next_speaker": state.next_speaker,
-                       "generation": state.generation})
-
-def loaded_event(raw: dict[str, any], ordinal: int, source: str):
-    require raw["ordinal"] == ordinal
-    require raw["source"] == source
-    require raw["kind"] == "TextMessage"
-    require len(raw["content"]) > 0
-    return agent_event(ordinal, source, raw["content"])
-
-def load_midpoint(encoded: str):
-    raw = json.loads(encoded)
-    ensure raw["next_speaker"] == "verifier"
-    ensure raw["generation"] >= 0
-    request = Request(lhs=raw["request"]["lhs"], rhs=raw["request"]["rhs"])
-    outcome = outcome_from_payload(raw["candidate"]["outcome"])
-    candidate = Candidate(outcome=outcome, content=raw["candidate"]["content"])
-    ensure candidate.content == candidate_for(request).content
-    ensure len(raw["messages"]) == 2
-    first = loaded_event(raw["messages"][0], 0, "user")
-    second = loaded_event(raw["messages"][1], 1, "solver")
-    ensure first == user_event(request)
-    ensure second == agent_event(1, "solver", candidate.content)
-    return TeamState(request=request, candidate=candidate, messages=[first, second],
-                     next_speaker="verifier", generation=raw["generation"])
-
-def final_payload(outcome: Outcome):
-    if outcome.kind == OutcomeKind.failure:
-        return {"status": "error", "value": None, "error": outcome_error(outcome)}
-    return {"status": "ok", "value": outcome_value(outcome), "error": None}
-
-def agent_message_count(messages: list[dict[str, any]]):
-    mut count = 0
-    for message in messages:
-        if message["source"] == "solver" or message["source"] == "verifier":
-            count = count + 1
-    return count
-
-def duplicate_messages(prior: list[dict[str, any]], resumed: list[dict[str, any]]):
-    mut count = 0
-    for later in resumed:
-        for earlier in prior:
-            if later["source"] == earlier["source"] and later["content"] == earlier["content"]:
-                count = count + 1
-    return count
-
-def run_view(messages: list[dict[str, any]], verdict: Verdict):
-    return {"events": messages, "final": final_payload(verdict.outcome),
-            "stop_reason": "text_mention", "message_count": len(messages),
-            "model_calls": agent_message_count(messages)}
-
-def initial_team(request: Request):
-    return ResetTeam(request=request, messages=[], next_speaker="solver", generation=0)
-
-def execute_from_start(team: ResetTeam) !{model.invoke}:
-    require team.next_speaker == "solver"
-    candidate = solver(team.request)
-    verdict = verifier(candidate)
-    messages = [user_event(team.request), agent_event(1, "solver", candidate.content),
-                agent_event(2, "verifier", verdict.content)]
-    return Execution(view=run_view(messages, verdict),
-                     used=UsedTeam(request=team.request, messages=messages,
-                                   generation=team.generation))
-
-def uninterrupted(request: Request) !{model.invoke}:
-    return execute_from_start(initial_team(request))
-
-def resumed(request: Request) !{model.invoke}:
-    candidate = solver(request)
-    encoded = serialize_midpoint(save_midpoint(request, candidate, 0))
-    loaded = load_midpoint(encoded)
-    verdict = verifier(loaded.candidate)
-    resumed_messages = [agent_event(2, loaded.next_speaker, verdict.content)]
-    midpoint_count = len(loaded.messages)
-    duplicates = duplicate_messages(loaded.messages, resumed_messages)
-    mut messages = loaded.messages
-    messages.append(resumed_messages[0])
-    execution = Execution(view=run_view(messages, verdict),
-                          used=UsedTeam(request=loaded.request, messages=messages,
-                                        generation=loaded.generation))
-    return ResumeExecution(execution=execution, midpoint_message_count=midpoint_count,
-                           duplicate_count=duplicates)
-
-def reset_team(used: UsedTeam):
-    return ResetTeam(request=Request(lhs=used.request.lhs, rhs=used.request.rhs),
-                     messages=[], next_speaker="solver", generation=used.generation + 1)
-
-def rerun_after_reset(used: UsedTeam) !{model.invoke}:
-    return execute_from_start(reset_team(used))
-
-circuit case_paths(request: Request) -> dict[str, any] !{model.invoke}:
-    budget agents=6, spawn_depth=0, model_calls=6, tokens=512
-    full = uninterrupted(request)
-    restored = resumed(request)
-    reset = rerun_after_reset(full.used)
-    ensure full.view == restored.execution.view
-    ensure full.view == reset.view
-    ensure reset.used.generation == full.used.generation + 1
-    save_load_equal = full.view == restored.execution.view
-    reset_equal = full.view == reset.view
-    return {"id": str(request.lhs) + "//" + str(request.rhs),
-            "input": {"lhs": request.lhs, "rhs": request.rhs},
-            "uninterrupted": full.view, "resumed": restored.execution.view, "reset": reset.view,
-            "midpoint_stop_reason": "max_messages",
-            "midpoint_message_count": restored.midpoint_message_count,
-            "resume_duplicate_count": restored.duplicate_count,
-            "save_load_equal": save_load_equal, "reset_equal": reset_equal}
-
-def corpus() !{model.invoke}:
-    inputs = [Request(lhs=7, rhs=3), Request(lhs=-7, rhs=3),
-              Request(lhs=7, rhs=-3), Request(lhs=-7, rhs=-3),
-              Request(lhs=0, rhs=5), Request(lhs=5, rhs=0)]
-    mut cases = []
-    for request in inputs:
-        cases.append(case_paths(request))
-    return {"schema": "autogen-arithmetic-parity/v1", "cases": cases}
-
-test "signed floor division uses Python semantics":
-    ensure outcome_value(candidate_for(Request(lhs=7, rhs=3)).outcome) == 2
-    ensure outcome_value(candidate_for(Request(lhs=-7, rhs=3)).outcome) == -3
-    ensure outcome_value(candidate_for(Request(lhs=7, rhs=-3)).outcome) == -3
-    ensure outcome_value(candidate_for(Request(lhs=-7, rhs=-3)).outcome) == 2
-
-test "division by zero is a mutually exclusive typed outcome":
-    outcome = candidate_for(Request(lhs=5, rhs=0)).outcome
-    ensure outcome.kind == OutcomeKind.failure
-    ensure outcome.value == None
-    ensure outcome_error(outcome) == "ZeroDivisionError"
-
-test "midpoint crosses JSON and reset consumes used state":
-    request = Request(lhs=-7, rhs=3)
-    saved = save_midpoint(request, candidate_for(request), 0)
-    encoded = serialize_midpoint(saved)
-    loaded = load_midpoint(encoded)
-    ensure serialize_midpoint(loaded) == encoded
-    used = UsedTeam(request=request,
-                    messages=[user_event(request), agent_event(1, "solver", saved.candidate.content),
-                              agent_event(2, "verifier", verdict_for(saved.candidate).content)],
-                    generation=0)
-    reset = reset_team(used)
-    ensure reset.generation == 1
-    ensure len(reset.messages) == 0
-    ensure reset.next_speaker == "solver"
-
-def main() !{model.invoke}:
-    return json.dumps(corpus())
 ```
 
-## Reflected API
-
-# `main`
-
-Bounded AutoGen arithmetic-team parity with persisted typed state.
-
-# `enum OutcomeKind`
-
-**Variants**
-
-- `success`
-- `failure`
-
-# `struct Request`
-
-**Fields**
-
-| field | type | descriptor |
-|---|---|---|
-| `lhs` | `int` |  |
-| `rhs` | `int` |  |
-
-# `struct Outcome`
-
-**Fields**
-
-| field | type | descriptor |
-|---|---|---|
-| `kind` | `OutcomeKind` |  |
-| `value` | `Option[int]` |  |
-| `error` | `Option[str]` |  |
-
-# `struct Candidate`
-
-**Fields**
-
-| field | type | descriptor |
-|---|---|---|
-| `outcome` | `Outcome` |  |
-| `content` | `str` |  |
-
-# `struct Verdict`
-
-**Fields**
-
-| field | type | descriptor |
-|---|---|---|
-| `outcome` | `Outcome` |  |
-| `content` | `str` |  |
-
-# `struct TeamState`
-
-**Fields**
-
-| field | type | descriptor |
-|---|---|---|
-| `request` | `Request` |  |
-| `candidate` | `Candidate` |  |
-| `messages` | `list[dict[str, any]]` |  |
-| `next_speaker` | `str` |  |
-| `generation` | `int` |  |
-
-# `struct ResetTeam`
-
-**Fields**
-
-| field | type | descriptor |
-|---|---|---|
-| `request` | `Request` |  |
-| `messages` | `list[dict[str, any]]` |  |
-| `next_speaker` | `str` |  |
-| `generation` | `int` |  |
-
-# `struct UsedTeam`
-
-**Fields**
-
-| field | type | descriptor |
-|---|---|---|
-| `request` | `Request` |  |
-| `messages` | `list[dict[str, any]]` |  |
-| `generation` | `int` |  |
-
-# `struct Execution`
-
-**Fields**
-
-| field | type | descriptor |
-|---|---|---|
-| `view` | `dict[str, any]` |  |
-| `used` | `UsedTeam` |  |
-
-# `struct ResumeExecution`
-
-**Fields**
-
-| field | type | descriptor |
-|---|---|---|
-| `execution` | `Execution` |  |
-| `midpoint_message_count` | `int` |  |
-| `duplicate_count` | `int` |  |
-
-# `def success`
-
-```sema
-def success(value: int)
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `value` | `int` |
-
-# `def failure`
-
-```sema
-def failure(name: str)
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `name` | `str` |
-
-# `def outcome_value`
-
-```sema
-def outcome_value(outcome: Outcome) -> int
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `outcome` | `Outcome` |
-
-**Returns** `int`
-
-# `def outcome_error`
-
-```sema
-def outcome_error(outcome: Outcome) -> str
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `outcome` | `Outcome` |
-
-**Returns** `str`
-
-# `def outcome_tag`
-
-```sema
-def outcome_tag(outcome: Outcome)
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `outcome` | `Outcome` |
-
-# `def candidate_for`
-
-```sema
-def candidate_for(request: Request)
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `request` | `Request` |
-
-# `def verdict_for`
-
-```sema
-def verdict_for(candidate: Candidate)
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `candidate` | `Candidate` |
-
-# `def scripted_model`
-
-```sema
-def scripted_model(packet: dict[str, any]) -> any
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `packet` | `dict[str, any]` |
-
-**Returns** `any`
-
-# `agent solver`
-
-```sema
-agent solver(request: Request) -> Candidate
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `request` | `Request` |
-
-**Returns** `Candidate`
-
-# `agent verifier`
-
-```sema
-agent verifier(candidate: Candidate) -> Verdict
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `candidate` | `Candidate` |
-
-**Returns** `Verdict`
-
-# `def user_event`
-
-```sema
-def user_event(request: Request)
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `request` | `Request` |
-
-# `def agent_event`
-
-```sema
-def agent_event(ordinal: int, source: str, content: str)
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `ordinal` | `int` |
-| `source` | `str` |
-| `content` | `str` |
-
-# `def outcome_payload`
-
-```sema
-def outcome_payload(outcome: Outcome)
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `outcome` | `Outcome` |
-
-# `def outcome_from_payload`
-
-```sema
-def outcome_from_payload(raw: dict[str, any])
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `raw` | `dict[str, any]` |
-
-# `def save_midpoint`
-
-```sema
-def save_midpoint(request: Request, candidate: Candidate, generation: int)
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `request` | `Request` |
-| `candidate` | `Candidate` |
-| `generation` | `int` |
-
-# `def serialize_midpoint`
-
-```sema
-def serialize_midpoint(state: TeamState)
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `state` | `TeamState` |
-
-# `def loaded_event`
-
-```sema
-def loaded_event(raw: dict[str, any], ordinal: int, source: str)
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `raw` | `dict[str, any]` |
-| `ordinal` | `int` |
-| `source` | `str` |
-
-# `def load_midpoint`
-
-```sema
-def load_midpoint(encoded: str)
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `encoded` | `str` |
-
-# `def final_payload`
-
-```sema
-def final_payload(outcome: Outcome)
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `outcome` | `Outcome` |
-
-# `def agent_message_count`
-
-```sema
-def agent_message_count(messages: list[dict[str, any]])
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `messages` | `list[dict[str, any]]` |
-
-# `def duplicate_messages`
-
-```sema
-def duplicate_messages(prior: list[dict[str, any]], resumed: list[dict[str, any]])
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `prior` | `list[dict[str, any]]` |
-| `resumed` | `list[dict[str, any]]` |
-
-# `def run_view`
-
-```sema
-def run_view(messages: list[dict[str, any]], verdict: Verdict)
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `messages` | `list[dict[str, any]]` |
-| `verdict` | `Verdict` |
-
-# `def initial_team`
-
-```sema
-def initial_team(request: Request)
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `request` | `Request` |
-
-# `def execute_from_start`
-
-```sema
-def execute_from_start(team: ResetTeam) !{model.invoke}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `team` | `ResetTeam` |
-
-**Effects** `!{model.invoke}`
-
-# `def uninterrupted`
-
-```sema
-def uninterrupted(request: Request) !{model.invoke}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `request` | `Request` |
-
-**Effects** `!{model.invoke}`
-
-# `def resumed`
-
-```sema
-def resumed(request: Request) !{model.invoke}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `request` | `Request` |
-
-**Effects** `!{model.invoke}`
-
-# `def reset_team`
-
-```sema
-def reset_team(used: UsedTeam)
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `used` | `UsedTeam` |
-
-# `def rerun_after_reset`
-
-```sema
-def rerun_after_reset(used: UsedTeam) !{model.invoke}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `used` | `UsedTeam` |
-
-**Effects** `!{model.invoke}`
-
-# `circuit case_paths`
-
-```sema
-circuit case_paths(request: Request) -> dict[str, any] !{model.invoke}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `request` | `Request` |
-
-**Returns** `dict[str, any]`
-
-**Effects** `!{model.invoke}`
-
-# `def corpus`
-
-```sema
-def corpus() !{model.invoke}
-```
-
-**Effects** `!{model.invoke}`
-
-# `def main`
-
-```sema
-def main() !{model.invoke}
-```
-
-**Effects** `!{model.invoke}`
-
-
+The complete [source tree](https://github.com/Xpitfire/sema/tree/main/examples/autogen-arithmetic-agent) contains 1 admitted source files and 0 admitted data files. No source or data is silently treated as optional.
+
+## Reflected module inventory
+
+Generation reflects every admitted project with the current compiler and fails if reflection fails. The gallery is deliberately bounded; read complete declarations in the linked source, and native signatures in the shared [native API](/reference/native-api/native-builtins/).
+
+- `main`
+- `native-agent`
+- `native-binary`
+- `native-clock`
+- `native-code`
+- `native-config`
+- `native-crypto`
+- `native-csv`
+- `native-db`
+- `native-env`
+- `native-event`
+- `native-fs`
+- `native-http`
+- `native-io`
+- `native-json`
+- `native-log`
+- `native-mcp`
+- `native-memory`
+- `native-net`
+- `native-observe`
+- `native-package`
+- `native-path`
+- `native-physics`
+- `native-proc`
+- `native-protocol`
+- `native-receiver-bytes`
+- `native-receiver-code`
+- `native-receiver-dict`
+- `native-receiver-list`
+- `native-receiver-model`
+- `native-receiver-physics-field`
+- `native-receiver-physics-group`
+- `native-receiver-physics-network`
+- `native-receiver-physics-particles`
+- `native-receiver-quantity`
+- `native-receiver-signal`
+- `native-receiver-str`
+- `native-receiver-structtype`
+- `native-receiver-task`
+- `native-receiver-tensor`
+- `native-semantic`
+- `native-simulation`
+- `native-skills`
+- `native-sql`
+- `native-stream`
+- `native-toml`
+- `native-tools`
+- `native-truth`
+- `native-ui`
+- `native-yaml`

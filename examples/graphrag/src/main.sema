@@ -10,7 +10,9 @@ import io
 import http
 from graphrag.store import GraphRAG, build_index
 from graphrag.embed import embed
-from graphrag.api import handle, json_ints, json_floats, json_answer
+from graphrag.api import handle, json_answer
+
+from std.json import encode as encode_json
 
 # ---- host entry points (called in-process by the Python/TS bridge) ---------
 # The index is built once and cached in a module-level dict, so repeated host
@@ -36,7 +38,7 @@ def api_query(q: str) !{fs.read}:
     return json_answer(get_index().query(q, 3))
 
 def api_search(q: str) !{fs.read}:
-    return "{\"ids\": " + json_ints(get_index().full_text_search(q)) + "}"
+    return encode_json({"ids": get_index().full_text_search(q)})
 
 def main() !{fs.read, net.connect, net.listen, observe.record, clock.read, env.read, ui.render}:
     dim = 96
@@ -74,30 +76,17 @@ def main() !{fs.read, net.connect, net.listen, observe.record, clock.read, env.r
     # Machine-readable parity dump for cross-language checking (SEMA_PARITY=1).
     if env.var("SEMA_PARITY") == "1":
         probes = ["transformer self attention", "vector database cosine", "rust memory safety"]
-        pj = "{\"embeddings\": ["
-        i = 0
-        for p in probes:
-            if i > 0:
-                pj = pj + ", "
-            pj = pj + json_floats(embed(p, dim))
-            i = i + 1
-        pj = pj + "], \"queries\": ["
-        i = 0
-        for q in queries:
-            if i > 0:
-                pj = pj + ", "
-            pj = pj + json_ints(g.query(q, top_k).sources)
-            i = i + 1
-        pj = pj + "]}"
-        io.print("PARITY:" + pj + "\n")
+        parity = {
+            "embeddings": [embed(p, dim) for p in probes],
+            "queries": [g.query(q, top_k).sources for q in queries],
+        }
+        print("PARITY:" + encode_json(parity))
 
     # Serve the API when asked (SEMA_SERVE=1); the default demo run just exits.
     # The port is configurable (SEMA_PORT) so an embedding host can pick a free
     # one — this is what the Python/TS interop bridge uses (INTEROP.md).
     if env.var("SEMA_SERVE") == "1":
         p = env.var("SEMA_PORT")
-        port = 8080
-        if len(p) > 0:
-            port = int(p)
+        port = int(p) if len(p) > 0 else 8080
         log.info("serving", url="http://127.0.0.1:" + str(port) + "  (/query?q=...  /search?q=...)")
         http.serve(port, lambda req: handle(g, req))

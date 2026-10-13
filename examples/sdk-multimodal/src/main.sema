@@ -1,26 +1,89 @@
-# Portable bridge fixture for the Sema SDK multimodal surface. The explicit
-# `real` profile runs the development HuggingFace adapters without fallback.
-from sdk_multimodal.ai import backend_profile, caption, ocr, vqa, transcribe, speak
+from sema_sdk.ai import caption, vqa, ocr, transcribe, speak, speak_streaming, transcribe_streaming, chat_mm, voice_reply
+from sdk_multimodal.fixture_bridge import profile, exercise
+import python
+import fs
 
 assure silver
 
-def exercise_fixture(out_path: str) !{proc.run, fs.read, fs.write, ffi.call}:
+pub def main() -> dict[str, any] !{model.invoke, model.load, proc.run, fs.read, fs.write, ffi.call}:
+    if profile() == "fixture":
+        report = exercise("spoken.wav")
+        ensure report.get("results") == ["a red outlined box beside the text HELLO SEMA", "HELLO SEMA", "red", "the quick brown fox jumps over the lazy dog"]
+        ensure report.get("audio").get("frames") == 4000
+        return {"profile": "fixture-bridge", "report": report}
     description = caption("text.png")
     text = ocr("text.png")
     answer = vqa("text.png", "what color is the box?")
-    speak("the quick brown fox jumps over the lazy dog", out_path)
-    transcript = transcribe(out_path)
-    return [description, text, answer, transcript]
+    ensure len(description) > 0
+    ensure len(text) > 0
+    ensure len(answer) > 0
+    ensure speak("the quick brown fox jumps over the lazy dog", "spoken.wav") == "spoken.wav"
+    metadata = python.call("multimodal_bridge", "validate_audio", ["spoken.wav"])
+    transcript = transcribe("spoken.wav")
+    ensure len(transcript) > 0
+    partials = transcribe_streaming("spoken.wav")
+    ensure len(partials) > 0
+    paths = speak_streaming("One sentence. Another sentence.", ".")
+    ensure len(paths) == 2
+    mut segment_audio: list = []
+    for path in paths:
+        segment_audio.append({"path": path, "audio": python.call("multimodal_bridge", "validate_audio", [path])})
+    mm = chat_mm([message("user", [image("text.png"), audio("spoken.wav")])])
+    ensure len(mm) > 0
+    reply = voice_reply("spoken.wav", "reply.wav")
+    ensure len(reply) > 0
+    reply_metadata = python.call("multimodal_bridge", "validate_audio", ["reply.wav"])
+    return {"profile": "real-sdk", "backend": profile(), "image_path": "text.png", "audio_path": "spoken.wav", "caption": description, "ocr": text, "vqa": answer, "transcript": transcript, "stream_segments": len(paths), "stream_audio": segment_audio, "native_transcript_segments": len(partials), "native_transcripts": partials, "multimodal_reply": mm, "voice_reply": reply, "reply_path": "reply.wav", "reply_audio": reply_metadata, "audio": metadata}
 
-def main() !{proc.run, fs.read, fs.write, ffi.call, observe.record}:
-    results = exercise_fixture("spoken.wav")
-    log.info("multimodal bridge", profile=backend_profile())
-    log.info("caption", text=results[0])
-    log.info("ocr", text=results[1])
-    log.info("vqa", answer=results[2])
-    log.info("stt (round-trip)", text=results[3])
+test "selected profile exercises actual bridge assets":
+    report = main()
+    if profile() == "fixture":
+        ensure report.get("profile") == "fixture-bridge"
+        ensure report.get("report").get("audio").get("frames") == 4000
+    else:
+        ensure report.get("profile") == "real-sdk"
+        ensure len(report.get("transcript")) > 0
 
-test "checked-in fixture exercises every multimodal bridge operation":
-    check backend_profile() == "fixture"
-    results = exercise_fixture("spoken.wav")
-    check results == ["a red outlined box beside the text HELLO SEMA", "HELLO SEMA", "red", "the quick brown fox jumps over the lazy dog"]
+test "fixture rejects missing image through actual bridge":
+    if profile() == "fixture":
+        mut rejected = false
+        expect bridge_value = python.call("multimodal_bridge", "caption", ["absent-image.png"]):
+            pass
+        except PythonError:
+            rejected = true
+        ensure rejected
+
+test "fixture rejects changed question through actual bridge":
+    if profile() == "fixture":
+        mut rejected = false
+        expect bridge_value = python.call("multimodal_bridge", "vqa", ["text.png", "what shape is shown?"]):
+            pass
+        except PythonError:
+            rejected = true
+        ensure rejected
+
+test "fixture rejects changed speech text without writing audio":
+    if profile() == "fixture":
+        mut rejected = false
+        expect bridge_value = python.call("multimodal_bridge", "speak", ["different text", "forbidden.wav"]):
+            pass
+        except PythonError:
+            rejected = true
+        ensure rejected
+        ensure not fs.exists("forbidden.wav")
+
+test "fixture rejects missing and corrupted WAV through actual bridge":
+    if profile() == "fixture":
+        mut missing_rejected = false
+        expect bridge_value = python.call("multimodal_bridge", "transcribe", ["absent-audio.wav"]):
+            pass
+        except PythonError:
+            missing_rejected = true
+        ensure missing_rejected
+        fs.write_text("invalid.wav", "not a WAV")?
+        mut bad_rejected = false
+        expect bridge_value = python.call("multimodal_bridge", "validate_audio", ["invalid.wav"]):
+            pass
+        except PythonError:
+            bad_rejected = true
+        ensure bad_rejected

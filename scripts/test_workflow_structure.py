@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+import copy
+from pathlib import Path
+import unittest
+import validate_workflow_structure as policy
+
+class WorkflowBoundaryTests(unittest.TestCase):
+    def setUp(self):
+        self.workflows = policy.read_workflows(Path(__file__).resolve().parents[1])
+
+    def test_current_canonical_boundaries(self):
+        policy.validate(self.workflows)
+
+    def rejected(self, mutate):
+        changed = copy.deepcopy(self.workflows)
+        mutate(changed)
+        with self.assertRaises((ValueError, KeyError)):
+            policy.validate(changed)
+
+    def test_cannot_remove_native_or_source_analysis_prerequisite(self):
+        for prerequisite in ('custom-security-analysis','scientific-machine-evidence'):
+            self.rejected(lambda w: w['release.yml']['jobs']['qualification']['needs'].remove(prerequisite))
+        self.rejected(lambda w: w['release.yml']['jobs']['qualification']['needs'].remove('final-software-qualification'))
+
+    def test_final_software_boundary_is_mandatory_on_pr_and_acyclic(self):
+        self.rejected(lambda w: w['release.yml']['jobs']['final-software-qualification'].update({'if':"startsWith(github.ref, 'refs/tags/')"}))
+        self.rejected(lambda w: w['release.yml']['jobs']['build-local-artifacts']['needs'].append('final-software-qualification'))
+
+    def test_cannot_turn_dispatch_into_implicit_publication(self):
+        def mutate(workflows):
+            workflow = workflows['release.yml']
+            workflow.get('on', workflow.get(True))['workflow_dispatch']['inputs']['publish']['default'] = True
+        self.rejected(mutate)
+
+    def test_non_tag_dispatch_and_tag_push_are_nonpublishing(self):
+        for event, ref, requested in [('push','refs/tags/v0.1.0',True), ('workflow_dispatch','refs/heads/main',True), ('workflow_dispatch','refs/tags/v0.1.0',False), ('pull_request','refs/pull/1/merge',True)]:
+            self.assertFalse(policy.publishing_intent(event,ref,requested))
+        self.assertTrue(policy.publishing_intent('workflow_dispatch','refs/tags/v0.1.0',True))
+
+    def test_cannot_grant_write_to_native_jobs(self):
+        self.rejected(lambda w: w['release.yml']['jobs']['build-local-artifacts'].update(permissions={'contents':'write'}))
+
+    def test_cannot_omit_canonical_phase_or_language(self):
+        self.rejected(lambda w: w['security-analysis.yml']['jobs']['analyze']['strategy']['matrix']['language'].remove('actions'))
+        def remove_phase(workflows):
+            steps = workflows['release-gate.yml']['jobs']['verify']['steps']
+            steps[:] = [s for s in steps if 'workflow_gate.py verify' not in s.get('run','')]
+        self.rejected(remove_phase)
+
+    def test_cannot_replace_pinned_action_or_submodule_checkout(self):
+        self.rejected(lambda w: w['release-gate.yml']['jobs']['security']['steps'][0].update(uses='actions/checkout@main'))
+        self.rejected(lambda w: w['release-gate.yml']['jobs']['security']['steps'][0]['with'].update(submodules=False))
+
+    def test_cannot_cancel_active_tag_publication_or_regenerate_bundles(self):
+        self.rejected(lambda w: w['release.yml']['concurrency'].update({'cancel-in-progress':True}))
+        def resign(workflows):
+            step = next(s for s in workflows['release.yml']['jobs']['host']['steps'] if s.get('id') == 'attest-release')
+            step.pop('if')
+        self.rejected(resign)
+
+    def test_consumer_attempt_names_and_wildcard_downloads_are_rejected(self):
+        for selection in ({'name':'prehost-release-${{ github.run_attempt }}'}, {'pattern':'artifacts-*'}):
+            self.rejected(lambda w: w['release.yml']['jobs']['host']['steps'].append({'uses':'actions/download-artifact@' + 'a' * 40, 'with':selection}))
+
+    def test_canonical_qualification_inputs_cannot_be_omitted(self):
+        for job in ('qualification', 'final-software-qualification'):
+            for flag in ('--verification-tools', '--lane-subjects', '--binary-build-receipt', '--runtime-probe-build-receipt'):
+                def omit(workflows):
+                    step = next(s for s in workflows['release.yml']['jobs'][job]['steps'] if 'scripts/workflow_gate.py' in s.get('run', ''))
+                    step['run'] = step['run'].replace(flag, '--omitted-input')
+                self.rejected(omit)
+
+    def test_transport_resolution_cannot_be_removed(self):
+        def omit(workflows):
+            steps = workflows['release.yml']['jobs']['host']['steps']
+            steps[:] = [step for step in steps if 'scripts/workflow_artifacts.py' not in step.get('run', '')]
+        self.rejected(omit)
+
+if __name__ == '__main__':
+    unittest.main()

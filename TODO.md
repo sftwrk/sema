@@ -1,5 +1,568 @@
 # TODO
 
+## Release repair and production publication (2026-10-13)
+
+Owner request: analyse the open review/release work, fix it, package, push and
+publish to Cortex production. Prior-good production identity: sema-docs 0.1.2,
+commit c615fadadff2 (deployed 2026-08-10) on cortex-worker-1.
+
+### Pending
+
+- [ ] Commit/push the verified tree to main and deploy sema-docs via
+      `cortex deploy --manifest .cortex/sema-docs.app.yml`; verify site,
+      playground and health live.
+- [ ] Implement D36 `reflect(T)`/`reflect(f)` (`TypeInfo`/`CallableInfo`,
+      LANGUAGE §5.23): specified but never bound; snippet fixture
+      `guides-reflection-template` stays a failing runnable acceptance case.
+- [ ] `language-generated-scorer` / `syntax-generated-scorer`: fences must also
+      declare the path-scoped `model.load("models/scorer.gguf")` row, and the
+      admitted TinyLlama bundle cannot generate the required Sema scorer within
+      its 2048-token context; needs a capable admitted model (INCOMPLETE).
+- [ ] `sema check` does not flag missing decorator/wrapper effect rows
+      (`@memoize` needs `memory.read, memory.write`, §5.53); only run denies.
+- [ ] finops-ledger: supervised `persist_batch` and offline batch records share
+      `state/batches/` with different schemas; give supervised records a path.
+- [ ] Local SAST lane (CodeQL replacement) is not yet green: rust has 244
+      untriaged `panic-in-function-returning-result` (unwrap/expect in Result fns,
+      132 in tests) and actions has 18 zizmor hardening notes (job names,
+      permission comments, concurrency, self-repository syntax, ad-hoc npm).
+      javascript-typescript and python PASS. The 8 security-relevant findings
+      (4 zeroed POD structs, 1 test shell, tar extract, 2 cargo-dist templates)
+      are reviewed false positives in security/sast/dispositions.json.
+- [ ] Quarks parity pin 6ec748e (QUARKS_SHA) exists only as an orphaned local
+      commit in ~/workspace/omegaXiv-v3; github.com/flnzba/omegaXiv-v3 does not
+      serve it, so the canonical `workflow_gate.py verify` cannot bootstrap the
+      Quarks oracle in a fresh checkout. Owner decision: publish a ref for that
+      commit upstream or re-pin to a served commit and re-verify parity.
+- [ ] Dentate oracle in CI: `workflow_gate.py oracles()` now clones the pinned
+      Dentate (2084188) and binds DENTATE_M6_ROOT, verified from a fresh clone
+      on a developer-authenticated host. github.com/Xpitfire/dentate is private
+      and the release workflow supplies no cross-repository read credential
+      (GITHUB_TOKEN is SEMA-scoped), so hosted CI cannot fetch it yet. Needs an
+      explicit least-privilege read credential (owner decision).
+
+### Completed
+
+- [x] Template heads: Rust parser now requires `(params) -> Prompt[T]` like the
+      EBNF/tree-sitter grammars (LANGUAGE §5.14); trial-safety templates typed;
+      regression test `templates_declare_parameters_and_prompt_result_type`.
+- [x] Stale contracts after the earlier session: CLI usage pins (`lint`), SDK
+      effect rows in loader_confinement, three conformance anchors, 146 rustfmt
+      files, Quarks oracle (pydantic-ai-slim 1.107.7 importable, OSV-clean).
+- [x] Security: rustls 0.23.45 (3 locks), brace-expansion 2.1.7, sdk/python
+      accelerate/aiohttp/anyio/datasets/fsspec/multidict/urllib3 bumps; OSV and
+      cargo-deny clean; license inventories refreshed by technical review.
+      Drifted security surfaces reviewed (native/unsafe, runtime boundaries,
+      CI/scripts/site); fixed playground unbounded output buffering (DoS) and the
+      MCP compiler spawn cwd (Windows planted binary).
+- [x] sema-physics: network sweeps keep ≥64 cells per partition; the
+      biological-computer silver assurance fell from 1710 s to 304 s.
+- [x] Corpus repairs: sdk-multimodal return type, robotics-cell (policy-correct
+      publication test, pure admission/settlement decisions), finops-ledger gold
+      mutation tests, pilot exact invalid-action expectation, bio assure deadline.
+- [x] Docs: cross-section LANGUAGE anchors rewritten by the generator; site link
+      validation PASS (157 pages, 33,607 links).
+- [x] PyPI sdists are self-contained: packaging stages each sdist with the
+      vendored paste->pastey patch trees and verifies the extracted sdist's
+      locked Cargo graph (vendored path sources, `paste` absent); a repo-level
+      `.cargo/config.toml` was rejected because extracted sdists would silently
+      resolve registry metal/paste.
+- [x] Submodules published so shipped equals tested: biological-computer
+      e5a632d (native multiscale sources; legacy foreign backends and recorded
+      runs removed from main, kept in history) and magna-ev-digital-twin eee26e2
+      (binding/effect-row conformance); every manifest-admitted input is tracked.
+- [x] Language/runtime: `x.unwrap()` on Option/Result (§5.20, D30) in tree and
+      VM; checker no longer types symbolic `solve(expr, var)` with the matrix
+      signature; group `observe()` skew is exactly 0 for lock-stepped members;
+      `sema add` accepts uv's release build tag after the exact pinned version.
+- [x] Docs snippets: stale examples fixed (`let`, `:=` equation bindings,
+      `len(Tensor)` -> `shape`, news pipeline `json`/`Struct.parse`, ascending
+      symbolic roots, memoize effect rows, struct `~=` instead of `.embedding`);
+      manifests re-pinned; 49 invalid sub-classifications normalized. All other
+      fixtures execute; playground validation PASS (16 cases).
+
+## FlyMatter atom-resolved fruit-fly request (2026-10-10)
+
+### Pending
+
+- [ ] Reconstruct and simulate the entire living fruit fly, from atoms through
+      molecules, cells, tissues, nervous system and behavior, natively in SEMA.
+- [ ] Demonstrate hardware-efficient execution within 128 GiB on Apple M3 Max;
+      establish simulated-time throughput separately from rendering FPS.
+- [ ] Provide state-derived inspection at every scale without invented atomic
+      backmapping or an artistic substitute.
+- [ ] Verify physical equations and biological observables against primary data.
+- [ ] Investigate information-preserving compression of atomic state and evolution;
+      prove reconstruction and dynamics against references rather than treating
+      unpacked-array sizing as the end of the requested innovation.
+- [ ] Build a general physical scene engine with state-derived visuals, shared
+      computations/projections and native GPU/distributed execution. Datacenter
+      real-time proof and complete-fly M3/128 GiB proof are separate gates.
+
+### Completed
+
+- [x] Preserve the literal requested scope; no reduced simulator is authorized.
+- [x] Establish private `Xpitfire/sema-flymatter` under `flymatter/`, archive seven
+      primary papers with hashes, inventory data and record physical/input blockers.
+- [x] Integrate the supplied pinned coding harness, native SEMA/scientific/hardware
+      skills, actual Git gates and private artifact distribution; local harness
+      130/130 and native numerical 18/18 pass. Hosted CI is blocked before execution
+      by GitHub account billing/spending limits, not counted as a pass.
+- [x] Owner explicitly retains atoms-everywhere acceptance and approves coupling
+      followed by synthetic cut as intermediate numerical testbeds only.
+- [x] Native conservative multirate transport, synthetic mechanics/controller/damage,
+      geometric topology changes, checkpoint replay, balances, refinement references
+      and state-derived JSON/SVG exports execute; no complete fly is claimed.
+- [x] Independent engineering and numerical reviews corrected path/vendor and
+      held-parameter observation defects; re-reviews APPROVE within their stated tiers.
+- [x] Reviewed and executed the typed/layered native library and exact computation
+      cutover: 53 SEMA modules, 35 native tests, independent dense/reverse/reference
+      proof, real 903-record molecular coordinates, Pauli/Bloch/joint observations,
+      typed Three.js/Plot inspection and actual cache/failure/picking proof.
+      2^66 cold finite-grid sites in 1,163 B with 2,776 endpoint evaluations do not
+      establish thermal/reactive whole-fly closure. Five review findings were
+      reproduced and fixed; full-engine/biology/GPU acceptance remains pending.
+- [x] Owner now accepts all-compatible quantum-state families and certified
+      observable bounds instead of an invented unique microstate. Whole-field,
+      whole-fly and hardware acceptance otherwise remain unchanged.
+- [x] Implement canonical `math.kernel_batch_f32`, bounded/shared IR lowering,
+      runtime timing authority, safe Metal ownership and precise metric scopes.
+      Actual M3 Metal execution and8 live/boundary tests pass; CPU kernel10 pass.
+- [x] Repair nested tuple annotation identity loss without suppressing genuine
+      conversions; both-engine regression and frozen-source61 semantic boundaries pass.
+- [x] Native sparse compatible-state families retain joint constraints, witness/
+      state distinction, ordered interventions and exact large IDs;52 child tests
+      and owning runs pass. Logical2^66-register local-support proof is not a
+      complete interacting fly or known microscopic-state census.
+- [x] Qualify private compiler artifact release`native-toolchain-2026-10-11-metal`
+      from a frozen working-tree source archive; preserve unrelated parent work.
+      Source modifications stay scoped in this working tree, not committed with
+      unrelated staged/unstaged changes. Child artifact provenance states that
+      parent HEAD alone is not a reproduction of the binary.
+- [x] Integrate fixed Hermitian measurement operators and a finite spin-1 U(1)
+      matter/gauge Hamiltonian on the pinned runtime without further compiler
+      edits.61 child regressions/77 modules and both owning modes pass; independent
+      Gauss/dynamical/truncation proofs and final scoped reviews are complete.
+      This remains a field component, not continuum/full-SM or whole-fly proof.
+- [x] Independently calculate the heavy-fermion dimension-six determinant and
+      recover the previously source-only cubic gauge coefficient. Exact native
+      traces/radial moments, independent matrix/operator references, a failing
+      sign mutation and zero-background regression pass:64 child tests/81 modules.
+      No new compiler changes, higher-loop or whole-organism proof are implied.
+- [x] Repair and qualify module-local function-signature resolution exposed by
+      valid same-named helpers in the quantum sector integration. Module scopes,
+      imports/re-exports, provider globals and authority rows now preserve the
+      actual defining contract instead of borrowing a sibling's signature.
+- [x] Repair native nested Result annotation coercion and unchanged-owner identity.
+      The replacement uses the prior qualified source plus scoped fixes, not
+      unrelated in-flight parent changes, and retains strict foreign boundaries.
+      A native typed-binding opcode also fixes reproduced tree/VM divergence.
+- [x] Publish/download/hash-verify`native-toolchain-2026-10-12-contracts`.
+      19 new/131 compatibility regressions,10 CPU and8 Metal cases,8 native
+      registry cases and actual both-mode CLI/device runs pass. Six runtime files,
+      two new test suites and the language fixture define the source overlay;
+      private archive SHA8e9e0a473411b2ba87349cae8c95a945e0635f39be17cf0b07a78825beda3754
+      is retained. Unrelated parent edits/staging are preserved and not committed.
+- [x] Certify finite-sector true extrema with separate numerical slack and
+      all-compatible-state retention:70 child regressions and owning modes pass;
+      independent projection/extrema reviews approve. The finite-link fixture
+      error bound≤4.33e-15 is not continuum, biological or whole-model proof.
+- [x] Complete the owner-requested parallel source/comment/API documentation audit
+      and polish:81 existing native modules, local derivations/units/domains/usage,
+      primary links and a durable scientific-skill gate.
+- [x] Build and exercise native state-derived visual scene composition and light–
+      matter appearance, with native spectral colors and explicit closure limits.
+- [x] Build and exercise mechanical→air pressure/density→microphone sound and
+      common-clock visual/audio readout; exact native PCM, not canned/synth audio.
+- [x] Integrate matched spatial NRQED/canonical cM correction and actual held-out
+      BANC fly73 behavior.106 native regressions, both owning modes,7 real HTTP
+      cases and browser playback/selection/provenance proof pass. Source/record
+      mutation, timing, queue, passive-admission and delayed-audio bugs were
+      reproduced/fixed. Strict module/security gates pass without exceptions.
+      Original whole-field/whole-fly/measurement/hardware acceptance is separate.
+- [x] Publish the verified parallel integration to private main`b4ab32f`.
+      Actual pre-commit native106/106,7 HTTP cases, provenance/type/format checks
+      and both pre-push owning modes pass. Native runs report model=0/foreign=0
+      and explicitly retain`original_every_atom_acceptance: unfulfilled`.
+      Built local inspection remains available at`http://127.0.0.1:43818/`;
+      scene bridge43817. Parent compiler/user changes are not staged or committed.
+- [x] Continue the native chemistry bridge: sourced periodic Coulomb interactions,
+      exact neutral compatible families and nuclear-force operators; independent
+      Fock action, cutoff edges and retained two-particle coherence are exercised.
+      This component does not replace full-SM/organism/measurement acceptance.
+- [x] Resolve the owner's priority SEMA lint cleanup in parallel: all282
+      canonical findings in FlyMatter/Metal qualification, preserving source
+      provenance, physical semantics and thresholds. Six source owners plus
+      independent review and bounded-helper repairs are integrated.
+      Final0 lint diagnostics,122 native tests,7 HTTP cases, owning CPU/VM,
+      actual Metal/browser parity and strict security gates pass.
+      Complete Coulomb evidence is retained in13 bounded SHA-linked sections;
+      aggregate readback verifies20 files/19 links. Published private main`75c8427`;
+      actual pre-commit122/122+7 HTTP and both pre-push owning modes pass.
+      Final source security scan covers2.29GB with0 leaks/0 vulnerabilities.
+
+## Project-aware SEMA language intelligence (2026-10-12)
+
+### Pending
+
+The scoped language-tooling task is complete. The owner explicitly resumed the
+full language/corpus/site review below on2026-10-12, including packaging and the
+Cortex production website release. Unrelated FlyMatter modeling remains separate.
+
+### Completed
+
+- [x] Scoped current server: open-document lex/parse diagnostics, hover/completion/
+      symbols only; definition/reference/workspace graph requests are absent.
+      Coding-tool LSP status reports no configured language servers.
+- [x] Identified registration root-marker mismatch and CodeGraph extractor gap.
+      Added project and user SEMA LSP registration; actual runtime reload follows
+      server build. Native CodeGraph has no SEMA parser/plugin, so the bridge uses
+      compiler-resolved relationships in an isolated CodeGraph query index.
+- [x] Implement cross-module definitions, type/implementation navigation and all
+      statically resolved usages with lexical shadowing and import identity.
+- [x] Expose one source-derived project symbol/import/call graph to editor and
+      coding-tool consumers without executing project code.
+- [x] Improve workspace navigation, symbol hover/signatures and visible project
+      linkage in VSCode; actual host proves unsaved overlays, closed-file changes,
+      UTF-16/URI handling, virtual sources and restart recovery. External deletion
+      delivery reached about 24 seconds; no immediate-watcher claim is made.
+- [x] Reuse non-executing compiler checks for unresolved references, effect
+      boundaries and statically declared missing resources, with dynamic unknowns
+      reported rather than guessed or exercised during indexing.
+- [x] Auto-discover available installed packages/modules and embedded sources;
+      expose effects, usages and bounded change impact through MCP/CLI/skills.
+      All 10 tools exercised with the official MCP SDK and real CodeGraph queries;
+      available invalid/unparsed installed source stays readable but unindexed.
+- [x] Add shared compiler lint rules for maintainability, module headers,
+      callable documentation and explanatory complex-function comments.
+      61 parser-backed lint regressions pass; corrective review closes nested
+      comment ownership, abstract signatures and expression-lambda boundaries.
+- [x] Add heuristic architecture/performance advice for repeated comparison
+      strings/constants/enums, observer emits and loop reconstruction.
+      Suggestions remain advice, not unproven automatic transformations.
+- [x] Verify dynamic guidance against actual execution records, including
+      initialization-versus-VM-fallback phase boundaries; invent no timing claims.
+      Actual mixed-phase run reports 101 guarded tree calls but only 1 VM fallback;
+      threshold 100 correctly emits no RUN001 advice. Three runtime guidance
+      regressions and explicit deterministic-model/managed-Python dispatch probes
+      establish accounting, not live provider traffic or measured speedups.
+- [x] Provide collision-checked static refactoring feedback and exact source
+      context to humans and coding agents, not an editor-only graph.
+      Actual rename collision/overlay proof and three deterministic publication
+      races pass; corrective review closes all five shared-guidance findings.
+      Original source inodes are retained rather than overwritten on concurrent saves.
+- [x] Expose configurable lint enforcement and safe source fixes through
+      CLI, LSP, MCP and canonical coding skills. Final installed CLI preserves
+      original inodes, reports recovery paths, passes single-file enforcement,
+      and runs successfully after fixing; recovery state is private0700.
+- [x] Exercise real multi-module/package/stdlib projects, review and install the
+      verified server/client/tool configuration; document exact dynamic limits.
+      Installed VSCode0.3.0 and final compiler4515ebd979f8; reloaded the existing
+      FlyMatter window once. Actual installed-editor definitions/references,
+      enforced FMT001 and versioned fix preview pass without source execution.
+      The configured installed MCP launcher exercises all10 tools; final7/7
+      adapter tests and37 LSP tests pass. Mounted agent navigation resolves the
+      real FlyMatter compression definition and all3 linked locations.
+      Root query completes in9.93s with5 visible existing benchmark/rejection
+      errors and no compiler warnings; static limits and separate lint advice
+      remain explicit. No full-workspace Rust or live-provider proof is claimed.
+
+## VSCode SEMA syntax diagnostics and installation (2026-10-11)
+
+### Completed
+
+- [x] Diagnosed the actual server: VSCode used the July 13 executable from
+      `~/.local/bin/sema`, not the rebuilt October parser. The shell `code`
+      command targeted Cursor, so installation used VSCode's actual app CLI.
+- [x] Fixed valid `mut source_row` / `source_row += 1` diagnostics by installing
+      the current server and client, not by changing valid source or suppressing errors.
+- [x] Verified `TransportState(coarse=1nmol, fine=0mol, time=0s)` through the
+      installed runtime and actual live editor. Real CLI outputs rows 2 and the
+      expected three dimensional values; no FlyMatter source was modified.
+- [x] Compiled/installed extension 0.2.2 and reloaded the user window. Actual
+      VSCode shows zero errors/warnings at both reported files. Parser 5/5 and
+      LSP 7/7 pass, including valid→invalid→valid live diagnostic clearing.
+      Remaining blue spelling information was not suppressed.
+
+## Language review + multiscale showcase (2026-10-10)
+
+Source: owner review — syntax must be intuitive and complete (agent/circuit budgets and
+levels unclear from the syntax), examples/docs/site must be correct, and the biological
+showcase must become a real, real-time multiscale simulation with polished visuals.
+Findings and decisions: `docs/REVIEW-2026-10-10.md`; literature canon:
+`docs/research/14-language-design-canon.md`.
+
+Resumed2026-10-12 by explicit owner selection: finish the full paused review,
+update canonical/generated documentation, bundle/package supported deliverables,
+push verified scoped changes, and publish the SEMA website through Cortex prod.
+Preserve concurrent source/staging; historical green checkpoints do not certify
+the changed tree. Runtime, example-family, SDK, docs and release-evidence slices
+run in parallel with one shared integration owner. Production target is the
+existing sema-docs app on cortex-worker-1, not the unrelated default manifest.
+
+### Pending
+
+- [ ] D-8 follow-up: remove duplicate quantity constructor/conversion aliases and
+      migrate all consumers. Public constant docs are already implemented;
+      `to_celsius()` deliberately returns an affine-scale float reading.
+- [ ] Audit every prelude builtin for silently ignored keyword arguments (found:
+      `sorted(key=)` ignored its key — fixed); make `sema check` flag unknown builtin
+      kwargs from one signature table.
+- [ ] D170 final-language-review repairs: faithful recursively typed replay/transport;
+      defining-module fanout defaults and failed-worker spend; task current-taint meet,
+      propagated-failure cancellation/default ownership, unsuppressible reconciliation,
+      supervised nonlocal cleanup and original release-failure evidence; monitor policy
+      confinement, declared homonym effect rows, mathematical callback scopes and
+      event+source context selection. The original thirteen are implemented with
+      actual before/after and 2,129 passing full-oracle tests. Final read-only
+      review exposes seven additional triggers: decorated default ownership,
+      effectful selector preflight, op-form suspension, symbolic sibling derivatives,
+      oversized transport error, branch shadows and sorted callback effects.
+      Stored alias return/dimension inference is also being repaired; acceptance
+      stays open until every actual consumer and full gate passes.
+- [ ] Showcase scientific acceptance: preserve and expose the known coupled-islet
+      fasting silence/upward drift and ISR(25)/ISR(20) ≈1.14 rather than tuning parameters
+      to manufacture a pass. Numerical and historical calibration are not live
+      biological validation.
+- [x] Example corpus repairs: stub inputs → fixtures, undefined helpers, idioms,
+      CI gate count. Portable corpus gate PASS on the final tree (2026-10-13).
+- [ ] Docs + site: 64 failing snippets, first program, landing page, playground,
+      `@emnapi/runtime` lockfile gap, astro audit, newcomer path.
+- [x] Finish supported release packaging, exact dependency/license/provenance
+      gates and installed consumer proof; packaging gate PASS with self-contained,
+      graph-verified sdists (2026-10-13). No platform evidence was fabricated.
+- [ ] Push only reviewed release scope, preserving pre-existing staged .gitmodules
+      and FlyMatter state; deploy the verified commit through cortex --profile prod
+      with captured prior-good identity and live website/playground/download checks.
+- [ ] Owner release decisions: create component-specific license/copyright/terms
+      documents; preserve upstream rights and full notices. Require affirmative
+      versioned agreement in the normal download workflow, without claiming that
+      a client-side checkbox authorizes or protects direct artifact URLs.
+- [x] Remove affected paste and pre-83 setuptools dependencies; no residual
+      security exceptions. The current candidate uses pastey0.2.3, setuptools83.0.0
+      and Torch2.14.1. Admit refreshed license/provenance evidence only from actual
+      primary artifact review, including bundled third-party license obligations.
+- [ ] Make every workflow/CI gate pass locally and keep GitHub an idempotent
+      rerun of those same gates. Owner2026-10-12 authorizes push and Cortex prod
+      publication after all local workflows pass; hosted execution is not a
+      prerequisite. The observed GitHub billing block remains historical evidence,
+      not permission to skip a local gate or invent platform/attestation proof.
+- [ ] Implement the owner's bounded complete-document model-editing policy:
+      preserve unrestricted document values, complete outputs and finite budgets;
+      reject edits that cannot fit before model/context/provider effects, with no
+      truncation or silent fixture substitution.
+- [ ] Keep the owner's software/operational boundary explicit: software, security,
+      packaging, native-platform and documented integration gates remain mandatory.
+      Production Lean trust, robot commissioning, live agency routing and human-
+      approved regulatory export remain UNQUALIFIED, not default release blockers.
+- [x] Replace CodeQL's separately licensed CLI workflow with openly licensed local
+      SAST, as subsequently authorized by the owner. Keep all four language scopes,
+      existing security gates and documented coverage differences; no CodeQL PASS
+      or equivalence claim. GitHub must run the same local analysis commands.
+- [x] Replace publicly emitted Pagefind search code with the verified MIT MiniSearch
+      implementation and preserve usable accessible search. Audit actual built
+      assets: unused private builder dependencies are not public payload proof.
+
+### Completed
+
+- [x] Resolve the reported compressed_verlet.sema result-name conflict using
+      LSP's checked three-occurrence rename to step_observation. Actual compiler
+      check and fresh LSP diagnostics pass; all calculations/contracts remain.
+      LANGUAGE§5.4 now explicitly explains require-only result reservation.
+- [x] Replace the Acklam quantile seed with statrs0.19.1's conventionally licensed
+      erfc inverse while preserving median/log-tail/domain/extreme/affine behavior.
+      Actual numerical verification:6 unit,3 independent SciPy/log/extreme oracle,
+      4 autodiff/JVP and14 Normal/complex-tensor/finite-set runtime checks pass.
+      Full upstream MIT/BSL notices are retained for artifact inclusion.
+- [x] Unify installed-package admission across check, assure and runtime reentry,
+      preserving supplied/mutated AST and transitive aliases. Targeted loader and
+      runtime tests pass; this does not certify the still-changing whole release.
+- [x] Correct native-v3 tool identity: resolve real Rust/Cargo toolchain executables
+      behind rustup proxies; accept the genuine running ARM64 slice of universal
+      Python without relaxing packaged SEMA's thin-native requirement. The
+      29 native-evidence and26 conformance tests pass; the corrective source
+      review passes. This is not native Linux/Windows execution evidence.
+- [x] Measure the unchanged native biological headless workload before selecting
+      its deadline:60s fasting plus300s glucose-step completed in466.8 wall seconds.
+      The manifest now bounds CLI/runtime stages at960s; assurance remains300s.
+      This diagnostic does not qualify live atomic science or calibration.
+- [x] Repair VM operator compilation-cache ownership and imported pure-function
+      assurance. Actual selected ai-console, magna and polymorphism CLI/runtime
+      tree/VM/assurance paths pass; the complete corpus remains pending.
+
+- [x] Five read-only audits (literature, syntax, examples, docs site, showcase) and the
+      decision record `docs/REVIEW-2026-10-10.md`; canon saved as
+      `docs/research/14-language-design-canon.md`.
+- [x] D-1 checker soundness: undefined names/types, attribute typos on known types,
+      immutable rebinding, `print` in `!{}`, unknown built-in effect ops; single-file
+      check = project check; `assert` is a hard error; `+=`-family assignment (needs
+      `mut`). Runtime: a row-less function runs under its caller's row
+      (`calls.rs::frame_row`) so check and run agree; authority stays bounded by the
+      caller. Real defects found in robotics-cell, trial-safety, crisis-logistics,
+      finops-ledger, graphrag, the playground and the stdlib were fixed. Evidence:
+      1810 tests pass (the 2 failures are baseline Quarks parity, `QUARKS_UPSTREAM_DIR`
+      unset); every example checks clean.
+- [x] D-2/D-3/D-4: one budget schema (`crates/sema-syntax/src/budget.rs`) and validator
+      (`crates/sema-runtime/src/budget.rs`) for agent/circuit/simulate/`with budget`/the
+      `Budget` record; keys `model_calls`, `tokens`, `agent_calls`, `spawn_depth`, `time`;
+      const-folded values; nested caps; pre-flight `BudgetExceeded{dimension,limit,spent}`;
+      one token estimator; hidden defaults removed. Quantity literals (`250ms`, `2h`) on a
+      general SI-dimension `Quantity` (`crates/sema-syntax/src/units.rs`); every duration
+      clause takes one; restart/heal windows enforced. `by` resolves to a declared model
+      or `models.<cap>`; circuit `by` is a parse error; `rev=` journaled. Evidence: 1837
+      tests pass (2 baseline Quarks failures), 17 new budget tests, corpus check/run
+      identical to baseline apart from the intended token-unit change.
+- [x] D-5/D-6 governance clause honesty: closed clause vocabularies as errors at check
+      and load (`crates/sema-runtime/src/clauses.rs`, one source of truth in
+      `sema-syntax`); policy `deny`/`where`/`budget` rejected with fix-its,
+      `justification` real, `[policy] root` implemented, `policy attach` module-scoped,
+      policy bypass via parameter defaults closed; `parallel` options honest
+      (`on_error` implemented, `by` rejected, literal-list op form parses); `worker`
+      rejected; monitor `capture` evaluated; collector modes typed (`last`, `limit(N)`);
+      `provide lifetime singleton` implemented; custom-operator tokens rejected;
+      subscriber `handle` rows keep purity and scopes; event defaults/refinements act.
+      Evidence: full workspace green except the 2 baseline Quarks tests; corpus gate
+      identical to baseline; tree-sitter 34/34 corpus cases.
+- [x] D-8 units of measure: one unit table (`crates/sema-syntax/src/units.rs`) with SI
+      base/derived units, full prefixes and fixed disambiguation (`m` metre, `M` molar,
+      `mM`, `ms`, `Mm`); literals `2.5nm`, `5mM`, `2m^2`; compound units via
+      `Quantity(v, "m^2/s")`; annotations `Quantity[m^2/s]` checked statically and at
+      call boundaries; CODATA constants in `std.units`; `std.quantities` removed;
+      equations take plain numbers (explicit `.value_in`). Evidence: workspace green
+      except the 2 baseline Quarks tests; corpus gate unchanged.
+- [x] D-9a native kernels (`crates/sema-kernel`, D159): f64-lane equations evaluate in
+      IEEE f64 in the interpreter and compile through Cranelift bit-identically;
+      `diff(eq, "r")` gives a symbolic-derivative equation; `ode` and other callback
+      consumers use compiled kernels automatically (16–52× faster ODE solves, identical
+      trajectories); `math.kernel(eq)` + static `KernelError`. Evidence: 4000-case
+      differential tests per kernel (JIT = IR interpreter = equation interpreter),
+      workspace green except the 2 baseline Quarks tests.
+- [x] Review fixes for D-1..D-8: all 37 reviewer findings fixed with regression tests
+      (panics from user input, `b.total_calls = 0` budget bypass, spawned tasks now keep
+      the spawner's row and budget frames, policy rule shapes, `by` resolved per module
+      scope, resolver scoping bugs; `ERROR_KINDS`/builtin type lists generated from the
+      runtime). Evidence: workspace green except the 2 baseline Quarks tests; tree-sitter
+      43/43 + 166/166 files parse; corpus gate unchanged (pilot now passes).
+- [x] D-9 physics engines, part 1 (`crates/sema-physics`, `import physics`, D160,
+      docs/PHYSICS.md): engine machinery (background `run(rate)`, double-buffered
+      snapshots, timestamped commands + journal, binary `SEPF` frames + bundles,
+      `physics.decode`), coupled-cell `physics.network` (Heun/RK4, gap junctions,
+      inputs, output integrals) and `physics.field` (FTCS, Dirichlet, sources);
+      `bytes` value + raw HTTP bodies. Evidence: IOM2 written as Sema equations
+      reproduces the science-spec bands (slow period 387 s, spikes 257 ms, Ca
+      0.060–0.198 µM); 1200 coupled cells run 4.5× real time on 8 workers; field mass
+      conserved to 2.8e-15; bit-identical across partition counts.
+- [x] D-9 physics engines, part 2: `physics.particles` (D161) — Brownian/BAOAB/Verlet,
+      periodic/sphere/slab boxes with membrane, pair and external energies with
+      symbolically derived forces, Doi fuse/split/convert with `doi_rate` (Erban–Chapman
+      Eq. 31), per-particle Markov states with guards, supply, motor tracks, drift.
+      Evidence: MSD within 1.6 %, BAOAB T within 1.1 %, Verlet drift 1.5e-4 ε/particle,
+      Doi k_on within 0.8 %, K_d within 1 %; 3×10⁴ WCA BD at 503–562 steps/s (target 300);
+      10⁴ granules with tracks + Markov at 15× real time; bit-identical across threads.
+- [x] Runtime gaps found by the showcase: `field.dirichlet` returns an id and
+      `set_dirichlet(id, value)` updates a boundary in place (was: unbounded region
+      growth); `network.couple` returns an id and `set_coupling(id, scale)` rescales
+      gap junctions (Cx36 blocker); `sorted(key=, reverse=)` honoured (was a silent
+      no-op). Regression tests in `frames_fields.rs` and `silent_no_ops.rs`.
+- [x] Showcase S1a (examples/biological-computer, uncommitted): old fake pipeline
+      removed (621 files: phase runners, Python backends, scene.json replay, docking);
+      new Sema model — Topp organism (corrected α, R0) as a 1-cell network, IOM2+CWS08
+      β-cell kernel (20 states), seeded islet geometry (1560 cells, contact graph,
+      procedural capillary tree [A3]), 1200-cell gap-junction network calibrated to a
+      67 µm/s wave (target 69, Benninger 2008) at g = 48 ± 32 pS, glucose/insulin field
+      with capillary boundaries, 30 Hz coupling with conservation `ensure`s, HTTP API
+      (scene/frame/control/observe), interventions (glucose, diazoxide, tolbutamide,
+      glibenclamide, Cx36 uncoupling). Evidence: organism fixed point 100 mg/dL /
+      10 µU/mL / 300 mg; single-cell period 387 s; EC50 8.84 mM; assure silver 8/8;
+      islet + field at 1–2× real time; /api/frame p95 < 2 ms.
+- [x] Runtime fixes round 2: all 16 physics/kernel review findings fixed with tests
+      (fallible journaled commands, panic-safe pool, wall-bounded driver chunks, size
+      caps, Verlet time-dependent forces, placement/RNG/decoder hardening); `bytes` is a
+      sequence type (D163; `fs.read_bytes` returns bytes); network `set_input` reuses
+      `units=`; `clock.sleep(duration)` + coalesced clock-read journaling; lock-stepped
+      `physics.group` engine groups (D162). Evidence: workspace green except the 2
+      baseline Quarks tests; corpus gate unchanged; showcase checks clean.
+- [x] Fixed fast particle state chains (D164): Gillespie event times allow multiple
+      jumps per transport step; input/position/time fields are explicitly frozen at
+      its boundary. Invalid rates and event-work limits fail the engine with typed
+      errors. The fast A→B→C smoke changed from 0/1000 to 1000/1000 C; analytic
+      distribution and exhaustion regressions pass (38 targeted tests, 2 ignored perf
+      cases). The runtime now exposes fallible `Engine::checked_step`.
+- [x] Recovered the stalled organism/islet viewer with the current model: entrypoint,
+      HUD, float64 frame tree, GPU picking, interpolated state, physical cutaway,
+      lenses, plots and working interventions. Typecheck/build passed; actual owned
+      Chrome/Vite/Sema exercise reported no page/console errors. Captures inspected;
+      one-second FPS readouts were 60, not a sustained benchmark. Producer acceptance
+      remains pending F1/F2/F3 repairs; unavailable fine scales stay clamped.
+- [x] Confirmed stale tracker items were already fixed by prior changes:
+      runtime ERROR_KINDS registry, public constant documentation, AST spawn detection,
+      rejection of context slot-role no-ops and local monitor target validation.
+- [x] Producer repair implementation (D165): finite additive release inventory and
+      replacement bolus expiry close F1/F3 in independent review. Shared group clocks,
+      explicit origins and fractional pause progress solve the original F2 drift/
+      starvation, but final review found pending R1/R2 clock defects (tracked above).
+      Native/runtime/model regressions and HTTP inventory/control scenarios pass;
+      one-worker frame p95 is 77.72 ms, not <5 ms. Model silver 11/11 passed. Unused
+      Python dependency declarations removed without uninstalling the retained environment.
+- [x] Completed actual cell/molecular/atomic producers (D166): finite cell carriers,
+      nuclear exclusion, sites/motors/CTMC, exclusive secretion, consistent restriction;
+      stable stream/entity/generation metadata; genuine OpenMM three-species moving
+      topology. Model silver 16/16 and real HTTP/MD tests pass. Molecular packets were
+      replaced with a one-to-one 120 nm conditional assay at actual 0.9993985 mM;
+      density and stability are tested, not physiological pore/lumen transport.
+- [x] Closed native shared-clock R1/R2 without dropping rates: normal interval
+      quantization is not lag, and mode/rate are rechecked under the advancement lock.
+      Actual 0.25× progress and unpaused accelerated handoff pass; explicit clock
+      origins and achieved-rate limits remain visible.
+- [x] Corrected first-program documentation snippets and executed both through
+      check/strict run. The reference extractor now removes only its own temporary
+      output; real sema doc smoke preserved maintained project documentation.
+- [x] Completed five-level viewer implementation and parent-owned integrated UI
+      exercise: actual finite-energy cell, one-to-one assay and real OpenMM monomer,
+      malformed control recovery, reusable Cancel preparation and correctly reframed
+      paused parent, then same-session MD reuse. Six viewer tests and final build pass;
+      10-second owned Metal sample has median/p95 16.7 ms and no page errors. Other
+      scales/assemblies have retained 10-second worker GPU evidence.
+- [x] Closed microscopic failure/pose/reaction/cancellation defects and cell
+      numerical explosions (D167): narrow input validation and epoch restoration,
+      observable failed backend, complete exposed ancestry, one-shot safe reactions,
+      global docking before RSA and 1 ms transport with half-step evidence. Native
+      physics 32 tests, runtime 14, model silver 17/17 and real MD/HTTP regressions pass.
+      The later held strided-read ancestry defect is closed separately under D168 below.
+- [x] D-1 follow-ups: resolve names inside agent/bridge/equation bodies and evaluated
+      directive expressions without treating references as bindings; infer agent tool
+      rows; repair and execute the LANGUAGE §5.15 DI example (D168).
+- [x] D-5/D-6 follow-ups: enforce runtime context from-state checks; verify imported
+      monitor targets by defining callable identity; reject unsupported `parallel stream`
+      before operands rather than silently materializing its list (D168).
+- [x] D-7 agents/circuits: structured owned tasks, sole typed join API, value-returning
+      fallback, typed loop exhaustion, deterministic release, pre-binding durable
+      admission and mutation-safe failed-run entrypoint reentry (D168). Configuration,
+      policy, tool closures/defaults/schema and output integrity are guarded fail-closed.
+      Full actual-oracle workspace: 2,093 passed across 208 suites, zero failures,
+      six explicitly unchanged performance/documentation ignores; 39 boundary cases
+      and 18 strict real CLI executions. This supersedes earlier missing-oracle red evidence.
+      Final read-only review exposed thirteen remaining cross-boundary defects;
+      D170 above tracks the mandatory closure before final language acceptance.
+- [x] Closed production-stride held ancestry reads (D168): native/runtime tests
+      realize a split at step 1 with production stride 10, retain the old visual
+      keyframe and prove live id/species/position correctness without stepping to refresh.
+      Parent MD/GUI acceptance remains a separate exercised integration tier.
+- [x] Repaired state-space-control numerical acceptance: hard matrix/period/shape/
+      conditioning/iteration gates, bounded append rollout and actual structured
+      results replace soft checks and constant controllable text. Independent
+      closed-loop values, zero-input/zero-step and rejected boundaries pass silver
+      8/8. Actual strict tree and VM-requested runs agree; fallbacks are disclosed.
+      Final integrated native-binary/corpus proof remains part of release acceptance.
+      Final review corrected constructor guards and self-catching rejection tests:
+      explicit invariants and outside-catch assertions now pass 8/8; removing the
+      construction invariants in a scratch mutation fails 7/8. Re-review PASS.
+- [x] Integrated audit-clean website dependency graph and consistent docs/tooling
+      runtime pins: actual root npm 11.13 ci/audit and renderer smoke pass with
+      zero vulnerabilities; prior clean Darwin/Linux-musl proofs retained.
+      Narrow advisory override is documented; source-generated site/snippet/visual
+      and reviewed security/license inventory gates remain pending, not implied.
+
 ## Post-split repair (2026-07-26)
 
 The two showcases became their own repositories (`Xpitfire/sema-biological-computer`,

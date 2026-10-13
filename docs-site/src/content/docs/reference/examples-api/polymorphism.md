@@ -1,25 +1,28 @@
 ---
 title: "polymorphism"
-description: "Traits, enums, and generics — Sema polymorphism without classes or inheritance."
+description: "Native trait laws. Explicit consumer/numerical evidence, not external production qualification."
 sidebar:
-  order: 28
+  order: 38
 ---
 
-> Traits, enums, and generics — Sema polymorphism without classes or inheritance.
+> Native trait laws. Explicit consumer/numerical evidence, not external production qualification.
 
-Run it from `sema/`:
+Classification: **example**. Required assurance: **gold**. These are requirements, not a claim of passing evidence.
 
-```bash
-sema check examples/polymorphism
-SEMA_STRICT=1 sema run examples/polymorphism
-sema assure examples/polymorphism --grade silver
-```
+The [canonical release manifest](https://github.com/Xpitfire/sema/blob/main/scripts/examples-manifest.json) owns admitted source/data, profile environment, package bootstrap and behavioral validators. Portable consumer evidence does not certify real models, clinical decisions, hardware or qualified performance.
 
-## Source
+Read the maintained [project README and prerequisites](https://github.com/Xpitfire/sema/blob/main/examples/polymorphism/README.md) before running.
 
-### `src/main.sema`
+## Profiles and prerequisites
 
-```sema
+- **native-trait-laws**: lane `portable`, expected `success`; program arguments `[]`.
+  Explicit profile environment: `{}`.
+
+## Source preview
+
+Named real-context fragment: [`examples/polymorphism/src/main.sema`](https://github.com/Xpitfire/sema/blob/main/examples/polymorphism/src/main.sema), lines 1–80 of 135. This bounded preview is not a standalone runnable program. Run the admitted whole project; do not paste an excerpt as a demo.
+
+```text
 """Polymorphism worked example (§3.9).
 
 Demonstrates the whole trait trio and a functional pipeline in one runnable
@@ -100,597 +103,64 @@ test "bounded generic selects latest Version 2.0":
     latest = latest_version()
     ensure latest.major == 2
     ensure latest.minor == 0
-
-test "out-of-line Money impl selects maximum 1799":
-    prices = [Money(minor_units=1299), Money(minor_units=999), Money(minor_units=1799)]
-    ensure maximum_money(prices).minor_units == 1799
-
-test "bounded generic preserves a maximum in the first slot":
-    prices = [Money(minor_units=1799), Money(minor_units=1299), Money(minor_units=999)]
-    ensure maximum(prices).minor_units == 1799
-
-test "enum Ord dispatch selects Severity.high":
-    ensure highest_severity() == Severity.high
-
-test "enum rank distinguishes every variant":
-    ensure Severity.low.rank() == 0
-    ensure Severity.medium.rank() == 1
-    ensure Severity.high.rank() == 2
-
-test "default clamp returns Version 2.0":
-    clamped = clamped_version(Version(major=5, minor=0), Version(major=1, minor=0), Version(major=2, minor=0))
-    ensure clamped.major == 2
-    ensure clamped.minor == 0
-
-test "trait-object dispatch renders Report":
-    ensure rendered_report() == "Report|----|- alpha|- beta"
-
-test "is narrowing counts one Rule":
-    items = [Text(body="Report"), Rule(width=4), Bullet(item="alpha"), Bullet(item="beta")]
-    ensure rendered_rule_count(items) == 1
-
-test "Ord defaults provide less and eq":
-    ensure default_methods_hold() == true
-
-def main() !{}:
-    ensure result == "latest=2.0 dearest=1799 cheaper=[1299, 999] top=high clamped=2.0 rendered=Report|----|- alpha|- beta rules=1"
-    # Bounded generic over a user struct.
-    latest = latest_version()
-
-    # Retrofitted struct + a functional comprehension using a default method.
-    prices = [Money(minor_units=1299), Money(minor_units=999), Money(minor_units=1799)]
-    dearest = maximum_money(prices)
-    cheaper = [p.minor_units for p in prices if p.less(dearest)]
-
-    # Enum ordering through the grafted defaults.
-    top = highest_severity()
-
-    # `clamp` is a default method that calls other defaults.
-    clamped = clamped_version(latest, latest, latest)
-
-    # Trait objects: heterogeneous lists dispatch dynamically inside the wrappers.
-    rendered = rendered_report()
-    rules = rendered_rule_count([Rule(width=len(rendered))])
-
-    summary = f"latest={latest.major}.{latest.minor} dearest={dearest.minor_units} cheaper={cheaper} top={top.name} clamped={clamped.major}.{clamped.minor} rendered={rendered} rules={rules}"
-    print(summary)
-    return summary
 ```
 
-### `src/algebraic.sema`
-
-```sema
-"""Algebraic conformances (§3.9): `std.algebra` traits implemented for real types.
-
-Three conforming types, so the trait laws in `std.algebra` are exercised rather
-than decorative:
-
-- `IntSum`  — the integer-addition monoid,
-- `Text`    — the string-concatenation monoid,
-- `IntBox`  — a one-slot container: the identity functor, and a monad.
-
-`sema assure` instantiates every law of each trait — and of its supertraits —
-against each of these types and property-tests it. A passing law means **no
-counterexample was found in the generated cases**; it is not a proof.
-
-## The failure mode, made visible
-
-Add the type below and `sema assure` turns red. This is the output it actually
-produces, copied from a run, not a paraphrase:
-
-    struct BadSum (Monoid):
-        value: int
-        def combine(self, other: BadSum) -> BadSum !{}:
-            return BadSum(value=self.value + other.value + 1)
-        def empty(self) -> BadSum !{}:
-            return BadSum(value=0)
-
-    properties: 2/4 held
-      ✗ law Monoid.left_identity for BadSum: falsified — property is false at a = BadSum(value=0)
-      ✗ law Monoid.right_identity for BadSum: falsified — property is false at a = BadSum(value=0)
-      ✓ law Monoid.empty_is_canonical for BadSum: 64 cases
-      ✓ law Semigroup.associativity for BadSum: 64 cases
-    [sema assure] FAIL (bronze)
-
-Note what survives: `x + y + 1` *is* associative and `empty` *is* canonical, so
-those two laws still hold. Only the two identity laws are refuted, which is
-exactly where the defect is. `test "the broken monoid really is broken"` below
-pins the same arithmetic, so this comment cannot rot into a lie without a test
-going red."""
-
-from std.algebra import Semigroup, Monoid, Functor, Monad, combine_all, identity
-
-struct IntSum (Monoid):
-    """Integers under addition, identity 0."""
-    value: int
-
-    def combine(self, other: IntSum) -> IntSum:
-        return IntSum(value=self.value + other.value)
-
-    def empty(self) -> IntSum:
-        return IntSum(value=0)
-
-struct Text (Monoid):
-    """Strings under concatenation, identity ""."""
-    body: str
-
-    def combine(self, other: Text) -> Text:
-        return Text(body=self.body + other.body)
-
-    def empty(self) -> Text:
-        return Text(body="")
-
-struct IntBox (Monad):
-    """One integer in a box: the identity functor, and a monad over it.
-
-    Endomorphic (`IntBox -> IntBox`) because Sema's erased generics have no
-    higher-kinded types — see the `std.algebra` module docstring."""
-    item: int
-
-    def map(self, f) -> IntBox !{}:
-        return IntBox(item=f(self.item))
-
-    def pure(self, value) -> IntBox:
-        return IntBox(item=value)
-
-    def bind(self, f) -> IntBox !{}:
-        return f(self.item)
-
-# The Functor and Monad laws that quantify over arbitrary *functions* cannot be
-# written as `law` clauses — a law quantifies its free identifiers over `Self`,
-# and assurance generates no function values. They are witnessed here instead:
-# concrete instances, honestly weaker than the universally quantified law.
-
-test "functor composition holds for two concrete functions":
-    double = (n => n * 2)
-    succ = (n => n + 1)
-    box = IntBox(item=7)
-    ensure box.map(double).map(succ) == box.map((n => succ(double(n))))
-
-test "monad left identity holds for a concrete function and value":
-    to_box = (n => IntBox(item=n * 3))
-    witness = IntBox(item=0)
-    ensure witness.pure(5).bind(to_box) == to_box(5)
-
-test "monad associativity holds for two concrete functions":
-    f = (n => IntBox(item=n + 1))
-    g = (n => IntBox(item=n * 10))
-    box = IntBox(item=4)
-    ensure box.bind(f).bind(g) == box.bind((n => f(n).bind(g)))
-
-test "identity is the functor's fixed point":
-    ensure IntBox(item=9).map(identity) == IntBox(item=9)
-
-test "combine_all folds a semigroup":
-    ensure combine_all([IntSum(value=1), IntSum(value=2), IntSum(value=4)]) == IntSum(value=7)
-    ensure combine_all([Text(body="a"), Text(body="b")]) == Text(body="ab")
-
-test "the broken monoid really is broken":
-    # `combine(x, y) = x + y + 1` is associative, but 0 is not its identity —
-    # exactly what the commented-out `BadSum` above would report.
-    combine = ((x, y) => x + y + 1)
-    ensure combine(combine(1, 2), 3) == combine(1, combine(2, 3))
-    ensure combine(0, 5) != 5
-```
-
-### `src/order.sema`
-
-```sema
-"""Reusable ordering vocabulary (§3.9).
-
-`Ord` is built on the supertrait `Eq`. A conforming type supplies a single
-required method — `compare` — and inherits every other operation as a *default
-method*: `less`, `eq`, `max2`, and `clamp` are written once here and grafted
-onto every type that conforms, with the type's own definition winning if it
-provides one. `maximum` is a *bounded generic*: it works for any `T` that is
-`Ord`, using only the trait's surface.
-
-Both traits carry `law` clauses. A law is a universally quantified property over
-the implementing type: every free identifier that is not a trait method and does
-not resolve in this module (`a`, `b`, `c` below) ranges over `Self`, and a trait
-method is callable receiver-first, so `compare(a, b)` means `a.compare(b)`.
-`sema assure` generates values and looks for a counterexample — a law that
-passes means none was found in the generated cases, not that the law is proved."""
-
-pub trait Eq:
-    """Equality by value."""
-    def eq(self, other: Self) -> bool !{}
-
-    law reflexive: eq(a, a)
-    law symmetric: eq(a, b) == eq(b, a)
-
-pub trait Ord (Eq):
-    """A total order. Supply `compare`; the rest is provided for free."""
-    def compare(self, other: Self) -> int !{}
-
-    # An `Ord` impl is held to `Eq`'s laws too, because `Eq` is a supertrait.
-    law compare_reflexive: compare(a, a) == 0
-    law antisymmetric: compare(a, b) == -compare(b, a)
-    law consistent_with_eq: eq(a, b) == (compare(a, b) == 0)
-    law transitive: (less(a, b) and less(b, c)) ⇒ less(a, c)
-
-    # --- default (provided) methods: written once, reused by every conformer ---
-    def less(self, other: Self) -> bool !{}:
-        return self.compare(other) < 0
-
-    def eq(self, other: Self) -> bool !{}:
-        return self.compare(other) == 0
-
-    def max2(self, other: Self) -> Self !{}:
-        return other if self.less(other) else self
-
-    def clamp(self, lo: Self, hi: Self) -> Self !{}:
-        return lo if self.less(lo) else (hi if hi.less(self) else self)
-
-# Bounded generic (§3.9): `[T: Ord]` is erased at runtime, but the bound is the
-# declared obligation that the element type provides `Ord`, so the body may use
-# `max2`. Works uniformly for structs and enums that conform.
-pub def maximum[T: Ord](xs: list[T]) -> T !{}:
-    require len(xs) > 0
-    mut best = xs[0]
-    for x in xs[1:]:
-        best = best.max2(x)
-    return best
-```
-
-### `src/plugins.sema`
-
-```sema
-"""Trait objects (§3.9) — open-world polymorphism.
-
-A `Renderer` trait with several unrelated concrete implementations, held
-together in one `list[Renderer]` and dispatched dynamically. This is the pattern
-classes use *inheritance* for (a heterogeneous collection behind an interface),
-done with traits + dynamic dispatch instead — third parties can add new
-`Renderer`s without touching a central `enum`. `is` recovers the concrete type
-when open-world code needs it."""
-
-pub trait Renderer:
-    """Anything that can render itself to a line of text."""
-    def render(self) -> str
-
-pub struct Text (Renderer):
-    body: str
-    def render(self) -> str !{}:
-        return self.body
-
-pub struct Bullet (Renderer):
-    item: str
-    def render(self) -> str !{}:
-        return f"- {self.item}"
-
-pub struct Rule (Renderer):
-    width: int
-    def render(self) -> str !{}:
-        return "-" * self.width
-
-# A heterogeneous collection behind the trait, dispatched dynamically: each
-# element is a different concrete type, resolved at the call site by its runtime
-# type. No `enum`, no shared base class.
-pub def render_all(items: list[Renderer]) -> str !{}:
-    lines = [it.render() for it in items]
-    return "|".join(lines)
-
-# `is` narrowing: open-world code can still ask a value's concrete type or test
-# trait conformance.
-pub def count_rules(items: list[Renderer]) -> int !{}:
-    mut n = 0
-    for it in items:
-        n = n + (1 if it is Rule else 0)
-    return n
-```
-
-## Reflected API
-
-# `algebraic`
-
-Algebraic conformances (§3.9): `std.algebra` traits implemented for real types.
-
-Three conforming types, so the trait laws in `std.algebra` are exercised rather
-than decorative:
-
-- `IntSum`  — the integer-addition monoid,
-- `Text`    — the string-concatenation monoid,
-- `IntBox`  — a one-slot container: the identity functor, and a monad.
-
-`sema assure` instantiates every law of each trait — and of its supertraits —
-against each of these types and property-tests it. A passing law means **no
-counterexample was found in the generated cases**; it is not a proof.
-
-# The failure mode, made visible
-
-Add the type below and `sema assure` turns red. This is the output it actually
-produces, copied from a run, not a paraphrase:
-
-    struct BadSum (Monoid):
-        value: int
-        def combine(self, other: BadSum) -&gt; BadSum !{}:
-            return BadSum(value=self.value + other.value + 1)
-        def empty(self) -&gt; BadSum !{}:
-            return BadSum(value=0)
-
-    properties: 2/4 held
-      ✗ law Monoid.left_identity for BadSum: falsified — property is false at a = BadSum(value=0)
-      ✗ law Monoid.right_identity for BadSum: falsified — property is false at a = BadSum(value=0)
-      ✓ law Monoid.empty_is_canonical for BadSum: 64 cases
-      ✓ law Semigroup.associativity for BadSum: 64 cases
-    [sema assure] FAIL (bronze)
-
-Note what survives: `x + y + 1` *is* associative and `empty` *is* canonical, so
-those two laws still hold. Only the two identity laws are refuted, which is
-exactly where the defect is. `test "the broken monoid really is broken"` below
-pins the same arithmetic, so this comment cannot rot into a lie without a test
-going red.
-
-# `struct IntSum`
-
-Integers under addition, identity 0.
-
-**Fields**
-
-| field | type | descriptor |
-|---|---|---|
-| `value` | `int` |  |
-
-# `struct Text`
-
-Strings under concatenation, identity "".
-
-**Fields**
-
-| field | type | descriptor |
-|---|---|---|
-| `body` | `str` |  |
-
-# `struct IntBox`
-
-One integer in a box: the identity functor, and a monad over it.
-
-Endomorphic (`IntBox -> IntBox`) because Sema's erased generics have no
-higher-kinded types — see the `std.algebra` module docstring.
-
-**Fields**
-
-| field | type | descriptor |
-|---|---|---|
-| `item` | `int` |  |
-
-
-
-# `main`
-
-Polymorphism worked example (§3.9).
-
-Demonstrates the whole trait trio and a functional pipeline in one runnable
-program on the deterministic mock engine:
-
-- a **struct conforming via the header list** (`Version`),
-- a **struct conforming out of line** with `impl Ord for Money` (retrofit),
-- an **enum conforming to the same trait** (`Severity`), defaults grafted too,
-- a **bounded generic** `maximum[T: Ord]` reused across all three,
-- **default methods** (`less`/`max2`/`clamp`) derived from one `compare`,
-- a **supertrait** obligation (`Ord` requires `Eq`),
-- **trait objects**: a heterogeneous `list[Renderer]` dispatched dynamically,
-  with `is` narrowing (open-world polymorphism — see `plugins.sema`),
-- **functional style**: immutable bindings, a comprehension, conditional
-  expressions.
-
-# `struct Version`
-
-Ordered by major, then minor.
-
-**Fields**
-
-| field | type | descriptor |
-|---|---|---|
-| `major` | `int` |  |
-| `minor` | `int` |  |
-
-# `struct Money`
-
-**Fields**
-
-| field | type | descriptor |
-|---|---|---|
-| `minor_units` | `int` |  |
-
-# `enum Severity`
-
-**Variants**
-
-- `low`
-- `medium`
-- `high`
-
-# `def latest_version`
-
-```sema
-def latest_version()
-```
-
-# `def maximum_money`
-
-```sema
-def maximum_money(prices: list[Money])
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `prices` | `list[Money]` |
-
-# `def highest_severity`
-
-```sema
-def highest_severity()
-```
-
-# `def clamped_version`
-
-```sema
-def clamped_version(value: Version, lower: Version, upper: Version) !{}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `value` | `Version` |
-| `lower` | `Version` |
-| `upper` | `Version` |
-
-**Effects** `!{}`
-
-# `def rendered_report`
-
-```sema
-def rendered_report()
-```
-
-# `def rendered_rule_count`
-
-```sema
-def rendered_rule_count(items: list[Renderer])
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `items` | `list[Renderer]` |
-
-# `def default_methods_hold`
-
-```sema
-def default_methods_hold() !{}
-```
-
-**Effects** `!{}`
-
-# `def main`
-
-```sema
-def main() !{}
-```
-
-**Effects** `!{}`
-
-
-
-# `order`
-
-Reusable ordering vocabulary (§3.9).
-
-`Ord` is built on the supertrait `Eq`. A conforming type supplies a single
-required method — `compare` — and inherits every other operation as a *default
-method*: `less`, `eq`, `max2`, and `clamp` are written once here and grafted
-onto every type that conforms, with the type's own definition winning if it
-provides one. `maximum` is a *bounded generic*: it works for any `T` that is
-`Ord`, using only the trait's surface.
-
-Both traits carry `law` clauses. A law is a universally quantified property over
-the implementing type: every free identifier that is not a trait method and does
-not resolve in this module (`a`, `b`, `c` below) ranges over `Self`, and a trait
-method is callable receiver-first, so `compare(a, b)` means `a.compare(b)`.
-`sema assure` generates values and looks for a counterexample — a law that
-passes means none was found in the generated cases, not that the law is proved.
-
-# `trait Eq`
-
-Equality by value.
-
-# `trait Ord`
-
-A total order. Supply `compare`; the rest is provided for free.
-
-# `def maximum`
-
-```sema
-def maximum[T: Ord](xs: list[T]) -> T !{}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `xs` | `list[T]` |
-
-**Returns** `T`
-
-**Effects** `!{}`
-
-
-
-# `plugins`
-
-Trait objects (§3.9) — open-world polymorphism.
-
-A `Renderer` trait with several unrelated concrete implementations, held
-together in one `list[Renderer]` and dispatched dynamically. This is the pattern
-classes use *inheritance* for (a heterogeneous collection behind an interface),
-done with traits + dynamic dispatch instead — third parties can add new
-`Renderer`s without touching a central `enum`. `is` recovers the concrete type
-when open-world code needs it.
-
-# `trait Renderer`
-
-Anything that can render itself to a line of text.
-
-# `struct Text`
-
-**Fields**
-
-| field | type | descriptor |
-|---|---|---|
-| `body` | `str` |  |
-
-# `struct Bullet`
-
-**Fields**
-
-| field | type | descriptor |
-|---|---|---|
-| `item` | `str` |  |
-
-# `struct Rule`
-
-**Fields**
-
-| field | type | descriptor |
-|---|---|---|
-| `width` | `int` |  |
-
-# `def render_all`
-
-```sema
-def render_all(items: list[Renderer]) -> str !{}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `items` | `list[Renderer]` |
-
-**Returns** `str`
-
-**Effects** `!{}`
-
-# `def count_rules`
-
-```sema
-def count_rules(items: list[Renderer]) -> int !{}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `items` | `list[Renderer]` |
-
-**Returns** `int`
-
-**Effects** `!{}`
-
-
+The complete [source tree](https://github.com/Xpitfire/sema/tree/main/examples/polymorphism) contains 4 admitted source files and 0 admitted data files. No source or data is silently treated as optional.
+
+## Reflected module inventory
+
+Generation reflects every admitted project with the current compiler and fails if reflection fails. The gallery is deliberately bounded; read complete declarations in the linked source, and native signatures in the shared [native API](/reference/native-api/native-builtins/).
+
+- `algebraic`
+- `main`
+- `native-agent`
+- `native-binary`
+- `native-clock`
+- `native-code`
+- `native-config`
+- `native-crypto`
+- `native-csv`
+- `native-db`
+- `native-env`
+- `native-event`
+- `native-fs`
+- `native-http`
+- `native-io`
+- `native-json`
+- `native-log`
+- `native-mcp`
+- `native-memory`
+- `native-net`
+- `native-observe`
+- `native-package`
+- `native-path`
+- `native-physics`
+- `native-proc`
+- `native-protocol`
+- `native-receiver-bytes`
+- `native-receiver-code`
+- `native-receiver-dict`
+- `native-receiver-list`
+- `native-receiver-model`
+- `native-receiver-physics-field`
+- `native-receiver-physics-group`
+- `native-receiver-physics-network`
+- `native-receiver-physics-particles`
+- `native-receiver-quantity`
+- `native-receiver-signal`
+- `native-receiver-str`
+- `native-receiver-structtype`
+- `native-receiver-task`
+- `native-receiver-tensor`
+- `native-semantic`
+- `native-simulation`
+- `native-skills`
+- `native-sql`
+- `native-stream`
+- `native-toml`
+- `native-tools`
+- `native-truth`
+- `native-ui`
+- `native-yaml`
+- `order`
+- `plugins`

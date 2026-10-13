@@ -7,8 +7,9 @@ Sema has **no classes and no inheritance, by design.** Everything class hierarch
 are used for — shared behavior, polymorphism, heterogeneous collections — is done
 with **traits** (interfaces with default methods and laws) and **algebraic data
 types** (`struct` products, `enum` sums), Rust-style. This page is the core of what
-makes Sema's object model different, and every snippet is drawn from the runnable
-[`polymorphism` example](/reference/examples-api/polymorphism/).
+makes Sema's object model different. The trait/default-method examples adapt the
+runnable [`polymorphism` example](/reference/examples-api/polymorphism/); each
+fence below names its complete finite context or is a complete program.
 
 ## Why no classes?
 
@@ -29,9 +30,10 @@ splits the jobs apart into orthogonal, checkable constructs:
 ## Methods on structs and enums
 
 `struct` and `enum` bodies admit `def` — methods are ordinary functions with an
-implicit typed `self`. `mut def` marks methods that mutate `self` and is legal
-only through `mut` bindings. Associated constants are `def`-less bindings in the
-type body.
+implicit typed `self`. Mutability belongs to bindings (`mut value`), not a
+`mut def` modifier. Associated constants are `def`-less bindings in the type body.
+
+**Named real-context fragment — `language-traits-enums-generics-1`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 struct Money (Mergeable, Semantic):
@@ -48,6 +50,8 @@ struct Money (Mergeable, Semantic):
 A **trait** declares *required signatures* (bodyless `def`s), optional *default
 methods* (`def`s with a body), and *laws as contracts* (making trait obligations
 first-class verification targets, not documentation):
+
+**Named real-context fragment — `language-traits-enums-generics-1`.** Composed with Currency, the Money conformer and a concrete combine assertion in the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 trait Mergeable:
@@ -69,23 +73,25 @@ wins). This is Sema's answer to implementation reuse — the legitimate core of 
 inheritance is used for — without a class hierarchy. A single required method can
 seed an entire interface:
 
+**Named real-context fragment — `language-traits-enums-generics-3`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 pub trait Eq:
     """Equality by value."""
-    def eq(self, other: Self) -> bool
+    def eq(self, other: Self) -> bool !{}
 
 pub trait Ord (Eq):                              # Eq is a *supertrait* of Ord
     """A total order. Supply `compare`; the rest is provided for free."""
-    def compare(self, other: Self) -> int        # the one required method
+    def compare(self, other: Self) -> int !{}        # the one required method
 
     # --- default methods: written once, reused by every conformer ---
-    def less(self, other: Self) -> bool:
+    def less(self, other: Self) -> bool !{}:
         return self.compare(other) < 0
-    def eq(self, other: Self) -> bool:           # satisfies the Eq obligation
+    def eq(self, other: Self) -> bool !{}:           # satisfies the Eq obligation
         return self.compare(other) == 0
-    def max2(self, other: Self) -> Self:
+    def max2(self, other: Self) -> Self !{}:
         return other if self.less(other) else self
-    def clamp(self, lo: Self, hi: Self) -> Self:
+    def clamp(self, lo: Self, hi: Self) -> Self !{}:
         return lo if self.less(lo) else (hi if hi.less(self) else self)
 ```
 
@@ -103,13 +109,15 @@ A type conforms in its header list, or out of line with `impl Trait for Type:`.
 The out-of-line form retrofits conformance onto existing (even prelude or FFI)
 types:
 
+**Named real-context fragment — `language-traits-enums-generics-3`.** Part of the finite polymorphism fixture: actual trait defaults, three Ord conformers and Renderer dispatch, with hard result assertions. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 # 1. Header-list conformance — supply `compare`, inherit `less`/`eq`/`max2`/`clamp`.
 struct Version (Ord):
     """Ordered by major, then minor."""
     major: int
     minor: int
-    def compare(self, other: Version) -> int:
+    def compare(self, other: Version) -> int !{}:
         return (self.major - other.major) if self.major != other.major else (self.minor - other.minor)
 
 # 2. Out-of-line conformance — `Money` is declared plainly, then retrofitted.
@@ -117,7 +125,7 @@ struct Money:
     minor_units: int
 
 impl Ord for Money:
-    def compare(self, other: Money) -> int:
+    def compare(self, other: Money) -> int !{}:
         return self.minor_units - other.minor_units
 ```
 
@@ -135,16 +143,24 @@ Blanket implementations and specialization are excluded from v0.1.
 An `enum` is a sum type — a value is exactly one of its variants, and variants may
 carry payloads:
 
+**Complete executable program — `language-traits-enums-generics-5`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 enum Escalation:
     none
     notify(channel: str)
-    page(oncall: str, deadline: Duration)
+    page(oncall: str, deadline: duration)
 
-match esc:
-    case Escalation.page(oncall, deadline): dispatch(oncall, deadline)
-    case Escalation.notify(channel):        post(channel)
-    case Escalation.none:                   pass
+def describe(esc: Escalation) -> str !{}:
+    match esc:
+        case Escalation.page(oncall, deadline): return f"page {oncall}"
+        case Escalation.notify(channel): return f"notify {channel}"
+        case Escalation.none: return "none"
+
+def main() -> None !{}:
+    ensure describe(Escalation.page("Ada", 5min)) == "page Ada"
+    ensure describe(Escalation.notify("ops")) == "notify ops"
+    ensure describe(Escalation.none) == "none"
 ```
 
 Variant payloads destructure positionally or by name in `case` patterns, and enum
@@ -153,19 +169,21 @@ Matching](/language/pattern-matching/)). Enums can conform to traits and carry
 methods just like structs — the very same `Ord` trait grafts its defaults onto an
 enum:
 
+**Named real-context fragment — `language-traits-enums-generics-3`.** Part of the finite polymorphism fixture: actual trait defaults, three Ord conformers and Renderer dispatch, with hard result assertions. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 enum Severity (Ord):
     low
     medium
     high
-    def rank(self) -> int:
+    def rank(self) -> int !{}:
         return 0 if self == Severity.low else (1 if self == Severity.medium else 2)
-    def compare(self, other: Severity) -> int:
+    def compare(self, other: Severity) -> int !{}:
         return self.rank() - other.rank()
 ```
 
-The inline form (`sentiment: enum Sentiment: pos | neg | neutral`) is sugar for a
-standalone payload-free declaration.
+Declare the enum separately, then use its name as a field type; do not nest
+`enum Sentiment: ...` inside a field annotation.
 
 ## Generics and bounds
 
@@ -173,12 +191,15 @@ Type parameters are written `[T, U]` on `def`/`struct`/`enum`/`impl`. A paramete
 may name the traits it must satisfy — a **bound** — and multiple bounds join with
 `+` (`[T: Eq + Ord]`):
 
+**Named real-context fragment — `language-traits-enums-generics-3`.** Part of the finite polymorphism fixture: actual trait defaults, three Ord conformers and Renderer dispatch, with hard result assertions. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 struct Box[T]:
     value: T
 
 # Bounded generic: works for any T that is Ord, using only the trait's surface.
 pub def maximum[T: Ord](xs: list[T]) -> T !{}:
+    require len(xs) > 0
     mut best = xs[0]
     for x in xs:
         best = best.max2(x)     # `max2` is available because T is bounded by Ord
@@ -187,6 +208,8 @@ pub def maximum[T: Ord](xs: list[T]) -> T !{}:
 
 One `maximum` works uniformly across a user struct, a retrofitted struct, and an
 enum:
+
+**Named real-context fragment — `language-traits-enums-generics-3`.** Part of the finite polymorphism fixture: actual trait defaults, three Ord conformers and Renderer dispatch, with hard result assertions. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 latest  = maximum([Version(major=1, minor=4), Version(major=2, minor=0)])
@@ -210,21 +233,23 @@ runtime type. This is how you get a heterogeneous collection behind one interfac
 — the thing class hierarchies use inheritance for — and third parties can add new
 conformers without touching a central `enum`:
 
+**Named real-context fragment — `language-traits-enums-generics-3`.** Part of the finite polymorphism fixture: actual trait defaults, three Ord conformers and Renderer dispatch, with hard result assertions. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 pub trait Renderer:
-    def render(self) -> str
+    def render(self) -> str !{}
 
 pub struct Text (Renderer):
     body: str
-    def render(self) -> str: return self.body
+    def render(self) -> str !{}: return self.body
 
 pub struct Bullet (Renderer):
     item: str
-    def render(self) -> str: return f"- {self.item}"
+    def render(self) -> str !{}: return f"- {self.item}"
 
 pub struct Rule (Renderer):
     width: int
-    def render(self) -> str: return "-" * self.width
+    def render(self) -> str !{}: return "-" * self.width
 
 # One list, three concrete types, dispatched dynamically at each call site.
 pub def render_all(items: list[Renderer]) -> str !{}:
@@ -246,14 +271,14 @@ through supertraits). Because `is` is a type test rather than an identity test,
 `is` is repurposed as the type/conformance test — the narrowing escape hatch when
 open-world code needs to recover a concrete type:
 
+**Named real-context fragment — `language-traits-enums-generics-3`.** Part of the finite polymorphism fixture: actual trait defaults, three Ord conformers and Renderer dispatch, with hard result assertions. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 pub def count_rules(items: list[Renderer]) -> int !{}:
     mut n = 0
     for it in items:
         n = n + (1 if it is Rule else 0)     # `is` narrows to a concrete type
     return n
-
-if x is int: ...      # works on built-in types too
 ```
 
 ## Open-world vs closed-world: which to use

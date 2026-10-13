@@ -21,7 +21,7 @@ pub enum DomainVal {
     Decimal(DecimalVal),
     Interval(Interval64),
     ModInt(ModIntVal),
-    Quantity(Quantity64),
+    Quantity(QuantityVal),
     RealBall(RealBall64),
     Quaternion(Quaternion64),
 }
@@ -95,16 +95,113 @@ pub(crate) fn real_ball_bounds(lower: f64, upper: f64) -> Result<Value, DomainOp
         .map(real_ball_value)
 }
 
+/// A native quantity (§5.55): the SI value + dimension vector, and the unit
+/// it prints in — its literal's or constructor's unit, the one `.to(u)`
+/// chose, or `None` (a computed product prints in a canonical SI spelling).
+/// Equality and ordering ignore the display unit: `1000m == 1km`.
+#[derive(Clone, Debug)]
+pub struct QuantityVal {
+    pub q: Quantity64,
+    pub unit: Option<Rc<str>>,
+}
+
+impl PartialEq for QuantityVal {
+    fn eq(&self, other: &Self) -> bool {
+        self.q == other.q
+    }
+}
+
+impl std::ops::Deref for QuantityVal {
+    type Target = Quantity64;
+    fn deref(&self) -> &Quantity64 {
+        &self.q
+    }
+}
+
+impl QuantityVal {
+    /// The unit spelling a value prints and serializes in.
+    pub(crate) fn unit_text(&self) -> String {
+        match &self.unit {
+            Some(unit) => unit.to_string(),
+            None => sema_core::units::display_unit(self.q.value_si(), self.q.dimensions()).1,
+        }
+    }
+}
+
+/// `Quantity(value, "unit")` and the literal `2.5nm`: the value prints in
+/// the unit it was written in. A dimensionless unit (`"1"`, `rad`) yields a
+/// plain float — dimensionless quantities do not exist (§5.55).
 pub(crate) fn quantity(value: f64, unit: &str) -> Result<Value, DomainOpError> {
+    let unit = unit.trim();
     Quantity64::new(value, unit)
-        .map(|value| Value::Domain(Rc::new(DomainVal::Quantity(value))))
+        .map(|q| collapse(q, Some(Rc::from(unit))))
         .map_err(map_scientific_error)
 }
 
-pub(crate) fn quantity_si(value_si: f64, dimensions: [i16; 7]) -> Result<Value, DomainOpError> {
-    Quantity64::from_si(value_si, dimensions)
-        .map(quantity_value)
-        .map_err(map_scientific_error)
+/// The `QuantityVal` inside a value, if it is one.
+pub(crate) fn as_quantity_val(value: &Value) -> Option<&QuantityVal> {
+    match value {
+        Value::Domain(domain) => match &**domain {
+            DomainVal::Quantity(quantity) => Some(quantity),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// `q.value_in("u")`: the magnitude in a unit of the same dimension.
+pub(crate) fn quantity_value_in(value: &Value, unit: &str) -> Result<Value, DomainOpError> {
+    let quantity = as_quantity_val(value)
+        .ok_or_else(|| DomainOpError::new("TypeError", "value_in expects a quantity"))?;
+    let (scale, dims) = resolve_unit(unit)?;
+    require_same_dims("convert", quantity.dimensions(), dims)?;
+    Ok(Value::Float(quantity.value_si() / scale))
+}
+
+/// `q.to_celsius()`: a temperature's magnitude on the affine Celsius scale.
+pub(crate) fn quantity_to_celsius(value: &Value) -> Result<Value, DomainOpError> {
+    let quantity = as_quantity_val(value)
+        .ok_or_else(|| DomainOpError::new("TypeError", "to_celsius expects a quantity"))?;
+    require_same_dims(
+        "convert",
+        quantity.dimensions(),
+        sema_core::units::TEMPERATURE,
+    )?;
+    Ok(Value::Float(quantity.value_si() - 273.15))
+}
+
+fn resolve_unit(unit: &str) -> Result<(f64, [i16; 7]), DomainOpError> {
+    sema_core::units::resolve(unit.trim()).map_err(|error| match error {
+        sema_core::units::UnitError::Resource(message) => {
+            DomainOpError::new("ResourceLimit", message)
+        }
+        other => DomainOpError::new("UnitError", other.to_string()),
+    })
+}
+
+/// `cannot add length (m) to time (s)`: the one dimension-mismatch wording,
+/// shared by arithmetic, comparison, conversion, and annotation checks.
+pub(crate) fn dimension_mismatch(action: &str, left: [i16; 7], right: [i16; 7]) -> String {
+    let left = sema_core::units::describe_dims(left);
+    let right = sema_core::units::describe_dims(right);
+    match action {
+        "add" => format!("cannot add {right} to {left}"),
+        "subtract" => format!("cannot subtract {right} from {left}"),
+        "compare" => format!("cannot compare {left} with {right}"),
+        "convert" => format!("cannot convert {left} to {right}"),
+        other => format!("cannot {other} {left} and {right}"),
+    }
+}
+
+fn require_same_dims(action: &str, left: [i16; 7], right: [i16; 7]) -> Result<(), DomainOpError> {
+    if left == right {
+        Ok(())
+    } else {
+        Err(DomainOpError::new(
+            "DimensionError",
+            dimension_mismatch(action, left, right),
+        ))
+    }
 }
 
 pub(crate) fn convert_quantity(value: &Value, unit: &str) -> Result<Value, DomainOpError> {
@@ -120,10 +217,12 @@ pub(crate) fn convert_quantity(value: &Value, unit: &str) -> Result<Value, Domai
             "convert expects a quantity",
         ));
     };
-    value
-        .converted(unit)
-        .map(Value::Float)
-        .map_err(map_scientific_error)
+    // `q.to("um")` re-expresses the same quantity in `um`; the magnitude is
+    // `q.value_in("um")`.
+    let unit = unit.trim();
+    let (_, dims) = resolve_unit(unit)?;
+    require_same_dims("convert", value.dimensions(), dims)?;
+    Ok(quantity_value(value.q, Some(Rc::from(unit))))
 }
 
 pub(crate) fn quantity_dimensions(value: &Value) -> Result<Value, DomainOpError> {
@@ -176,8 +275,9 @@ pub(crate) fn unit_prefix(prefix: &str) -> Result<Value, DomainOpError> {
 }
 
 pub(crate) fn physical_constant(name: &str) -> Result<Value, DomainOpError> {
+    let unit = sema_core::units::constant_named(name).map(|constant| Rc::from(constant.unit));
     resolve_physical_constant(name)
-        .map(quantity_value)
+        .map(|q| quantity_value(q, unit))
         .map_err(map_scientific_error)
 }
 
@@ -185,6 +285,7 @@ pub(crate) fn quantity_uncertainty(
     center: &Value,
     uncertainty: &Value,
 ) -> Result<Value, DomainOpError> {
+    let unit = as_quantity_val(center).and_then(|value| value.unit.clone());
     let center = as_quantity(center)?;
     let uncertainty = as_quantity(uncertainty)?
         .absolute()
@@ -196,8 +297,8 @@ pub(crate) fn quantity_uncertainty(
         .checked_add(uncertainty)
         .map_err(map_scientific_error)?;
     Ok(Value::tuple(vec![
-        quantity_value(lower),
-        quantity_value(upper),
+        quantity_value(lower, unit.clone()),
+        quantity_value(upper, unit),
     ]))
 }
 
@@ -315,11 +416,7 @@ pub(crate) fn display(value: &DomainVal) -> String {
             format!("modint({}, {})", value.value(), value.modulus())
         }
         DomainVal::Quantity(value) => {
-            format!(
-                "quantity_si({:?}, {:?})",
-                value.value_si(),
-                value.dimensions()
-            )
+            sema_core::units::display(value.value_si(), value.dimensions(), value.unit.as_deref())
         }
         DomainVal::RealBall(value) => {
             format!("real_ball_bounds({:?}, {:?})", value.lower(), value.upper())
@@ -390,7 +487,7 @@ pub(crate) fn negate(value: &DomainVal) -> Result<Value, DomainOpError> {
         })),
         DomainVal::Quantity(value) => value
             .negated()
-            .map(quantity_value)
+            .map(|q| quantity_value(q, value.unit.clone()))
             .map_err(map_scientific_error),
         DomainVal::RealBall(value) => value
             .negated()
@@ -424,7 +521,7 @@ pub(crate) fn abs(value: &DomainVal) -> Result<Value, DomainOpError> {
         )),
         DomainVal::Quantity(value) => value
             .absolute()
-            .map(quantity_value)
+            .map(|q| quantity_value(q, value.unit.clone()))
             .map_err(map_scientific_error),
         DomainVal::RealBall(value) => value
             .checked_abs()
@@ -507,6 +604,7 @@ pub(crate) fn attribute(value: &DomainVal, name: &str) -> Option<Result<Value, D
         },
         DomainVal::Quantity(value) => match name {
             "value_si" => Some(Ok(Value::Float(value.value_si()))),
+            "unit" => Some(Ok(Value::str(value.unit_text()))),
             "dimensions" => Some(Ok(Value::list(
                 value
                     .dimensions()
@@ -636,36 +734,38 @@ fn real_ball_binary(op: BinOp, left: &Value, right: &Value) -> Result<Value, Dom
 fn quantity_binary(op: BinOp, left: &Value, right: &Value) -> Result<Value, DomainOpError> {
     if op == BinOp::Pow {
         let quantity = as_quantity(left)?;
-        let exponent = right
-            .as_i64_exact()
-            .and_then(|value| i32::try_from(value).ok())
-            .ok_or_else(|| {
-                DomainOpError::new(
-                    "TypeError",
-                    "quantity exponent must be an exact i32 integer",
-                )
-            })?;
-        return quantity
-            .checked_pow(exponent)
-            .map(quantity_value)
-            .map_err(map_scientific_error);
+        return quantity_pow(quantity, right).map(|q| collapse(q, None));
     }
-    let result = match (as_quantity(left), as_quantity(right)) {
-        (Ok(left), Ok(right)) => match op {
-            BinOp::Add => left.checked_add(right),
-            BinOp::Sub => left.checked_sub(right),
-            BinOp::Mul => left.checked_mul(right),
-            BinOp::Div => left.checked_div(right),
+    let (left_unit, right_unit) = (
+        as_quantity_val(left).and_then(|value| value.unit.clone()),
+        as_quantity_val(right).and_then(|value| value.unit.clone()),
+    );
+    let (result, unit) = match (as_quantity(left), as_quantity(right)) {
+        (Ok(l), Ok(r)) => match op {
+            // A sum keeps the unit of its left operand (`1.5s + 250ms` is `1.75 s`).
+            BinOp::Add | BinOp::Sub => {
+                let action = if op == BinOp::Add { "add" } else { "subtract" };
+                require_same_dims(action, l.dimensions(), r.dimensions())?;
+                let sum = if op == BinOp::Add {
+                    l.checked_add(r)
+                } else {
+                    l.checked_sub(r)
+                };
+                (sum, left_unit.or(right_unit))
+            }
+            BinOp::Mul => (l.checked_mul(r), None),
+            BinOp::Div => (l.checked_div(r), None),
             _ => {
                 return Err(DomainOpError::new(
                     "UnsupportedError",
-                    "quantity arithmetic supports +, -, *, /, and exact integer powers",
+                    "quantity arithmetic supports +, -, *, /, comparisons, and powers",
                 ))
             }
         },
+        // Scaling by a plain number keeps the quantity's unit.
         (Ok(quantity), Err(_)) if matches!(op, BinOp::Mul | BinOp::Div) => {
             let scalar = finite_scalar(right, "quantity scalar")?;
-            quantity.checked_scale(if op == BinOp::Div {
+            let factor = if op == BinOp::Div {
                 if scalar == 0.0 {
                     return Err(DomainOpError::new(
                         "DivisionByZero",
@@ -675,11 +775,13 @@ fn quantity_binary(op: BinOp, left: &Value, right: &Value) -> Result<Value, Doma
                 1.0 / scalar
             } else {
                 scalar
-            })
+            };
+            (quantity.checked_scale(factor), left_unit)
         }
-        (Err(_), Ok(quantity)) if op == BinOp::Mul => {
-            quantity.checked_scale(finite_scalar(left, "quantity scalar")?)
-        }
+        (Err(_), Ok(quantity)) if op == BinOp::Mul => (
+            quantity.checked_scale(finite_scalar(left, "quantity scalar")?),
+            right_unit,
+        ),
         (Err(_), Ok(quantity)) if op == BinOp::Div => {
             let scalar = finite_scalar(left, "quantity scalar")?;
             if quantity.value_si() == 0.0 {
@@ -694,16 +796,126 @@ fn quantity_binary(op: BinOp, left: &Value, right: &Value) -> Result<Value, Doma
                     DomainOpError::new("ResourceLimit", "unit exponent exceeds i16 bounds")
                 })?;
             }
-            Quantity64::from_si(scalar / quantity.value_si(), dimensions)
+            (
+                Quantity64::from_si(scalar / quantity.value_si(), dimensions),
+                None,
+            )
+        }
+        (l, r) if matches!(op, BinOp::Add | BinOp::Sub) => {
+            let quantity = l.or(r)?;
+            let verb = if op == BinOp::Add { "add" } else { "subtract" };
+            let preposition = if op == BinOp::Add { "to" } else { "from" };
+            return Err(DomainOpError::new(
+                "DimensionError",
+                format!(
+                    "cannot {verb} a plain number {preposition} {}; a number has no dimension (write `2 * 1s`, not `2 + 1s`, or compare magnitudes with `.value_in(\"s\")`)",
+                    sema_core::units::describe_dims(quantity.dimensions())
+                ),
+            ));
         }
         _ => {
             return Err(DomainOpError::new(
-                "UnitError",
-                "quantity addition and subtraction require compatible quantities",
+                "UnsupportedError",
+                "quantity arithmetic supports +, -, *, /, comparisons, and powers",
             ))
         }
     };
-    result.map(quantity_value).map_err(map_scientific_error)
+    result
+        .map(|q| collapse(q, unit))
+        .map_err(map_scientific_error)
+}
+
+/// `q ** n`: an integer power multiplies every exponent; a non-integer power
+/// (`area ** 0.5`) is allowed only when every resulting exponent is integral.
+fn quantity_pow(quantity: Quantity64, exponent: &Value) -> Result<Quantity64, DomainOpError> {
+    if let Some(power) = exponent.as_i64_exact() {
+        let power = i32::try_from(power).map_err(|_| {
+            DomainOpError::new(
+                "ResourceLimit",
+                format!(
+                    "quantity exponent exceeds the dimension exponent bound ±{}",
+                    sema_core::units::MAX_EXPONENT
+                ),
+            )
+        })?;
+        return quantity.checked_pow(power).map_err(map_scientific_error);
+    }
+    let power = exponent
+        .as_f64()
+        .filter(|power| power.is_finite())
+        .ok_or_else(|| {
+            DomainOpError::new("TypeError", "a quantity exponent must be a finite number")
+        })?;
+    quantity_root(quantity, power, &format!("** {power}"))
+}
+
+fn quantity_root(
+    quantity: Quantity64,
+    power: f64,
+    spelled: &str,
+) -> Result<Quantity64, DomainOpError> {
+    let mut dimensions = [0i16; 7];
+    for (target, dimension) in dimensions.iter_mut().zip(quantity.dimensions()) {
+        let scaled = f64::from(dimension) * power;
+        let rounded = scaled.round();
+        if (scaled - rounded).abs() > 1e-9 {
+            return Err(DomainOpError::new(
+                "DimensionError",
+                format!(
+                    "{spelled} of {} leaves a non-integral dimension exponent",
+                    sema_core::units::describe_dims(quantity.dimensions())
+                ),
+            ));
+        }
+        if rounded.abs() > f64::from(sema_core::units::MAX_EXPONENT) {
+            return Err(DomainOpError::new(
+                "ResourceLimit",
+                format!(
+                    "{spelled} of {} exceeds the dimension exponent bound ±{}",
+                    sema_core::units::describe_dims(quantity.dimensions()),
+                    sema_core::units::MAX_EXPONENT
+                ),
+            ));
+        }
+        *target = rounded as i16;
+    }
+    let value = quantity.value_si().powf(power);
+    if value.is_nan() {
+        return Err(DomainOpError::new(
+            "DomainError",
+            format!("{spelled} of a negative quantity"),
+        ));
+    }
+    Quantity64::from_si(value, dimensions).map_err(map_scientific_error)
+}
+
+/// A product or quotient whose dimensions cancel is a plain number (§5.55):
+/// `90s / 1.5s` is `60.0`, not a dimensionless quantity.
+fn collapse(value: Quantity64, unit: Option<Rc<str>>) -> Value {
+    if value.dimensions() == sema_core::units::DIMENSIONLESS {
+        Value::Float(value.value_si())
+    } else {
+        quantity_value(value, unit)
+    }
+}
+
+pub(crate) fn is_quantity_val(value: &DomainVal) -> bool {
+    matches!(value, DomainVal::Quantity(_))
+}
+
+/// The SI seconds of a time-dimensioned quantity value — how every
+/// duration-valued clause (`time=`, `window=`, bridge `timeout`) reads its
+/// argument.
+pub(crate) fn duration_seconds(value: &Value) -> Option<f64> {
+    match value {
+        Value::Domain(domain) => match &**domain {
+            DomainVal::Quantity(quantity) if quantity.dimensions() == sema_core::units::TIME => {
+                Some(quantity.value_si())
+            }
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 fn decimal_binary(op: BinOp, left: &Value, right: &Value) -> Result<Value, DomainOpError> {
@@ -859,6 +1071,25 @@ fn interval_binary(op: BinOp, left: &Value, right: &Value) -> Result<Value, Doma
     Ok(interval_value(value))
 }
 
+/// `math.<name>` given a quantity it cannot take: the one DimensionError
+/// wording for every math member except `sqrt` (D155).
+pub(crate) fn quantity_math_error(name: &str, quantity: &Value) -> DomainOpError {
+    dimensionless_math_error(
+        name,
+        as_quantity_val(quantity).map_or(sema_core::units::DIMENSIONLESS, |q| q.dimensions()),
+    )
+}
+
+fn dimensionless_math_error(name: &str, dims: [i16; 7]) -> DomainOpError {
+    DomainOpError::new(
+        "DimensionError",
+        format!(
+            "math.{name} requires a dimensionless argument, got {}; divide by a reference quantity first (`math.{name}(x / 1nm)`)",
+            sema_core::units::describe_dims(dims)
+        ),
+    )
+}
+
 pub(crate) fn math_unary(name: &str, value: &DomainVal) -> Result<Value, DomainOpError> {
     match value {
         DomainVal::Algebraic(_) => Err(DomainOpError::new(
@@ -910,10 +1141,13 @@ pub(crate) fn math_unary(name: &str, value: &DomainVal) -> Result<Value, DomainO
             "DomainError",
             format!("math.{name} is not defined for residue classes"),
         )),
-        DomainVal::Quantity(_) => Err(DomainOpError::new(
-            "UnitError",
-            format!("math.{name} requires an explicitly dimensionless quantity"),
-        )),
+        // sqrt halves every exponent (it must stay integral); every other
+        // math function is transcendental and needs a dimensionless argument,
+        // which is a plain number by construction.
+        DomainVal::Quantity(value) if name == "sqrt" => {
+            quantity_root(value.q, 0.5, "math.sqrt").map(|q| collapse(q, None))
+        }
+        DomainVal::Quantity(value) => Err(dimensionless_math_error(name, value.dimensions())),
         DomainVal::RealBall(value) => {
             let result = match name {
                 "sqrt" => value.checked_sqrt(),
@@ -995,7 +1229,56 @@ pub(crate) fn slerp(start: &Value, end: &Value, t: &Value) -> Result<Value, Doma
         .map_err(map_approx_error)
 }
 
+/// `==`/`!=` follow the comparison rule (D155): a quantity equals only a
+/// quantity of the same dimension, so comparing across dimensions or against a
+/// plain number is a `DimensionError`. Non-numeric operands (`None`, strings,
+/// containers) stay structurally unequal.
+pub(crate) fn check_quantity_equality(left: &Value, right: &Value) -> Result<(), DomainOpError> {
+    let (quantity_left, quantity_right) = (is_quantity(left), is_quantity(right));
+    let comparable = |value: &Value| is_quantity(value) || value.is_numeric_scalar();
+    if !(quantity_left || quantity_right) || !comparable(left) || !comparable(right) {
+        return Ok(());
+    }
+    match compare(left, right) {
+        Some(Err(error)) if error.kind == "DimensionError" => Err(error),
+        _ => Ok(()),
+    }
+}
+
 pub(crate) fn compare(left: &Value, right: &Value) -> Option<Result<Ordering, DomainOpError>> {
+    if is_quantity(left) || is_quantity(right) {
+        return Some(match (as_quantity(left), as_quantity(right)) {
+            (Ok(left), Ok(right)) if left.dimensions() == right.dimensions() => left
+                .value_si()
+                .partial_cmp(&right.value_si())
+                .ok_or_else(|| DomainOpError::new("DomainError", "quantity is not ordered")),
+            (Ok(left), Ok(right)) => Err(DomainOpError::new(
+                "DimensionError",
+                dimension_mismatch("compare", left.dimensions(), right.dimensions()),
+            )),
+            (quantity, other_quantity) => {
+                let other = if is_quantity(left) { right } else { left };
+                let dims = quantity
+                    .or(other_quantity)
+                    .map(Quantity64::dimensions)
+                    .unwrap_or_default();
+                if other.is_numeric_scalar() {
+                    Err(DomainOpError::new(
+                        "DimensionError",
+                        format!(
+                            "cannot compare {} with a plain number; compare against a quantity (`t < 2s`) or a converted magnitude (`t.value_in(\"s\") < 2`)",
+                            sema_core::units::describe_dims(dims)
+                        ),
+                    ))
+                } else {
+                    Err(DomainOpError::new(
+                        "TypeError",
+                        format!("cannot compare a quantity with {}", other.type_name()),
+                    ))
+                }
+            }
+        });
+    }
     match (left, right) {
         (Value::Domain(left), right)
             if matches!(&**left, DomainVal::Algebraic(_))
@@ -1165,7 +1448,7 @@ fn as_real_ball(value: &Value) -> Result<RealBall64, DomainOpError> {
 fn as_quantity(value: &Value) -> Result<Quantity64, DomainOpError> {
     match value {
         Value::Domain(value) => match &**value {
-            DomainVal::Quantity(value) => Ok(*value),
+            DomainVal::Quantity(value) => Ok(value.q),
             other => Err(DomainOpError::new(
                 "TypeError",
                 format!(
@@ -1372,8 +1655,8 @@ fn is_modint(value: &Value) -> bool {
     matches!(value, Value::Domain(value) if matches!(&**value, DomainVal::ModInt(_)))
 }
 
-fn quantity_value(value: Quantity64) -> Value {
-    Value::Domain(Rc::new(DomainVal::Quantity(value)))
+fn quantity_value(value: Quantity64, unit: Option<Rc<str>>) -> Value {
+    Value::Domain(Rc::new(DomainVal::Quantity(QuantityVal { q: value, unit })))
 }
 
 fn real_ball_value(value: RealBall64) -> Value {
@@ -1416,13 +1699,22 @@ fn map_approx_error(error: ApproxDomainError) -> DomainOpError {
 
 fn map_scientific_error(error: ScientificDomainError) -> DomainOpError {
     let kind = match &error {
-        ScientificDomainError::IncompatibleUnits { .. } | ScientificDomainError::UnknownUnit(_) => {
+        ScientificDomainError::IncompatibleUnits { .. } => "DimensionError",
+        ScientificDomainError::UnknownUnit(_) | ScientificDomainError::InvalidUnit(_) => {
             "UnitError"
         }
         ScientificDomainError::NonFinite(_) | ScientificDomainError::Domain(_) => "DomainError",
         ScientificDomainError::Resource(_) => "ResourceLimit",
     };
-    DomainOpError::new(kind, error.to_string())
+    let message = error.to_string();
+    let message = match message
+        .strip_prefix(kind)
+        .and_then(|rest| rest.strip_prefix(": "))
+    {
+        Some(rest) => rest.to_string(),
+        None => message,
+    };
+    DomainOpError::new(kind, message)
 }
 
 fn map_interval_error(error: IntervalError) -> DomainOpError {

@@ -1,0 +1,52 @@
+{
+  "schema": "sema.generated-browser-assets/v1",
+  "assets": [
+    {
+      "kind": "generated-js",
+      "sha256": "182e98b9acfcfd358ea486967bd17dcaddd5930b8d092bc0653fd26ddbb11e37",
+      "bytes": 2523,
+      "recipe": "ExpressiveCode.getJsModules trims/deduplicates core tabindex and frames copy modules; frames replaces [SELECTOR] with .expressive-code .copy button; astro-expressive-code joins modules with newline and emits unchanged as an asset.",
+      "modules": [
+        "node_modules/@expressive-code/core/dist/index.js",
+        "node_modules/@expressive-code/plugin-frames/dist/index.js"
+      ],
+      "sources": [
+        {
+          "path": "node_modules/@expressive-code/core/dist/index.js",
+          "sha256": "c6f16e33d2dc9060da53349e6d1a6f516358f2c8ee5e8756cbf988c6449ffa9c",
+          "packageKey": "node_modules/@expressive-code/core",
+          "version": "0.44.2",
+          "integrity": "sha512-Yw5KonQCD1HoOO2P89y4wifqS9qrJcGVY0LkVMUsVZjhi++bhz4WwQ37inenKFNOEVo50P7cjoVsCdaVnUbq8w=="
+        },
+        {
+          "path": "node_modules/@expressive-code/core/dist/index.js.map",
+          "sha256": "3b341ff377b9c38848c91f1311f19eeca3f3512c222b85f226db04c7f49d0d05",
+          "packageKey": "node_modules/@expressive-code/core",
+          "version": "0.44.2",
+          "integrity": "sha512-Yw5KonQCD1HoOO2P89y4wifqS9qrJcGVY0LkVMUsVZjhi++bhz4WwQ37inenKFNOEVo50P7cjoVsCdaVnUbq8w=="
+        },
+        {
+          "path": "node_modules/@expressive-code/plugin-frames/dist/index.js",
+          "sha256": "0ae3338f8e4a22e48c173f5069560fc4a9381826b0fe43c3804bce068aa9748a",
+          "packageKey": "node_modules/@expressive-code/plugin-frames",
+          "version": "0.44.2",
+          "integrity": "sha512-gVLm6TQMNIRWIaM7o+mCtxkGNjLZY5/2faSTLoXeo9wv/Pkj/0QAtZyXPVPrRsPARqiipATNFmfvQFLJudxPHQ=="
+        },
+        {
+          "path": "node_modules/@expressive-code/plugin-frames/dist/index.js.map",
+          "sha256": "427db68885b212f3d726b05bc625c9a70c9379612f7c6a0048de2c1d3c257795",
+          "packageKey": "node_modules/@expressive-code/plugin-frames",
+          "version": "0.44.2",
+          "integrity": "sha512-gVLm6TQMNIRWIaM7o+mCtxkGNjLZY5/2faSTLoXeo9wv/Pkj/0QAtZyXPVPrRsPARqiipATNFmfvQFLJudxPHQ=="
+        },
+        {
+          "path": "node_modules/astro-expressive-code/dist/index.js",
+          "sha256": "c4bc54b24b8e724a9658586662672d32cf30efeea65f71761219a8160fb41331",
+          "packageKey": "node_modules/astro-expressive-code",
+          "version": "0.44.2",
+          "integrity": "sha512-avop7nZcRwC7quvIxVguhwEZ9Tp6IoTzKUCLwP30Fb7+er+pWQgcysP01dcuzRIJo81kLGg30q/YAI2Yb1Sdzg=="
+        }
+      ]
+    }
+  ]
+}

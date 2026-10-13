@@ -72,19 +72,25 @@ fn remote_scheduler_requires_declared_network_authority() {
 }
 
 #[test]
-fn batch_budget_is_checked_after_all_local_calls() {
+fn batch_budget_is_checked_before_any_local_call() {
     let root = common::fixture_root("schedbatch-budget");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
     fs::write(
         root.join("src/main.sema"),
-        "def main() -> str !{model.invoke}:\n    with budget(calls=1) as b:\n        return str(generate_batch([\"one\", \"two\"], 8))\n",
+        "def main() -> str !{model.invoke}:\n    with budget(model_calls=1) as b:\n        return str(generate_batch([\"one\", \"two\"], 8))\n",
     )
     .unwrap();
     let error = sema_runtime::run_project(&root)
         .err()
         .expect("batch exceeds budget");
-    assert!(error.contains("BudgetExceeded"), "{error}");
+    // The whole two-call batch is pre-flighted: refused before the first call.
+    assert!(
+        error.contains(
+            "BudgetExceeded: with budget(...) budget `model_calls=1` exhausted before this model call: 0 already spent"
+        ),
+        "{error}"
+    );
 }
 
 #[test]

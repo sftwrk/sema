@@ -140,13 +140,13 @@ fn every_failure_path_is_typed_in_tree_and_vm() {
         ),
         (
             "latex.render(\"x\", \"y\")",
-            "ShapeError",
-            "expects exactly one positional argument",
+            "TypeError",
+            "expects exactly one argument, got 2 positional arguments",
         ),
         (
             "latex.render(\"x\", mode=\"fancy\")",
-            "ShapeError",
-            "expects exactly one positional argument",
+            "TypeError",
+            "does not accept keyword `mode`",
         ),
     ] {
         let program = format!(

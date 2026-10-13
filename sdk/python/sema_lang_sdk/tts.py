@@ -1,6 +1,6 @@
 """Text-to-speech adapter — SpeechT5 (+ HiFi-GAN vocoder) behind the Sema SDK
 interface, using the direct model API with a speaker embedding. Requires the SDK
-models extra (transformers[torch], soundfile, datasets)."""
+locked model dependencies plus separately qualified soundfile and speaker assets."""
 from functools import lru_cache
 
 _TTS_MODEL = "microsoft/speecht5_tts"        # ~140M params
@@ -19,15 +19,10 @@ def _model():
 
 
 def _speaker_embedding(torch):
-    # A standard CMU-Arctic x-vector gives a natural voice; fall back to a fixed
-    # deterministic embedding if the dataset isn't reachable (still intelligible).
-    try:
-        from datasets import load_dataset
-        ds = load_dataset("Matthijs/cmu-arctic-xvectors", split="validation")
-        return torch.tensor(ds[7306]["xvector"]).unsqueeze(0)
-    except Exception:
-        torch.manual_seed(0)
-        return torch.randn(1, 512) * 0.05
+    # Genuine speaker data is required; unavailable assets fail closed.
+    from datasets import load_dataset
+    dataset = load_dataset("Matthijs/cmu-arctic-xvectors", split="validation")
+    return torch.tensor(dataset[7306]["xvector"]).unsqueeze(0)
 
 
 def speak(text: str, out_path: str) -> str:

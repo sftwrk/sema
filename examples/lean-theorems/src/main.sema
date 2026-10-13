@@ -1,101 +1,212 @@
-"""Native Lean 4 proof bridge worked example (LANGUAGE D109).
+"""Six bounded Lean declarations, with separate hermetic and development profiles.
 
-A `theorem` declaration states a proposition in Sema's own equation notation.
-`sema check` elaborates every one of them to a single line of Lean 4 and
-validates that line against the adapter's verified fragment — no Lean process
-is spawned, so checking stays fast and hermetic. `lean.check` can then hand the
-same line to a real Lean 4.10.0 toolchain.
+`sema check` actually elaborates all six theorem declarations below and checks
+that their translations belong to the adapter's supported fragment. It does
+not launch Lean or establish universal truth. The default hermetic runtime
+executes 31 concrete regressions; its counts are not kernel proof evidence.
+The quotient, remainder and range receipts come from those same executions,
+not from a second copy of the inputs and computations.
 
-WHAT A PASSING THEOREM ACTUALLY MEANS
--------------------------------------
-Elaborated and machine-checked by a *development* Lean toolchain. Nothing more.
-The adapter's ceiling on this path is `status = "CheckedUntrusted"` with
-`accepted = false`: a Lean 4.10.0 binary found on PATH read the source and
-exited clean with no diagnostics. Proof-grade `Verified` status additionally
-requires execution confinement, toolchain origin authentication, and an
-independently replayed certificate — all deliberately disabled today, so
-`lean.is_verified` is false for every result. These theorems are checked
-claims, not proofs.
+`sema run PROJECT -- --profile development` hands the six exact translations
+pinned by the existing elaborator golden to the installed real Lean 4.10.0.
+The public API takes source strings: declarations are not runtime callables.
+The returned immutable evidence records actual process/version/source/kernel
+identity. This development path is CheckedUntrusted, accepted=false and
+is_verified=false, never Verified. Missing/wrong Lean fails the profile.
+Whole-project Gold assurance also executes this genuine development consumer;
+unlike the ordinary hermetic run, it requires the pinned development toolchain.
 
-THE FRAGMENT'S LIMITS
----------------------
-`import` is forbidden, so there is no Mathlib and only Lean 4 core tactics are
-available: `omega` (linear integer arithmetic) and `decide` (closed decidable
-propositions). Consequently the elaborator REJECTS, with a span-accurate
-diagnostic rather than silently-wrong Lean:
+Production remains a separate unavailable prerequisite: an immutable root-owned
+pinned toolchain, deny-by-default execution confinement and independent proof
+replay. This program never clears pins or falls back from production to PATH.
 
-- existentials (`∃`, `∃!`) — `omega` cannot produce a witness;
-- nonlinear products (`x * y`) — at least one factor must be a literal;
-- powers, true division, decimals, `∞`, strings — the fragment is exact
-  integer arithmetic over `Int`/`Nat` only;
-- sets, tensors, big operators, calculus — Lean core has no theory for them
-  without `import`;
-- `bool` parameters — a Sema `bool` is a `Bool`, but a theorem body is a
-  `Prop`, and no coercion between them exists here.
+The supported fragment is exact Int/Nat linear arithmetic with core omega or
+closed decide. Imports, existentials, nonlinear variable products, powers,
+true division, decimals, infinity, strings, sets, tensors, calculus and Bool
+parameters are not admitted theorem syntax. No Mathlib or universal/ML proof
+is claimed by these concrete regressions or development process evidence.
+"""
 
-Parameters must be `int` (→ `Int`) or `nat` (→ `Nat`), and the body must be
-exactly one proposition."""
+import lean
+import crypto
 
 assure gold
 
+args LeanCli:
+    profile: str = option("--profile", default="hermetic")
 
-# `x < y ⟹ x + 1 ≤ y` — the successor of a strictly smaller integer still fits.
-# Elaborates to `by omega`.
+# The successor of a strictly smaller integer still fits.
 theorem succ_bound(x: int, y: int):
     x < y ⟹ x + 1 ≤ y
 
-
-# Floor division and remainder reconstruct their dividend. `//` becomes Lean's
-# integer `/` and `%` its `%`; `omega` handles both against a literal divisor.
+# Floor division and remainder reconstruct positive and negative dividends.
 theorem div_mod_reconstructs(n: int):
     2 * (n // 2) + n % 2 = n
 
-
-# A `nat` parameter elaborates to Lean's `Nat`, where non-negativity is part of
-# the type rather than a hypothesis.
+# Non-negativity is built into Lean's Nat parameter type.
 theorem nat_is_non_negative(n: nat):
     n ≥ 0
 
-
-# A `Range` binder domain is half-open, matching Sema's slice bounds: it adds
-# the hypotheses `0 ≤ i` and `i < n` inside the `∀`.
+# Range domains are half-open; negative/zero upper bounds are empty.
 theorem range_is_half_open(n: int):
     ∀ i ∈ 0..n : i < n
 
-
-# Strict positivity and `≥ 1` are the same claim over the integers — `⟺` maps
-# to Lean's `↔`.
+# Integer strict positivity is equivalent to being at least one.
 theorem positive_iff_at_least_one(x: int):
     x > 0 ⟺ x ≥ 1
 
-
-# No parameters and no quantifiers, so the goal is closed and is discharged by
-# `by decide` instead of `by omega`.
+# This closed proposition elaborates with decide rather than omega.
 theorem product_is_exact():
     7 * 6 = 42
 
 
-def instances():
-    """Concrete instances of the claims above, evaluated by Sema itself.
+def instances() -> dict !{}:
+    """Concrete arithmetic coverage and its actual observations, not a universal proof."""
+    mut held = []
+    mut quotients = []
+    mut remainders = []
+    mut ranges = []
+    for pair in [(-5, -4), (-1, 0), (0, 1), (3, 5), (1000000, 1000001), (-1, -1), (5, -5)]:
+        x = pair[0]
+        y = pair[1]
+        held.append(not (x < y) or x + 1 <= y)
+    for n in [-1000001, -8, -7, -1, 0, 1, 7, 8, 1000001]:
+        quotient = n // 2
+        remainder = n % 2
+        quotients.append(quotient)
+        remainders.append(remainder)
+        held.append(2 * quotient + remainder == n)
+    for n in [0, 1, 42, 1000000]:
+        held.append(n >= 0)
+    for n in [-3, 0, 1, 4]:
+        values = [i for i in range(0, n)]
+        ranges.append(values)
+        held.append(all([i >= 0 and i < n for i in values]))
+    for x in [-1000000, -1, 0, 1, 2, 1000000]:
+        held.append((x > 0) == (x >= 1))
+    held.append(7 * 6 == 42)
+    return {"cases": held, "quotients": quotients, "remainders": remainders, "ranges": ranges}
 
-    A theorem is a universal claim about the arithmetic this program uses;
-    these are the same facts at specific values, so the example stays runnable
-    without a Lean toolchain present."""
-    return [
-        3 + 1 <= 5,
-        2 * (7 // 2) + 7 % 2 == 7,
-        all([i < 4 for i in range(0, 4)]),
-        7 * 6 == 42,
-    ]
+
+def hermetic() -> dict !{}:
+    observed = instances()
+    cases = observed["cases"]
+    return {"profile": "hermetic", "claim_groups": 6, "concrete_cases": len(cases),
+            "holding": len([held for held in cases if held]), "kernel_status": "not-invoked", "verified": false,
+            "quotients": observed["quotients"], "remainders": observed["remainders"],
+            "ranges": observed["ranges"]}
 
 
-test "every theorem instance holds at runtime":
-    ensure all(instances()) == true
+def development_source() -> str !{}:
+    """Exact translations in lean/elaborate.rs's existing six-declaration golden."""
+    return "\n".join([
+        "theorem succ_bound (x : Int) (y : Int) : ((x < y) → ((x + 1) ≤ y)) := by omega",
+        "theorem div_mod_reconstructs (n : Int) : (((2 * (n / 2)) + (n % 2)) = n) := by omega",
+        "theorem nat_is_non_negative (n : Nat) : (n ≥ 0) := by omega",
+        "theorem range_is_half_open (n : Int) : (∀ (i : Int), 0 ≤ i → i < n → (i < n)) := by omega",
+        "theorem positive_iff_at_least_one (x : Int) : ((x > 0) ↔ (x ≥ 1)) := by omega",
+        "theorem product_is_exact : (((7 : Int) * (6 : Int)) = (42 : Int)) := by decide",
+    ])
 
 
-def main():
-    ensure result == "6 theorems elaborate; 4 instances hold; status ceiling CheckedUntrusted"
-    holding = len([held for held in instances() if held])
-    summary = f"6 theorems elaborate; {holding} instances hold; status ceiling CheckedUntrusted"
-    print(summary)
-    return summary
+def development() -> dict !{proc.run}:
+    source = development_source()
+    evidence = lean.check(source)
+    ensure evidence.schema == "sema.lean-check/v4"
+    ensure evidence.status == "CheckedUntrusted"
+    ensure evidence.reason == "lean-process-clean-with-untrusted-input-and-provenance"
+    ensure evidence.kernel_checked and evidence.process_exit_clean
+    ensure evidence.version_exit_code == 0 and evidence.check_exit_code == 0
+    ensure evidence.expected_version == "4.10.0"
+    ensure evidence.version != None
+    ensure evidence.version.startswith("Lean (version 4.10.0,")
+    ensure evidence.provenance == "development-path-executable-not-production-trusted"
+    ensure evidence.kernel_path != None and evidence.kernel_sha256 != None
+    ensure len(evidence.kernel_path) > 0 and len(evidence.kernel_sha256) == 64
+    ensure evidence.source_sha256 == crypto.sha256(source)
+    # len counts codepoints; source_bytes counts UTF-8 bytes including Unicode.
+    ensure evidence.source_bytes > len(source)
+    ensure not evidence.accepted and not lean.is_verified(evidence)
+    ensure not evidence.provenance_verified and not evidence.execution_confined
+    ensure not evidence.origin_authenticated and not evidence.certificate_replayed
+    ensure evidence.stdout == "" and evidence.stderr == ""
+    false_source = "theorem always_less (x : Int) : (x < x) := by omega"
+    rejected = lean.check(false_source)
+    ensure rejected.status == "Unknown" and rejected.reason == "lean-rejected-source"
+    ensure rejected.check_exit_code != 0 and not rejected.kernel_checked
+    ensure rejected.source_sha256 == crypto.sha256(false_source)
+    ensure not rejected.accepted and not lean.is_verified(rejected)
+    ensure rejected.kernel_path == evidence.kernel_path
+    ensure rejected.kernel_sha256 == evidence.kernel_sha256
+    return {"profile": "development", "declarations_checked": 6, "evidence": evidence,
+            "verified": lean.is_verified(evidence), "rejected": rejected}
+
+
+test "concrete regression covers every claim group and negative dividends":
+    outcome = hermetic()
+    ensure outcome["profile"] == "hermetic"
+    ensure outcome["claim_groups"] == 6
+    ensure outcome["concrete_cases"] == 31 and outcome["holding"] == 31
+    ensure outcome["quotients"] == [-500001, -4, -4, -1, 0, 0, 3, 4, 500000]
+    ensure outcome["remainders"] == [1, 0, 1, 1, 0, 1, 1, 0, 1]
+    ensure outcome["ranges"] == [[], [], [0], [0, 1, 2, 3]]
+    ensure outcome["kernel_status"] == "not-invoked" and not outcome["verified"]
+
+
+test "default entry returns concrete evidence without claiming a kernel proof":
+    outcome = main()
+    ensure outcome["profile"] == "hermetic"
+    ensure outcome["claim_groups"] == 6
+    ensure outcome["concrete_cases"] == 31
+    ensure outcome["holding"] == 31
+    ensure outcome["kernel_status"] == "not-invoked"
+    ensure outcome["verified"] == false
+    ensure outcome["quotients"] == [-500001, -4, -4, -1, 0, 0, 3, 4, 500000]
+    ensure outcome["remainders"] == [1, 0, 1, 1, 0, 1, 1, 0, 1]
+    ensure outcome["ranges"] == [[], [], [0], [0, 1, 2, 3]]
+
+
+test "development consumer checks all six declarations with real Lean and rejects a false theorem":
+    outcome = development()
+    ensure outcome["profile"] == "development"
+    ensure outcome["declarations_checked"] == 6
+    ensure not outcome["verified"]
+    evidence = outcome["evidence"]
+    ensure evidence.schema == "sema.lean-check/v4"
+    ensure evidence.status == "CheckedUntrusted"
+    ensure evidence.reason == "lean-process-clean-with-untrusted-input-and-provenance"
+    ensure evidence.kernel_checked and evidence.process_exit_clean
+    ensure evidence.version_exit_code == 0 and evidence.check_exit_code == 0
+    ensure evidence.expected_version == "4.10.0"
+    ensure evidence.version != None and evidence.version.startswith("Lean (version 4.10.0,")
+    ensure evidence.provenance == "development-path-executable-not-production-trusted"
+    ensure evidence.kernel_path != None and evidence.kernel_sha256 != None
+    ensure len(evidence.kernel_path) > 0 and len(evidence.kernel_sha256) == 64
+    ensure evidence.source_sha256 == crypto.sha256(development_source())
+    ensure evidence.source_bytes > len(development_source())
+    ensure evidence.stdout == "" and evidence.stderr == ""
+    ensure not evidence.accepted and not lean.is_verified(evidence)
+    ensure not evidence.provenance_verified and not evidence.execution_confined
+    ensure not evidence.origin_authenticated and not evidence.certificate_replayed
+    rejected = outcome["rejected"]
+    ensure rejected.schema == "sema.lean-check/v4"
+    ensure rejected.status == "Unknown" and rejected.reason == "lean-rejected-source"
+    ensure rejected.version_exit_code == 0 and rejected.check_exit_code != 0
+    ensure not rejected.kernel_checked and not rejected.process_exit_clean
+    ensure rejected.source_sha256 == crypto.sha256("theorem always_less (x : Int) : (x < x) := by omega")
+    ensure rejected.kernel_path == evidence.kernel_path
+    ensure rejected.kernel_sha256 == evidence.kernel_sha256
+    ensure not rejected.accepted and not lean.is_verified(rejected)
+    ensure not rejected.provenance_verified and not rejected.execution_confined
+    ensure not rejected.origin_authenticated and not rejected.certificate_replayed
+
+
+def main() -> dict !{proc.run, observe.record}:
+    require LeanCli.profile in ["hermetic", "development"]
+    if LeanCli.profile == "development":
+        checked = development()
+        print(json_encode(checked))
+        return checked
+    concrete = hermetic()
+    print(json_encode(concrete))
+    return concrete

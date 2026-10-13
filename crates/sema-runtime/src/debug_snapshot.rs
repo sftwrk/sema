@@ -365,15 +365,13 @@ pub(crate) fn write_source_snapshot(
     let mut embedded = Vec::new();
     let mut shadowed = Vec::new();
     for (module_id, source) in crate::stdlib::STDLIB {
-        if let Some((_, existing, _)) = complete
+        if complete
             .iter()
-            .find(|(existing_id, _, _)| existing_id == module_id)
+            .any(|(existing_id, _, _)| existing_id == module_id)
         {
-            if existing == source {
-                embedded.push((*module_id).to_string());
-            } else {
-                shadowed.push((*module_id).to_string());
-            }
+            // Caller-supplied source remains a file even when its bytes equal
+            // the embedded source. Only this helper's own injection is stdlib.
+            shadowed.push((*module_id).to_string());
         } else {
             embedded.push((*module_id).to_string());
             complete.push((
@@ -610,8 +608,10 @@ fn validate_stdlib_sets(
                     "source snapshot classifies unknown standard-library module {module:?}"
                 ));
             };
-            let canonical_content = source.source == *canonical_source;
-            if (label == "embedded") != canonical_content {
+            // Embedded origin requires canonical bytes, but canonical bytes do
+            // not establish embedded origin: a file may be an exact source copy.
+            // validate_origins separately requires the origin/catalog agreement.
+            if label == "embedded" && source.source != *canonical_source {
                 return Err(format!(
                     "source snapshot standard-library module {module:?} has the wrong embedded/shadowed classification"
                 ));
@@ -921,7 +921,7 @@ impl AstNodeCollector<'_> {
 
     fn walk_decl(&mut self, declaration: &Decl, parent: &str) -> Result<(), String> {
         match &declaration.kind {
-            DeclKind::Def(definition) | DeclKind::Provide(definition) => {
+            DeclKind::Def(definition) | DeclKind::Provide(definition, _) => {
                 self.walk_fn(definition, parent)?
             }
             DeclKind::Agent(agent) => self.walk_fn(&agent.callable, parent)?,
@@ -1245,7 +1245,6 @@ impl AstNodeCollector<'_> {
                 iterable,
                 init,
                 lambda,
-                by,
                 opts,
                 ..
             } => {
@@ -1254,11 +1253,10 @@ impl AstNodeCollector<'_> {
                     self.walk_expr(init, &node)?;
                 }
                 self.walk_expr(lambda, &node)?;
-                if let Some(by) = by {
-                    self.walk_expr(by, &node)?;
-                }
-                for (_, value) in opts {
-                    self.walk_expr(value, &node)?;
+                for (key, value) in opts {
+                    if key != "on_error" {
+                        self.walk_expr(value, &node)?;
+                    }
                 }
             }
             ExprKind::Comprehension {
@@ -1417,7 +1415,7 @@ fn declaration_identity(kind: &DeclKind) -> (String, String) {
             fallback(suite.kw.as_str().to_string(), "suite"),
             fallback(suite.name.clone(), "suite"),
         ),
-        DeclKind::Provide(definition) => ("provide".into(), definition.name.clone()),
+        DeclKind::Provide(definition, _) => ("provide".into(), definition.name.clone()),
         DeclKind::Equation(equation) => ("equation".into(), equation.name.clone()),
         DeclKind::Theorem(theorem) => ("theorem".into(), theorem.name.clone()),
         DeclKind::Stmt(_) => ("statement".into(), "<module>".into()),
@@ -1925,6 +1923,7 @@ mod tests {
                 span: sema_core::span::Span::dummy(),
                 kind: StmtKind::Pass,
             }),
+            pub_binding: false,
         };
         let module = Module {
             decls: vec![statement; MAX_DECLARATIONS_PER_SOURCE + 1],
@@ -1952,6 +1951,7 @@ mod tests {
                 alias: None,
                 membrane: Membrane::Plain,
             },
+            pub_binding: false,
         };
         let stdlib_declarations = crate::stdlib::STDLIB
             .iter()

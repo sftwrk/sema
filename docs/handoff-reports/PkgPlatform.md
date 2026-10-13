@@ -1,5 +1,11 @@
 # PkgPlatform — package lifecycle + docs-site + VS Code gates (W7)
 
+This is retained historical evidence, not the current documentation-site gate.
+The Pagefind search implementation below has been retired because its browser
+WASM includes a GPL-3.0-only constituent. The MiniSearch replacement requires new
+source-bound asset/license and browser evidence; these old build results do not
+qualify the replacement or approve Pagefind redistribution.
+
 Lane: Toolchain/release engineer. Date: 2026-07-10. Host: macOS 26.1 (Darwin 25.1.0), arm64.
 Toolchain (pinned): cargo 1.92.0 (Homebrew), rustc 1.92.0 (ded5c06cf 2025-12-08), rustdoc 1.92.0, node v25.2.1, npm 11.6.2.
 All cargo commands: `RUSTC=/opt/homebrew/bin/rustc RUSTDOC=/opt/homebrew/bin/rustdoc CARGO_TARGET_DIR=/tmp/sema-target-pkgplatform /opt/homebrew/bin/cargo …` from `sema/`.

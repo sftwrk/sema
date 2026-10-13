@@ -200,7 +200,7 @@ fn invalid_lean_source_rejects_before_governor_and_toolchain_io() {
     let digest = PathBuf::from("a5".repeat(32));
     let toolchain_digest = PathBuf::from("b6".repeat(32));
     let snapshot = "{\"version\":1,\"posture\":\"lean-approval-invalid\",\"policies\":[{\"id\":\"lean-approval-invalid\",\"role\":\"agent\",\"capabilities\":[\"sema.effect.exec\"],\"approvalRequired\":[\"sema.effect.exec\"],\"deniedCommands\":[]}]}";
-    let source = "import lean\n\ndef main() -> any !{proc.run}:\n    result = lean.check(\"axiom impossible : False\")\n    print((result.status, result.reason))\n    return result\n";
+    let source = "import lean\n\ndef main() -> any !{proc.run, observe.record}:\n    result = lean.check(\"axiom impossible : False\")\n    print((result.status, result.reason))\n    return result\n";
     let output = run_with_files_and_env(
         "lean-invalid-before-approval",
         source,
@@ -416,7 +416,7 @@ fn sandbox_denies_proc_spawn_vocabulary() {
 #[test]
 fn sandbox_allows_fs_read() {
     // Positive control: the one granted effect works.
-    let src = "def main() !{fs.read}:\n    print(fs.exists(\"nope.txt\"))\n";
+    let src = "def main() !{fs.read, observe.record}:\n    print(fs.exists(\"nope.txt\"))\n";
     assert_allowed(run("fsread", src, Some("sema-sandbox"), None));
 }
 
@@ -439,7 +439,7 @@ fn agent_net_requires_approval_headless() {
 
 #[test]
 fn agent_allows_fs_write() {
-    let src = "def main() !{fs.write}:\n    fs.write(\"out.txt\", \"x\")\n    print(\"wrote\")\n";
+    let src = "def main() !{fs.write, observe.record}:\n    fs.write(\"out.txt\", \"x\")\n    print(\"wrote\")\n";
     assert_allowed(run("agentfs", src, Some("sema-agent"), None));
 }
 
@@ -453,7 +453,7 @@ fn agent_posture_allows_bounded_agent_spawn() {
 
 #[test]
 fn admin_subprocess_fails_closed_without_production_runner() {
-    let src = "def main() !{proc.run}:\n    print(proc.run(\"echo\", [\"hi\"]))\n";
+    let src = "def main() !{proc.run, observe.record}:\n    print(proc.run(\"echo\", [\"hi\"]))\n";
     assert_denied(
         run("adminproc", src, Some("admin"), None),
         "production-confined",
@@ -533,7 +533,7 @@ fn taint_bubbles_across_helpers_and_blocks_patch_sink() {
 
 #[test]
 fn ungoverned_baseline_runs() {
-    let src = "def main() !{proc.run}:\n    print(proc.run(\"echo\", [\"hi\"]))\n";
+    let src = "def main() !{proc.run, observe.record}:\n    print(proc.run(\"echo\", [\"hi\"]))\n";
     assert_allowed(run("baseline", src, None, None));
 }
 
@@ -546,7 +546,7 @@ fn missing_snapshot_fails_closed() {
     let dir = tmp_project("stale");
     std::fs::write(
         dir.join("src/main.sema"),
-        "def main() !{fs.read}:\n    print(fs.exists(\"x\"))\n",
+        "def main() !{fs.read, observe.record}:\n    print(fs.exists(\"x\"))\n",
     )
     .unwrap();
     let out = Command::new(bin())
@@ -615,7 +615,7 @@ fn protected_path_write_denied() {
     // Control: an ordinary workspace write under the SAME admin posture IS allowed, so the
     // denial above is the protected prefix — not a blanket write ban.
     let benign =
-        "def main() !{fs.write}:\n    fs.write(\"out.txt\", \"x\")\n    print(\"wrote\")\n";
+        "def main() !{fs.write, observe.record}:\n    fs.write(\"out.txt\", \"x\")\n    print(\"wrote\")\n";
     assert_allowed(run("adminwrite", benign, Some("admin"), None));
 }
 
@@ -644,7 +644,7 @@ fn closure_pinning_denied() {
     // §4.2: a lambda created under `with policy(NoRead)` captures that confinement and
     // re-applies it when invoked elsewhere. Under admin — which grants fs.read —
     // the pinned lambda is still denied by the forbid it captured at creation.
-    let pinned = "policy NoRead:\n    forbid cap:\n        fs.read\n\ndef make() -> any:\n    with policy(NoRead):\n        f = lambda x: fs.exists(\"nope.txt\")\n        return f\n\ndef main() !{fs.read}:\n    f = make()\n    print(f(0))\n";
+    let pinned = "policy NoRead:\n    forbid cap:\n        fs.read\n\ndef make() -> any:\n    with policy(NoRead):\n        f = lambda x: fs.exists(\"nope.txt\")\n        return f\n\ndef main() !{fs.read, observe.record}:\n    f = make()\n    print(f(0))\n";
     let out = run("pin", pinned, Some("admin"), None);
     assert!(
         !out.0,
@@ -658,7 +658,7 @@ fn closure_pinning_denied() {
     );
     // Contrast: the SAME lambda body WITHOUT the `with policy(NoRead)` wrapper captures no
     // confinement, so admin runs it — proving pinning is what denies, not fs.read itself.
-    let unpinned = "def make() -> any:\n    f = lambda x: fs.exists(\"nope.txt\")\n    return f\n\ndef main() !{fs.read}:\n    f = make()\n    print(f(0))\n";
+    let unpinned = "def make() -> any:\n    f = lambda x: fs.exists(\"nope.txt\")\n    return f\n\ndef main() !{fs.read, observe.record}:\n    f = make()\n    print(f(0))\n";
     assert_allowed(run("nopin", unpinned, Some("admin"), None));
 }
 

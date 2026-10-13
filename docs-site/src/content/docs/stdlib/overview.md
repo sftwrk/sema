@@ -19,6 +19,8 @@ Each module lives in `crates/sema-runtime/assets/stdlib/sema/<module>.sema` and 
 compiler** (injected via `crates/sema-runtime/src/stdlib.rs`). There is nothing
 to install. Any project can bring a module in with an explicit import:
 
+**Import fragment — these are public imports, composed with the real `stdlib-imports` context fixture; this block alone has no entry point.**
+
 ```sema
 from std.belief import Belief, prior
 from std.cache import memoize
@@ -47,11 +49,11 @@ your version wins.
 Each module replaces code that AI applications otherwise hand-roll again and
 again — a bespoke confidence tracker, a pickle-path cache, regex repair of
 freeform model markdown, a 300-line while loop, `(result, usage)` tuple
-threading, citation-id bookkeeping. Standardizing these as small, verified,
+threading, citation-id bookkeeping. Standardizing these as small, inspectable,
 readable Sema components makes the neurosymbolic parts of a program legible and
 reusable instead of copy-pasted.
 
-## The seven modules
+## 22 embedded modules, seven narrative guides
 
 | Module | What it gives you | Narrative | Generated API |
 |---|---|---|---|
@@ -65,15 +67,25 @@ reusable instead of copy-pasted.
 
 ## Narrative pages vs. the API reference
 
-Every module has two pages. The **narrative page** (this section, `/stdlib/…`)
-motivates the module, shows the key types and functions with usage, and gives you
-the import line. The **generated API reference** (`/reference/stdlib-api/…`) is
-emitted by `sema doc` directly from the `.sema` source — it is the exact,
-never-drifting signature list (params, return types, effect rows, struct fields).
-Read the narrative to learn the module; consult the API for the precise surface.
+The seven modules in the table have narrative guides. The embedded inventory is
+**22 native Sema modules**: `adaptive_dynamics`, `agent_loop`, `agents`, `algebra`,
+`belief`, `binary`, `cache`, `circuits`, `collections`, `completion`, `crypto`,
+`document`, `epistemic`, `files`, `inference`, `json`, `provenance`, `toml`, `units`,
+`usage`, `web`, and `world_model`. These are Sema source modules, not a count of
+native Rust namespaces such as `physics` or `tensor`.
 
-:::tip[Everything here is verified]
-Every `std` module is imported, compiled, and run — the `examples/neurosymbolic-port/*`
-programs drive the stdlib and are proven equivalent to the reference Python
-implementations these modules replace.
+Narrative pages motivate selected APIs. Generated API pages are emitted by
+`sema doc` from the embedded sources and cover all 22 modules in a complete site
+generation. Consult the generated page for signatures and effect rows, and the
+source for visibility: a reflected private helper is not a public import. A
+generated page is a source snapshot, not an independent guarantee against drift.
+
+:::note[Evidence has a boundary]
+`examples/neurosymbolic-port/` contains ten port patterns. The harness
+`crates/sema-runtime/tests/equiv_neurosymbolic.rs` compares deterministic outputs
+against committed Python-reference goldens (numeric fields within `1e-6`, other
+fields exactly) and has separate behavioral checks for embedding deduplication
+and metering. This is bounded fixture evidence, not proof for every input, all
+22 modules, live model behavior, or scientific validity. No fresh execution result
+is asserted by this inventory.
 :::

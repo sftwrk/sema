@@ -1,0 +1,14 @@
+[
+  {
+    "id": "identity-cross",
+    "source": "investigator",
+    "subject": {
+      "study_id": "SYNTH-STUDY-B",
+      "subject_id": "PSEUDO-001",
+      "site_id": "SITE-Y"
+    },
+    "received_epoch_s": 1700000400,
+    "narrative": "{\"fixture\":\"synthetic-v1\",\"term\":\"rash\",\"seriousness\":\"serious\",\"expectedness\":\"insufficient_evidence\",\"onset_epoch_s\":1700000200,\"summary\":\"Patient name: SYNTHETIC PERSON; reported rash after dose; causality undetermined.\"}",
+    "attachments": []
+  }
+]

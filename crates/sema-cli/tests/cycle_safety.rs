@@ -47,7 +47,7 @@ fn direct_and_indirect_cycles_fail_with_typed_errors() {
 
 #[test]
 fn shared_acyclic_subgraphs_remain_valid() {
-    let source = "def main() -> None !{}:\n    child = [1]\n    mut xs = []\n    xs.append(child)\n    xs.append(child)\n    if len(xs) == 2:\n        print(\"shared-dag-ok\")\n";
+    let source = "def main() -> None !{observe.record}:\n    child = [1]\n    mut xs = []\n    xs.append(child)\n    xs.append(child)\n    if len(xs) == 2:\n        print(\"shared-dag-ok\")\n";
     let (success, output) = run(source);
     assert!(success, "shared DAG was rejected: {output}");
     assert!(

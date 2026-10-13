@@ -26,7 +26,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use sema_core::ast::{DeclKind, FnDef, Module, Stmt, StmtKind, SuiteKind, TypeKind};
+use sema_core::ast::{AssignTarget, DeclKind, FnDef, Module, Stmt, StmtKind, SuiteKind, TypeKind};
+use sema_core::span::Span;
 
 /// Module id -> the module ids it imports. Membrane imports (`native`/`ported`)
 /// are excluded by the builders: they leave the Sema package graph.
@@ -44,6 +45,44 @@ pub(crate) struct ModuleSurface {
     pub declared: BTreeSet<String>,
     /// The subset other modules may import.
     pub public: BTreeSet<String>,
+    /// Module-level name bindings (`NAME = expr`, `pub NAME = expr`): their
+    /// values exist only once the module's top level has run, so importers
+    /// bind them after it (loader pass 3).
+    pub bindings: BTreeSet<String>,
+    /// Top-level names both declared (a `def`, type, import, …) and bound by
+    /// a module-level assignment: the assignment would silently replace the
+    /// declaration at load, so `sema check` and the loader both reject it.
+    pub collisions: Vec<NameCollision>,
+    /// Only undeclared, concrete Runtime functions from an actually embedded provider.
+    pub native: BTreeMap<String, &'static crate::native_registry::NativeSignature>,
+}
+
+/// A top-level name a declaration and a module-level assignment both bind.
+#[derive(Debug)]
+pub(crate) struct NameCollision {
+    pub name: String,
+    /// The declaration (or import) of the name.
+    pub declaration: Span,
+    /// The module-level assignment.
+    pub binding: Span,
+}
+
+impl NameCollision {
+    /// The one wording, given the declaration's line.
+    pub fn message(&self, declaration_line: u32) -> String {
+        format!(
+            "`{}` is already declared on line {declaration_line}; a module-level binding cannot reuse a declared name — rename one of them",
+            self.name
+        )
+    }
+
+    /// The load-time wording (the loader has no source lines).
+    pub fn load_error(&self, module: &str) -> String {
+        format!(
+            "DefinitionError: module `{module}`: `{}` is both declared and bound by a module-level assignment; a module-level binding cannot reuse a declared name — rename one of them",
+            self.name
+        )
+    }
 }
 
 impl ModuleSurface {
@@ -81,7 +120,13 @@ pub(crate) fn stdlib_stem(path: &[String]) -> Option<&str> {
 /// which is what makes `pub from finops.domain import Money` re-export `Money`.
 pub(crate) fn surface(module: &Module) -> ModuleSurface {
     let mut out = ModuleSurface::default();
+    // Where each name is first declared / first bound, for collisions.
+    let mut declared_at: BTreeMap<String, Span> = BTreeMap::new();
+    let mut bound_at: BTreeMap<String, Span> = BTreeMap::new();
     for decl in &module.decls {
+        // This declaration's names collect alone, then join the rest.
+        let earlier = std::mem::take(&mut out.declared);
+        let mut is_binding = false;
         match &decl.kind {
             DeclKind::Import {
                 pub_,
@@ -103,7 +148,7 @@ pub(crate) fn surface(module: &Module) -> ModuleSurface {
                     }
                 }
             },
-            DeclKind::Def(def) | DeclKind::Provide(def) => out.add(&def.name, def.pub_),
+            DeclKind::Def(def) | DeclKind::Provide(def, _) => out.add(&def.name, def.pub_),
             DeclKind::Agent(agent) => out.add(&agent.callable.name, agent.callable.pub_),
             DeclKind::Circuit(circuit) => out.add(&circuit.callable.name, circuit.callable.pub_),
             DeclKind::Struct(decl) => out.add(&decl.name, decl.pub_),
@@ -124,13 +169,57 @@ pub(crate) fn surface(module: &Module) -> ModuleSurface {
                     }
                 }
             }
+            DeclKind::Stmt(Stmt {
+                kind:
+                    StmtKind::Assign {
+                        target: AssignTarget::Name(name),
+                        ..
+                    },
+                span,
+            }) => {
+                out.add(name, decl.pub_binding);
+                out.bindings.insert(name.clone());
+                bound_at.entry(name.clone()).or_insert(*span);
+                is_binding = true;
+            }
             // `operator` and `theorem` bind no importable name (see the module
             // docs), and `impl` blocks, `assure`, `policy attach`, `test`, and
             // bare statements declare no top-level name at all.
             _ => {}
         }
+        let added = std::mem::replace(&mut out.declared, earlier);
+        for name in added {
+            if !is_binding {
+                declared_at.entry(name.clone()).or_insert(decl.span);
+            }
+            out.declared.insert(name);
+        }
     }
+    out.collisions = bound_at
+        .into_iter()
+        .filter_map(|(name, binding)| {
+            let declaration = *declared_at.get(&name)?;
+            Some(NameCollision {
+                name,
+                declaration,
+                binding,
+            })
+        })
+        .collect();
     out
+}
+
+/// Combine an admitted embedded module with its implemented native exports.
+/// Callers must establish embedded origin; a matching module name is not evidence.
+pub(crate) fn embedded_surface(stem: &str, module: &Module) -> ModuleSurface {
+    let mut exports = surface(module);
+    for row in crate::native_registry::runtime_namespace_functions(stem) {
+        if !exports.declared.contains(row.name) {
+            exports.native.insert(row.name.to_string(), row);
+            exports.add(row.name, true);
+        }
+    }
+    exports
 }
 
 /// One callable and whether it is reachable from outside the module.
@@ -156,7 +245,7 @@ pub(crate) fn callables(module: &Module) -> Vec<Callable<'_>> {
                 out.push((&**def, exported(&def.name)));
                 nested_callables(&def.body, &mut out);
             }
-            DeclKind::Provide(def) => nested_callables(&def.body, &mut out),
+            DeclKind::Provide(def, _) => nested_callables(&def.body, &mut out),
             DeclKind::Agent(agent) => {
                 out.push((&agent.callable, exported(&agent.callable.name)));
                 nested_callables(&agent.callable.body, &mut out);

@@ -734,6 +734,7 @@ impl Interp {
                     name: model.name.clone(),
                     id: model.id.clone(),
                     role: model.role.clone(),
+                    identity: model.identity.clone(),
                     config: RefCell::new(Some(Value::Dict(Rc::new(RefCell::new(cfg))))),
                 };
                 Ok(Value::Model(Rc::new(new)))

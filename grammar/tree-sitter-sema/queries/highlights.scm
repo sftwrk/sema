@@ -29,6 +29,9 @@
 
 (number) @number
 
+; Quantity literals (`250ms`, `1.5s`, §5.55) are numbers carrying a unit.
+(quantity) @number
+
 (true) @constant.builtin
 (false) @constant.builtin
 
@@ -82,6 +85,11 @@
 (keyword_argument
   name: (identifier) @variable.parameter)
 
+; Clause keys: the budget vocabulary (§5.54) and supervise restart/heal knobs.
+(budget_key) @variable.parameter
+(restart_key) @variable.parameter
+(heal_key) @variable.parameter
+
 (parameter
   name: (identifier) @variable.parameter)
 
@@ -111,6 +119,9 @@
 (generic_type
   name: (dotted_name (identifier) @type))
 
+; Unit expressions in `Quantity[m^2/s]` (§5.55) are part of the type.
+(unit_expression) @type
+
 (struct_definition
   name: (identifier) @type)
 
@@ -130,9 +141,6 @@
   name: (identifier) @type)
 
 (collector_definition
-  name: (identifier) @type)
-
-(worker_definition
   name: (identifier) @type)
 
 (args_definition
@@ -172,7 +180,7 @@
 ] @keyword.operator
 
 [
-  "model" "agent" "circuit" "policy" "monitor" "worker" "sem" "assure" "template" "bridge"
+  "model" "agent" "circuit" "policy" "monitor" "sem" "assure" "template" "bridge"
   "event" "subscriber" "supervise" "test" "service" "protocol" "collector"
   "container" "component" "provide" "context" "args" "config" "native"
   "ported" "pub" "scope" "emit" "expect" "except" "text" "role" "breakpoint"
@@ -180,24 +188,22 @@
 ] @keyword
 
 [
-  "require" "ensure" "invariant" "check" "budget" "repair" "use" "symbol" "law"
-  "differential" "against" "by" "where" "coerce" "solve" "var" "constraint"
+  "require" "ensure" "invariant" "check" "budget" "use" "symbol" "law"
+  "by" "where" "coerce" "solve" "var" "constraint"
 ] @keyword
 
 [
-  "allow" "forbid" "cap" "examples" "example" "deny" "justification"
+  "allow" "forbid" "cap" "examples" "deny" "justification"
 ] @keyword
 
 [
-  "restart" "fallback" "heal" "rollout" "capture" "baseline" "on" "handle"
-  "queue" "key" "state" "slot" "transition" "replace" "append" "drop"
-  "retention"
+  "restart" "fallback" "heal" "rollout" "capture" "on" "handle"
+  "state" "slot" "transition" "replace" "retention"
 ] @keyword
 
 [
-  "lane" "workers" "batch" "merge" "on_error" "export" "strict" "mode"
-  "source" "prefix" "env" "cli" "lifetime" "named" "bind" "expose" "deps"
-  "link" "checksum" "timeout_ms" "begin" "end" "at" "infix" "precedence"
+  "on_error" "export" "mode" "source" "prefix" "env" "cli" "lifetime" "named"
+  "bind" "expose" "deps" "link" "checksum" "timeout" "begin" "end" "at"
 ] @keyword
 
 [
@@ -206,10 +212,12 @@
 ] @keyword
 
 [
-  "bronze" "silver" "gold" "yaml" "json" "toml" "series" "histogram" "stack"
-  "set" "counts" "bag" "last" "auto" "fail_fast" "collect" "skip" "transient"
-  "singleton" "scoped" "additive" "multiplicative" "comparison" "logical"
+  "bronze" "silver" "gold" "yaml" "json" "toml" "ring" "local" "fail_fast"
+  "collect" "skip" "conformal_martingale" "alpha" "drifted" "undecided"
 ] @constant.builtin
+
+(collector_mode) @constant.builtin
+(lifetime) @constant.builtin
 
 (wildcard_pattern) @constant.builtin
 
@@ -220,6 +228,7 @@
 [
   "+" "-" "*" "/" "%" "//" "==" "!=" "<" "<=" ">" ">=" "~=" "|>" "=>" "->"
   "=" "|" "!" "?" "&" "^" "<<" ">>"
+  "+=" "-=" "*=" "/=" "//=" "%="
 ] @operator
 
 ; Semantic sigil family (§5.30).

@@ -1,9 +1,2 @@
-[[IgnoredVulns]]
-id = "RUSTSEC-2024-0436"
-ignoreUntil = 2026-10-11
-reason = "paste is an unmaintained build-time proc-macro dependency reached through Candle/GEMM and tokenizers, not a vulnerability; Candle 0.11.0 has no patched upstream route as of 2026-07-11. Security owner must revisit by 2026-10-11."
-
-[[IgnoredVulns]]
-id = "PYSEC-2026-3447"
-ignoreUntil = 2026-08-16
-reason = "setuptools 81.0.0 remains constrained below 82 by torch 2.12.1 in non-bundled oracle and optional-model environments; the advisory requires local user interaction and affects Unicode normalization of sdist exclusions, while Sema release assembly admits only reviewed source and exact artifact allowlists. Upgrade when torch permits setuptools 83 or newer. Security owner must revisit by 2026-08-16."
+# No advisory exceptions: affected dependencies must be removed.
+IgnoredVulns = []

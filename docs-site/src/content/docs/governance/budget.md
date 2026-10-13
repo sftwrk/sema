@@ -1,6 +1,6 @@
 ---
 title: Budgets & Metering
-description: Ambient usage metering and hard spend caps in Sema — with meter as u, with budget(tokens=, calls=), and the scheduler that batches and distributes model calls.
+description: Ambient usage metering and hard spend caps in Sema — with meter as u, with budget(model_calls=, tokens=), the one budget vocabulary shared by agents, circuits, and simulate, and the scheduler that batches and distributes model calls.
 ---
 
 Model spend in Sema is **ambient, not threaded.** You do not return a `(result,
@@ -22,12 +22,19 @@ frames.
 
 ## Metering: `with meter as u:`
 
-`with meter as u:` accumulates every model call's usage within the block into `u`:
+`with meter as u:` accumulates every model call's usage within the block into `u`,
+which is read inside the block (the name is scoped to it):
+
+**Complete executable project — [`governance-budget-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
 
 ```sema
-with meter as u:
-    answer = write_report(facts)          # returns the value only
-log.info("run", tokens=u.total_tokens, cost=u.cost, calls=u.total_calls)
+def main() -> None !{model.invoke, observe.record}:
+    facts = "Solar capacity grew while costs fell."
+    with meter as u:
+        answer = generate(facts, 64)
+        ensure len(answer) > 0
+        ensure u.total_calls == 1
+        print(u.total_calls)
 ```
 
 The meter exposes:
@@ -39,13 +46,19 @@ The meter exposes:
 The verified `research-agent` example reads exactly these fields at the end of a
 synthesis step, with no tuple threading anywhere in the call chain:
 
+**Complete executable project — [`governance-budget-2`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
+
 ```sema
-mut calls = 0
-mut cost = 0.0
-with meter as u:
-    _synthesis = generate("Summarize renewable energy findings", 64)
-    calls = u.total_calls
-    cost = u.cost
+def main() -> None !{model.invoke, observe.record}:
+    mut calls = 0
+    mut cost = 0.0
+    with meter as u:
+        _synthesis = generate("Summarize renewable energy findings", 64)
+        calls = u.total_calls
+        cost = u.cost
+    ensure calls == 1
+    ensure cost >= 0.0
+    print(calls)
 ```
 
 :::note[Meter vs the `std.usage` struct]
@@ -59,33 +72,87 @@ across runs. They share the same accounting model; the meter is the ergonomic de
 ## Budgets: `with budget(...)` — a hard cap
 
 A budget is a meter with a ceiling. A model call that would push spend *past* the cap
-raises `BudgetExceeded` rather than silently overspending:
+raises `BudgetExceeded{dimension, limit, spent}` **before** the call is made (pre-flight),
+blamed on the call site, rather than silently overspending:
+
+**Complete executable project — [`governance-budget-3`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
 
 ```sema
-with budget(calls=200, tokens=1_000_000) as b:
-    research = deep_search(query)          # BudgetExceeded if it overspends
+def main() -> None !{model.invoke, observe.record}:
+    with budget(model_calls=1, tokens=1024) as b:
+        summary = generate("Summarize renewable energy findings", 64)
+        ensure len(summary) > 0
+        ensure b.total_calls == 1
+        print(b.total_calls)
 ```
 
 Because `BudgetExceeded` is an ordinary [typed failure](/language/error-handling/),
 you catch and degrade rather than crash:
 
+**Complete executable project — [`governance-budget-4`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
+
 ```sema
-expect summary = deep_search(query):
-    return summary
-except BudgetExceeded as e:
-    return partial_summary_so_far()
+def summarize(query: str) -> str !{model.invoke}:
+    with budget(model_calls=0):
+        expect summary = generate(query, 64):
+            return summary
+        except BudgetExceeded:
+            return "No summary: model-call budget exhausted."
+
+def main() -> None !{model.invoke, observe.record}:
+    summary = summarize("Renewable capacity grew.")
+    ensure summary == "No summary: model-call budget exhausted."
+    print(summary)
 ```
 
 `b` exposes the same fields as a meter (`b.total_tokens`, `b.cost`, `b.total_calls`),
 so you can report *and* cap in one scope. Budgets and meters nest freely; an inner
-budget bounds a sub-computation while an outer meter still sees the whole thing.
+budget bounds a sub-computation while an outer meter still sees the whole thing. A
+nested cap is effectively `min(child, parent remaining)` — an inner scope can never
+spend more than what its enclosing budget has left.
+
+## One budget vocabulary
+
+`with budget(...)`, the `budget` clause on `agent` / `circuit` / `simulate def`, and the
+`std.agents` `Budget` record all use the same keys (normative table:
+[LANGUAGE §5.54 Budgets](/reference/language-spec/05-construct-catalog/#554-native-agents-and-durable-circuits)):
+
+| key | counts | value |
+|---|---|---|
+| `model_calls` | model invocations | non-negative int constant expression |
+| `tokens` | prompt + completion tokens | non-negative int constant expression |
+| `agent_calls` | agent invocations that execute (memo hits are free) | non-negative int constant expression |
+| `spawn_depth` | spawn nesting; the declaring construct is depth 0 | non-negative int constant expression |
+| `time` | wall clock | a duration literal such as `90s` or `250ms` — not a string |
+
+**Non-runnable sketch.** Signature sketch, not runnable: the ellipsis omits the circuit body. The complete researcher/writer project in the native-agent guide demonstrates the same budget keys.
+
+```text
+circuit synthesize(questions: list[str]) -> str !{model.invoke}:
+    budget agent_calls=8, model_calls=16, tokens=8000
+    ...
+```
+
+- **Absent key = uncapped.** There are no hidden defaults; write the caps you mean.
+- The `budget` clause is a top-level line of an `agent`, `circuit`, or `simulate
+  def` (or `def … by model`) only; in a plain `def`, nested in a block, or inside a
+  `policy` it is a `sema check` error. Heal caps are spelled `heal attempts=N`, not
+  `heal budget=`.
+- `simulate def` budgets take only `model_calls`, `tokens`, and `time`.
+- One `budget` line per construct; duplicate or unknown keys are errors. Values are
+  literals, module-level immutable constants, or `+ - * // % **` over them.
+- At `assure silver` and above, an agent must declare `model_calls`; an agent or
+  circuit that (transitively) invokes agents must declare `agent_calls`; one that
+  spawns must declare `spawn_depth`; a circuit whose row has `model.invoke` must
+  declare `model_calls`. A key is never required for a dimension the construct cannot
+  consume — and caps it cannot consume are dead weight, so leave them out.
+- These five keys are the only spellings; `sema check` rejects any other key (such as
+  a legacy agent-count or call-count name, or a quoted duration) with a fix-it.
 
 :::tip
-A `budget` scope caps *ambient runtime spend*. A [policy](/governance/policy/) can
-also carry a `budget <dimension> <= <literal>` rule that bounds a resource dimension
-per policy scope as a *governance* obligation — exceeding it is a typed denial. Use
-the `with budget(...)` scope for "stop this run before it costs too much"; use the
-policy budget rule for "this capability is bounded no matter who calls it."
+Budgets are not policy rules: a `policy` has no `budget` vocabulary. Use the
+callable `budget` clause to bound one generative site or agent/circuit, and the
+`with budget(...)` scope for "stop this run before it costs too much".
 :::
 
 ## Automatic scheduling, batching, and distribution
@@ -99,6 +166,8 @@ remote API endpoints.
 
 Configuration is optional and lives in `sema.toml`; the default is a single local
 instance:
+
+**Foreign/configuration example — not standalone Sema.** TOML configuration fragment, not executable Sema; merge into the named project configuration.
 
 ```toml
 # sema.toml — all optional
@@ -134,8 +203,8 @@ time=…` descriptor clause, which bounds a single generative site, whereas
 
 ## Failure modes
 
-- **A budget scope overspends** → `BudgetExceeded` at the call that crosses the cap;
-  no silent overrun.
+- **A budget scope would overspend** → `BudgetExceeded{dimension, limit, spent}` raised
+  before the model call, agent call, or spawn that would cross the cap; no silent overrun.
 - **A remote endpoint is unreachable** → a labelled degraded result in the batch, not
   a crashed batch.
 - **Pricing not configured** → cost fields report from the available data; configure
@@ -153,7 +222,5 @@ time=…` descriptor clause, which bounds a single generative site, whereas
 - [std.usage](/stdlib/usage/) — the explicit `Usage` struct and `estimate_cost`.
 - [Simulate](/neurosymbolic/simulate/) — per-site `budget tokens=…, time=…` on a
   generative function.
-- [Policies](/governance/policy/) — `budget <dimension> <= <literal>` as a governance
-  obligation.
 - [Effects & Capabilities](/governance/effects/) — `model.invoke` / `model.embed` and
   the handler stack.

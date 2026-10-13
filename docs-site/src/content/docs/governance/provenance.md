@@ -18,6 +18,8 @@ mapping utility) — see the cross-links at the end for those.
 
 Trust labels form a three-point lattice, ordered from least to most trusted:
 
+**Non-runnable sketch.** Non-runnable diagram or explanatory notation.
+
 ```
 untrusted  <  validated  <  trusted
 ```
@@ -95,7 +97,9 @@ read, so it is born `untrusted`. Any `simulate` summary derived from it is `untr
 too (meet of `untrusted` input and `untrusted` model output). If an attacker embeds
 `"; rm -rf /"` in the report hoping to reach a shell:
 
-```sema
+**Non-runnable sketch.** Trust-flow sketch, not runnable: path and summarize are application inputs; the commented exec sink illustrates a denied flow, not an exercised diagnostic fixture.
+
+```text
 report = fs.read_text(path)              # untrusted (file read)
 summary = summarize(report)              # untrusted (simulate output over untrusted input)
 # code.exec(summary)                     # COMPILE ERROR / policy denial: untrusted -> code.exec
@@ -104,7 +108,9 @@ summary = summarize(report)              # untrusted (simulate output over untru
 The verified `crisis-logistics` policies encode this at the capability layer too — its
 `examples:` explicitly assert that executing a report body is denied:
 
-```sema
+**Non-runnable sketch.** Policy-example clause sketch, not runnable alone: Report is a domain type and examples belongs inside a real policy declaration.
+
+```text
 examples:
     deny:
         code.exec(Report.body)
@@ -117,9 +123,9 @@ enforced by *construction*, not by review.
 
 ## Interaction with policies and events
 
-- **Policies can refine on the label.** A policy `where label(data)` rule restricts a
-  grant by the trust label of the flowing data — for example, admit a sink only for
-  `trusted` inputs.
+- **Policies do not refine on the label.** A policy has no `where` predicates
+  (`sema check` rejects them); it confines effect instances, and trust labels are
+  enforced by the type-level sink rules above.
 - **Emitting endorses nothing.** An [event](/governance/events/) payload's label is
   the meet of its fields at emission and travels with delivery: an `untrusted`
   `simulate` output emitted as an event is still `untrusted` in every handler.
@@ -161,15 +167,15 @@ For the module, see:
 - Trust labels are inferred from source constructs and propagated by the type system;
   sink checks are enforced at compile time.
 - `endorse` and `human.approve` are journaled, so every upward move is auditable.
-- Policies with `where label(data)` refinements make label-conditioned grants explicit
-  and analyzable.
+- Policy `allow`/`forbid` capability clauses constrain execution authority.
+  Label-conditioned `where` predicates are not supported policy syntax.
 
 ## See also
 
 - [Effects & Capabilities](/governance/effects/) — `human.approve` and the sink
   effects.
-- [Policies](/governance/policy/) — `where label(data)` and the capability half of
-  information-flow control.
+- [Policies](/governance/policy/) — supported capability grants and denials,
+  composed with runtime trust checks.
 - [Verification](/neurosymbolic/verification/) — sound vs statistical verifiers and
   the guarantee lattice.
 - [std.provenance](/stdlib/provenance/) / [stdlib API](/reference/stdlib-api/provenance/)

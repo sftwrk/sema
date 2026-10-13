@@ -62,8 +62,8 @@ evidence.
 |---|---|---|
 | Parser/runtime/toolchain | Rust reference parser, tree-walker, opt-in VM, LSP, tree-sitter, VS Code, `check`/`run`/`assure` | **Partial** — status/spec/tooling drift exists |
 | Conformance ledger | Schema-v1 `impl/conformance.json` maps 59 feature families across lexer/parser/AST/runtime/checker/grammar/tree-sitter/TextMate/LSP/tests/release evidence; the fail-closed validator and 11 focused negative/positive tests pass | **Truth baseline** — 2 rows are implemented/shipping and 57 are partial; every family has a bounded executable profile, while catalog growth is review-enforced and every incomplete row remains a release blocker |
-| Scientific operation matrix | Schema-v1 `impl/scientific-conformance.json` expands 483 canonical required operations and 530 total operation rows into 718 public-spelling rows across 33 families and all 15 required domains; the fail-closed validator and 29 adversarial tests pass. Shipping benchmark/platform anchors require exact bounded `sema.scientific-machine-evidence/v2` artifacts bound to operation, source/tree/commit/protocol/test, replayed raw report, package archive, and exact runner/target/binary identities | **Target baseline only** — 381 rows are partial, 337 are planned, and zero are shipping. Established rounding, dense-real SVD solvers, sparse/complex linear algebra, number theory, statistics/distributions, bounded optimization, differential equations, geometry/manifold, simplicial topology, discrete mathematics, finite category/STLC, simply typed lambda calculus, SI units, pure finite table constraints, and bounded QF_LIA/QF_LRA decisions retain focused runtime/static and pinned external evidence where named; none has complete operation-exclusive benchmark and multi-platform qualification. The native macOS-arm64 qualifying shard and packaged-binary evidence tooling are green locally; hosted macOS/Linux/Windows shards, exact final-v2 evidence, Linux/Windows benchmark shards, and a green enclosing runtime performance suite remain open. |
-| Documentation site | Astro 7 + Starlight 0.41 migration, new sidebar schema, `npm audit` 0, native-arm64 build and Pagefind green | **Current dependency slice green** — this closes the known high-severity docs dependency finding, not the full package/install/upgrade/rollback or multi-platform gate |
+| Scientific operation matrix | Schema-v1 `impl/scientific-conformance.json` expands 483 canonical required operations and 530 total operation rows into 718 public-spelling rows across 33 families and all 15 required domains; the fail-closed validator and 29 adversarial tests pass. Shipping benchmark/platform anchors require exact bounded `sema.scientific-machine-evidence/v3` artifacts bound to operation, source/tree/commit/protocol/test, replayed raw report, package archive, and exact native platform/target/binary identities and observed executor provenance | **Target baseline only** — 381 rows are partial, 337 are planned, and zero are shipping. Established rounding, dense-real SVD solvers, sparse/complex linear algebra, number theory, statistics/distributions, bounded optimization, differential equations, geometry/manifold, simplicial topology, discrete mathematics, finite category/STLC, simply typed lambda calculus, SI units, pure finite table constraints, and bounded QF_LIA/QF_LRA decisions retain focused runtime/static and pinned external evidence where named; none has complete operation-exclusive benchmark and multi-platform qualification. The native macOS-arm64 qualifying shard and packaged-binary evidence tooling are green locally; hosted macOS/Linux/Windows shards, exact final-v2 evidence, Linux/Windows benchmark shards, and a green enclosing runtime performance suite remain open. |
+| Documentation site | Astro 7 + Starlight, source-bound MiniSearch 7.2.0 replacement for the retired Pagefind browser implementation | **Requalification required** — historical Pagefind build success is not current license or browser evidence. Require current source/index/asset hashes, full MiniSearch notice, no emitted Pagefind/WASM payload and actual keyboard/mobile/theme search checks; package/install/platform gates remain separate |
 | Release/package lifecycle | The package-manager lifecycle passes 9/9, including hash-locked exact PyPI state, native add/upgrade/remove/rollback, and rejection of `.sema`/`.sema/packages` symlink-root escapes. The three proprietary candidates (`sema-lang`, `sema-lang-sdk`, `sema-lang-native`) pass local sdist safe-extraction/rebuild parity and isolated-install smoke tests on macOS arm64 with CPython 3.12.12; the native extension is CPython-3.12-only and GIL-bound. The Unix source installer passes atomic install/replace/rollback/recovery fault injection; the packaged validator passes 4/4 process-tree tests and a real strict-run/sealed-replay smoke. Windows PowerShell 5.1/7 lifecycle and validator jobs are wired on `windows-2025` but unexecuted | **Release blocker** — none of the three PyPI names is reserved or published; owner reservation, Trusted Publisher, publish/fetch-by-digest, hosted CI/tag release, signing/notarization/Authenticode, hosted PowerShell, Linux/Windows, and Intel-macOS lifecycle evidence remain missing. GitHub attestations are unavailable for this private personal repository |
 | Ordinary arithmetic | Public `int`/`Int`/`ZZ` uses an `i64` fast path with bounded arbitrary-precision promotion; exact arithmetic, signed `//`/`%`, `divmod`, shifts/bitwise/powers, exact mixed comparison/hash, exact-ratio true division, equation BigInt/exact-decimal/QQ paths, 50,000 Python differential cases, and 100k-key identity evidence are green | **Bounded W2 contract green** — broader scientific-domain operations and fixed-width type identities remain separate W3-W4 work |
 | Equation engine | Exact/approx symbolic values, iterative `Approx`, scientific unary + forward AD/JVP, bounded rounding/CAS/calculus/RK45/statistics/Normal kernels, dense real/complex linear algebra, and first-class CSR construction/product/transpose/LU/solve/least-squares/dominant-eigen operations | **Partial** — focused tree/VM and pinned external gates cover the established kernels; reverse/complex AD, distributions/inference, wider ODE/CAS/linalg, operation-exclusive benchmarks, and platforms remain open |
@@ -108,8 +108,10 @@ fifth v2 matrix is retained `FAIL` at 4/5 fixed gates and 12/14 budgets; active
 v3 is integrated but has no qualifying matrix because its first controlled-host
 preflight was `INVALID`. The final-source modular scientific shard passes 7/7
 harness tests; its exact non-self-referential identities live in the retained
-result and raw report rather than being copied into source documentation. Hosted
-three-platform final-v2 evidence is still absent.
+result and raw report rather than being copied into source documentation. Current
+three-platform final-v3 evidence is still required; historical v2 results are not
+migrated into new qualification evidence, and hosted success is not a prerequisite
+when all equivalent native gates pass locally.
 
 Known contradictions are release blockers, not documentation polish:
 
@@ -310,12 +312,15 @@ Known contradictions are release blockers, not documentation polish:
   fails closed when the platform has no supported launcher; ungoverned
   development mode retains a journaled best-effort escape hatch. Unsupported
   platforms and the unisolated development path remain release stop-ships.
-- **Documentation security slice:** the site moved from Astro 5 to 7 and
-  Starlight 0.36 to 0.41 to remove the high-severity dependency finding. The
-  sidebar was migrated to the new schema; `npm audit` reports zero findings,
-  and the native-arm64 production build including Pagefind is green. This is
-  current docs-site evidence, not the full supported-platform/package-lifecycle
-  release gate.
+- **Documentation security slice:** the earlier Astro/Starlight migration and
+  Pagefind build report are historical, not current release approval. Pagefind
+  1.5.2's browser WASM includes a GPL-3.0-only constituent; the public search is
+  replaced by MiniSearch 7.2.0 with its complete MIT notice. Starlight still
+  installs/imports Pagefind privately, but `pagefind: false` disables its build
+  hook and the custom Search replaces its default UI loader. The actual final
+  public output must pass source/index/asset mapping and browser acceptance
+  before the replacement is qualified. No date-only renewal or package-wide
+  blanket MIT claim substitutes for that evidence.
 - **Native verification checkpoint:** the final-source full locked/offline Rust
   workspace/all-target suite passed with `/opt/homebrew/bin/cargo`,
   `RUSTC=/opt/homebrew/bin/rustc`, `RUSTDOC=/opt/homebrew/bin/rustdoc`, and an

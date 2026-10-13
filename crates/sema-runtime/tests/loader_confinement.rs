@@ -73,6 +73,64 @@ impl Drop for Project {
 }
 
 #[test]
+fn installed_canonical_sdk_transitive_imports_agree_in_check_run_and_assure() {
+    let project = Project::new("sdk-reentry");
+    project.write("sema.toml", "[engine]\ndeterministic = true\n");
+    // This is the sema-add layout, with the canonical SDK bytes, not a fork.
+    project.write(
+        ".sema/packages/sema_sdk/src/ai.sema",
+        include_str!("../../../sdk/sema/src/ai.sema"),
+    );
+    project.write(".sema/packages/facade/src/nested/api.sema",
+        "from sema_sdk.ai import complete\npub def answer() -> str !{model.invoke, model.load, fs.read}:\n    return complete(\"hello\", 16)\n");
+    project.write(
+        ".sema/packages/unused/src/broken.sema",
+        "deliberately not valid syntax !!!",
+    );
+    project.write(
+        "src/main.sema",
+        r#"from facade.api import answer
+@provides("generate")
+def provider(prompt: str, max_tokens: int) -> str !{}:
+    return "sdk-ok"
+def main() -> str !{model.invoke, model.load, fs.read}:
+    return answer()
+test "installed canonical SDK":
+    check main() == "sdk-ok"
+"#,
+    );
+    let diagnostics = sema_runtime::check::check_project(&project.root).unwrap();
+    assert!(
+        diagnostics
+            .iter()
+            .all(|diagnostic| diagnostic.severity != sema_runtime::check::Severity::Error),
+        "{:?}",
+        diagnostics
+            .iter()
+            .map(|diagnostic| &diagnostic.message)
+            .collect::<Vec<_>>()
+    );
+    for vm in [false, true] {
+        assert_eq!(
+            sema_runtime::run_project_vm(&project.root, vm)
+                .unwrap()
+                .main_result
+                .display(),
+            "sdk-ok"
+        );
+    }
+    let report =
+        sema_runtime::run_assure(&project.root, Some(sema_runtime::Grade::Silver)).unwrap();
+    assert!(
+        report.pass,
+        "tests: {:?}; properties: {:?}",
+        report.tests, report.properties
+    );
+    assert_eq!(report.tests.len(), 1);
+    assert!(report.tests[0].outcome.passed());
+}
+
+#[test]
 fn valid_nested_project_and_installed_package_sources_run() {
     let project = Project::new("valid-nested");
     let package = project.package_name();
@@ -124,6 +182,7 @@ fn session_json_encoding_failure_is_typed_instead_of_panicking() {
     let error = session
         .call_json("main", "return_module", "null")
         .unwrap_err();
+    assert!(error.starts_with("JsonError:"), "{error}");
     assert!(error.contains("output JSON encoding failed"), "{error}");
     assert!(error.contains("module"), "{error}");
 }

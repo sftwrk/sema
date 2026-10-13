@@ -10,6 +10,8 @@ model fills a typed `Report` struct — title, takeaways, sections, conclusion �
 a pure function `render` turns it into markdown. Section and table placement is
 structural, so you never regex-repair freeform model markdown again.
 
+**Import fragment — included in each complete program below.**
+
 ```sema
 from std.document import Report, render
 ```
@@ -45,30 +47,47 @@ A `Report` is a flat struct of typed fields:
 separator — parametrized so the **same renderer** emits real newlines for output
 or a single-line form for tests:
 
+**Complete executable program — `src/main.sema` with an empty `sema.toml`; no model call is made.**
+
 ```sema
 from std.document import Report, render
 
-r = Report(
-    title="Market Scan: Edge Inference",
-    context="Prepared for the Q3 review.",
-    confidence=0.87,
-    rationale="Corroborated across three independent sources.",
-    takeaways=["Latency is the dominant cost", "On-device wins for privacy"],
-    section_titles=["Landscape", "Costs"],
-    sections_text="## Landscape\n...\n## Costs\n...",
-    conclusion="Edge inference is viable for the target latency budget.",
-)
-
-md = render(r, "\n")     # real newlines for output
+def main() -> str !{}:
+    r = Report(
+        title="Latency experiment",
+        context="Illustrative input, not a measured benchmark.",
+        confidence=0.87,
+        rationale="Caller-supplied example score, not a calibration result.",
+        takeaways=["Compare the same workload before choosing a backend"],
+        section_titles=["Method"],
+        sections_text="## Method\nUse a fixed workload and record latency.",
+        conclusion="No backend ranking is established by this example.",
+    )
+    md = render(r, "\n")
+    ensure md.startswith("# Latency experiment")
+    ensure "Confidence: **87.0%**" in md
+    ensure "## Method" in md
+    return md
 ```
 
 Set `confidence = -1.0` to drop the confidence block entirely — handy when a
 report is qualitative and a percentage would be misleading:
 
+**Complete executable alternative — use its own `src/main.sema` and empty `sema.toml`, not a second `main` in the preceding program.**
+
 ```sema
-qualitative = Report(title="Notes", context="", confidence=-1.0, rationale="",
-                     takeaways=["..."], section_titles=[], sections_text="",
-                     conclusion="...")
+from std.document import Report, render
+
+def main() -> str !{}:
+    qualitative = Report(
+        title="Notes", context="Qualitative review", confidence=-1.0,
+        rationale="", takeaways=["Record assumptions before measurements"],
+        section_titles=[], sections_text="", conclusion="Collect evidence next.",
+    )
+    md = render(qualitative, "\n")
+    ensure "Confidence:" not in md
+    ensure "Collect evidence next." in md
+    return md
 ```
 
 :::tip[Let a model fill it, not format it]
@@ -78,9 +97,9 @@ the end-to-end pattern, see the [Documents guide](/guides/documents/).
 :::
 
 :::note[fmt1 for one-decimal display]
-The module also exposes `fmt1`, which formats a number to exactly one decimal
-place (e.g. `87.0` → `"87.0"`); `render` uses it to print the confidence
-percentage.
+The private helper `fmt1` formats a number to one decimal place; `render` uses
+it for the confidence percentage. It is not a public import. A `Report` score
+is caller-supplied data: rendering it does not establish calibrated confidence.
 :::
 
 See the full field and function reference in the generated

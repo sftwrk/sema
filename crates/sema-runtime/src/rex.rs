@@ -14,6 +14,7 @@ enum Node {
     },
     Group {
         name: Option<(String, Conv)>,
+        name_span: Option<(usize, usize)>,
         nodes: Vec<Node>,
     },
     Repeat {
@@ -82,6 +83,7 @@ impl Regex {
                     Node::Group {
                         name: Some((name, conversion)),
                         nodes,
+                        ..
                     } => {
                         captures.push((name.clone(), *conversion));
                         collect(nodes, captures);
@@ -98,6 +100,29 @@ impl Regex {
         let mut captures = Vec::new();
         collect(&self.nodes, &mut captures);
         captures
+    }
+
+    pub(crate) fn capture_spans(&self) -> Vec<(String, usize, usize)> {
+        fn collect(nodes: &[Node], out: &mut Vec<(String, usize, usize)>) {
+            for node in nodes {
+                match node {
+                    Node::Group {
+                        name: Some((name, _)),
+                        name_span: Some((start, end)),
+                        nodes,
+                    } => {
+                        out.push((name.clone(), *start, *end));
+                        collect(nodes, out);
+                    }
+                    Node::Group { nodes, .. } => collect(nodes, out),
+                    Node::Repeat { node, .. } => collect(std::slice::from_ref(node.as_ref()), out),
+                    _ => {}
+                }
+            }
+        }
+        let mut out = Vec::new();
+        collect(&self.nodes, &mut out);
+        out
     }
 }
 
@@ -211,6 +236,7 @@ fn parse_group(chars: &[char], i: usize) -> Result<(Node, usize), String> {
     // chars[i] == '('
     let mut j = i + 1;
     let mut name = None;
+    let mut name_span = None;
     if chars.get(j) == Some(&'?')
         && chars.get(j + 1) == Some(&'P')
         && chars.get(j + 2) == Some(&'<')
@@ -226,11 +252,19 @@ fn parse_group(chars: &[char], i: usize) -> Result<(Node, usize), String> {
             Some((n, _)) => (n.to_string(), Conv::Str),
             None => (raw, Conv::Str),
         };
+        name_span = Some((j + 3, j + 3 + n.chars().count()));
         name = Some((n, conv));
         j = close + 1;
     }
     let (nodes, nj) = parse_seq(chars, j, Some(')'))?;
-    Ok((Node::Group { name, nodes }, nj + 1))
+    Ok((
+        Node::Group {
+            name,
+            name_span,
+            nodes,
+        },
+        nj + 1,
+    ))
 }
 
 fn parse_class(chars: &[char], i: usize) -> Result<(Node, usize), String> {
@@ -376,7 +410,9 @@ fn m_node(
                 None
             }
         }
-        Node::Group { name, nodes: inner } => m_seq(inner, text, pos, caps, &|end, c| {
+        Node::Group {
+            name, nodes: inner, ..
+        } => m_seq(inner, text, pos, caps, &|end, c| {
             let checkpoint = c.len();
             if let Some((n, conv)) = name {
                 c.push(Capture {

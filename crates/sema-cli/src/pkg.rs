@@ -364,13 +364,23 @@ fn run_package_tool(tool: &Path, args: &[String], timeout: Duration) -> Result<S
 fn require_uv() -> Result<PathBuf, String> {
     let uv = uv_path()?;
     let version = run_package_tool(&uv, &["--version".into()], Duration::from_secs(5))?;
-    if version.trim() != format!("uv {UV_VERSION}") {
+    if !is_pinned_uv_version(version.trim()) {
         return Err(format!(
             "PackageProvenanceError: required uv {UV_VERSION}, got {:?}",
             version.trim()
         ));
     }
     Ok(uv)
+}
+
+/// `uv --version` prints `uv X.Y.Z`, and release builds append a
+/// parenthesized build tag (`uv 0.9.17 (2b5d65e61 2025-12-09)`). The pinned
+/// version token must match exactly; only that optional tag may follow.
+fn is_pinned_uv_version(output: &str) -> bool {
+    let Some(rest) = output.strip_prefix(&format!("uv {UV_VERSION}")) else {
+        return false;
+    };
+    rest.is_empty() || (rest.starts_with(" (") && rest.ends_with(')') && !rest.contains('\n'))
 }
 
 fn lock_metadata(uv: &Path) -> Result<String, String> {
@@ -1260,6 +1270,23 @@ mod tests {
         ));
         std::fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn uv_admission_accepts_only_the_pinned_version_with_optional_build_tag() {
+        assert!(is_pinned_uv_version(&format!("uv {UV_VERSION}")));
+        assert!(is_pinned_uv_version(&format!(
+            "uv {UV_VERSION} (2b5d65e61 2025-12-09)"
+        )));
+        for rejected in [
+            format!("uv {UV_VERSION}1"),
+            format!("uv {UV_VERSION}-dev"),
+            format!("uv {UV_VERSION} extra"),
+            format!("uv {UV_VERSION} (tag)\nuv 9.9.9"),
+            "uv 0.0.1".to_string(),
+        ] {
+            assert!(!is_pinned_uv_version(&rejected), "{rejected}");
+        }
     }
 
     #[test]

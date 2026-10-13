@@ -63,17 +63,15 @@ sandbox registry (`QUARKS_RESUME_REHYDRATION=1`) for the snapshot scenario.
 It verifies `git rev-parse HEAD` against the pin and emits provenance
 (engine SHA, interpreter, dependency pins) on stderr.
 
-Oracle interpreter: a Python >= 3.14 venv with pinned
-`pydantic==2.13.0 pydantic-settings==2.14.0 pyyaml==6.0.3 jinja2==3.1.6
-structlog==25.5.0 pydantic-ai-slim==1.14.1` (see the header of the oracle
-script). Default location `~/.cache/sema-quarks-oracle/venv/bin/python3`,
+Oracle interpreter: the locked uv project `.github/quarks-oracle` (Python 3.14,
+`pydantic==2.13.0 pydantic-settings==2.15.0 pyyaml==6.0.3 jinja2==3.1.6
+structlog==25.5.0 pydantic-ai-slim==1.107.7`; the lockfile owns transitive
+versions). Default location `~/.cache/sema-quarks-oracle/venv/bin/python3`,
 override with `QUARKS_ORACLE_PYTHON`. Recreate it with:
 
 ```sh
-uv venv --python /opt/homebrew/bin/python3.14 ~/.cache/sema-quarks-oracle/venv
-uv pip install --python ~/.cache/sema-quarks-oracle/venv/bin/python3 \
-  pydantic==2.13.0 pydantic-settings==2.14.0 pyyaml==6.0.3 jinja2==3.1.6 \
-  structlog==25.5.0 pydantic-ai-slim==1.14.1
+UV_PROJECT_ENVIRONMENT=~/.cache/sema-quarks-oracle/venv \
+  uv sync --locked --no-dev --no-install-project --project .github/quarks-oracle
 ```
 
 ## Durability is native

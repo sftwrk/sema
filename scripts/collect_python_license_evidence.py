@@ -47,8 +47,14 @@ previous reviewer's attribution.
 
 The rewritten 12-column `security/python-license-evidence.tsv` is printed to
 stdout; the caller reviews the diff and regenerates the dependency inventory
-with `validate_non_rust_licenses.py --template`. This is technical evidence
-collection, not legal advice or clearance.
+with `validate_non_rust_licenses.py --template --reviewer ID --reviewed YYYY-MM-DD
+--review-by YYYY-MM-DD`. Cache recovery requires both `--fetch-missing` and
+`--recover-cached`, plus a separate `--recovery-output` audit sidecar. Historical
+UV bindings remain historical; recovery reproduces the exact original locked
+wheel/member, never a replacement platform artifact or fabricated cache record.
+Use `--evidence-input` for an explicitly reviewed seed ledger when dependency
+identities change; collection never needs to overwrite the admitted input first.
+This is technical evidence collection, not legal advice or clearance.
 """
 
 import argparse
@@ -64,12 +70,14 @@ import tempfile
 import tomllib
 import urllib.request
 import zipfile
-from datetime import date, datetime
 from pathlib import Path
+import validate_non_rust_licenses as policy
 
 ROOT = Path(__file__).resolve().parents[1]
 EVIDENCE = ROOT / "security/python-license-evidence.tsv"
 UV_LOCKS = (
+    ".github/framework-oracles/uv.lock",
+    ".github/quarks-oracle/uv.lock",
     ".github/science-oracles/uv.lock",
     "crates/sema-py/uv.lock",
     "packaging/pypi/uv.lock",
@@ -177,8 +185,10 @@ def lock_identities() -> dict[tuple[str, str, str, str], dict]:
     return identities
 
 
-def read_evidence_rows() -> list[dict[str, str]]:
-    lines = EVIDENCE.read_text().splitlines()
+def read_evidence_rows(evidence: Path | None = None) -> list[dict[str, str]]:
+    if evidence is None:
+        evidence = EVIDENCE
+    lines = evidence.read_text().splitlines()
     if not lines:
         raise CollectionError("evidence file is empty")
     header = tuple(lines[0].split("\t"))
@@ -651,11 +661,48 @@ def sdist_license_evidence(
     }
 
 
-def parse_date(value: str, label: str) -> date:
+def recover_cached(entry: dict, row: dict[str, str], fetch_dir: Path, prior_rows: dict) -> dict[str, str]:
+    """Reproduce exactly the historical license without claiming a new cache event."""
     try:
-        return datetime.strptime(value, "%Y-%m-%d").date()
+        binding = policy.recovery_binding(row, prior_rows)
     except ValueError as error:
-        raise CollectionError(f"invalid {label} date: {value}") from error
+        raise CollectionError(str(error)) from error
+    source = row["evidence_source"]
+    filename, separator, member = source.removeprefix("uv-cache:").partition("!")
+    if (
+        not source.startswith("uv-cache:") or not separator
+        or not filename.endswith(".whl") or filename not in entry["files"]
+        or not member or row["evidence_kind"] not in PRIMARY_KINDS
+    ):
+        raise CollectionError("historical cache source is not an exact locked wheel/member")
+    locked_source = fetch_source(filename, entry["files"][filename][0], member)
+    if binding is not None and binding["source"] != locked_source:
+        raise CollectionError("recovery artifact no longer matches exact lock hash")
+    artifact = fetch_locked_artifact(entry, filename, fetch_dir)
+    with tempfile.TemporaryDirectory(dir=fetch_dir) as workspace:
+        dist_info = extract_wheel_dist_info(artifact, Path(workspace))
+        verify_metadata_identity(dist_info, row["name"], row["version"])
+        primary = primary_license_artifact(dist_info)
+        if primary is None:
+            raise CollectionError("historical wheel no longer supplies a primary license")
+        relative, payload = primary
+        record_entry_matches(dist_info, relative, payload)
+        if f"{dist_info.name}/{relative}" != member:
+            raise CollectionError("recovery selected a different primary license member")
+        if f"sha256:{hashlib.sha256(payload).hexdigest()}" != row["evidence_sha256"]:
+            raise CollectionError("recovery license bytes differ from historical evidence")
+    note = row["review_note"]
+    if binding is None:
+        prior = [row[column] for column in HEADER]
+        prior_digest = policy.digest(prior)
+        prior_rows[prior_digest] = prior
+        binding = {
+            "source": locked_source,
+            "prior_row": prior_digest,
+            "provenance": "historical-uv-binding-retained",
+        }
+        note += policy.RECOVERY_MARKER + json.dumps(binding, sort_keys=True, separators=(",", ":"))
+    return {**{column: row[column] for column in ("evidence_source", "evidence_sha256", "evidence_kind")}, "note": note}
 
 
 def main() -> int:
@@ -663,6 +710,7 @@ def main() -> int:
     parser.add_argument("--reviewer", required=True)
     parser.add_argument("--reviewed", required=True)
     parser.add_argument("--expires", required=True)
+    parser.add_argument("--evidence-input", type=Path, default=EVIDENCE)
     parser.add_argument(
         "--fetch-missing",
         action="store_true",
@@ -671,13 +719,21 @@ def main() -> int:
             "extraction) to complete rows the local uv cache cannot authenticate"
         ),
     )
+    parser.add_argument("--recover-cached", action="store_true")
+    parser.add_argument("--recovery-evidence", type=Path, default=policy.PYTHON_RECOVERY)
+    parser.add_argument("--recovery-output", type=Path)
     args = parser.parse_args()
-    reviewed = parse_date(args.reviewed, "reviewed")
-    expires = parse_date(args.expires, "expires")
-    if not args.reviewer or args.reviewer == "-":
-        raise CollectionError("reviewer must be a non-placeholder identity")
-    if expires < reviewed or (expires - reviewed).days > 92:
-        raise CollectionError("expires must fall within 92 days of the review date")
+    if args.recover_cached and (not args.fetch_missing or args.recovery_output is None):
+        parser.error("--recover-cached requires --fetch-missing and --recovery-output")
+    if args.recovery_output is not None and not args.recover_cached:
+        parser.error("--recovery-output requires --recover-cached")
+    if args.recovery_output is not None and args.recovery_output.resolve() in {args.evidence_input.resolve(), args.recovery_evidence.resolve()}:
+        parser.error("--recovery-output must not overwrite an input ledger or sidecar")
+    try:
+        policy._review_window(args.reviewer, args.reviewed, args.expires, "Python evidence review")
+        prior_rows = policy.read_recovery_rows(args.recovery_evidence)
+    except ValueError as error:
+        raise CollectionError(str(error)) from error
 
     identities = lock_identities()
     try:
@@ -686,7 +742,7 @@ def main() -> int:
         if not args.fetch_missing:
             raise
         wheels = None  # opt-in fetch mode treats a missing cache as "no local candidates"
-    rows = read_evidence_rows()
+    rows = read_evidence_rows(args.evidence_input)
     keyed = {(row["name"], row["version"], row["registry"], row["artifact_digest"]): row for row in rows}
     if len(keyed) != len(rows):
         raise CollectionError("duplicate evidence identity")
@@ -699,7 +755,35 @@ def main() -> int:
         name, version, registry, _artifact_digest = key
         previously_cached = row["evidence_kind"] in PRIMARY_KINDS
         previously_fetched = row["evidence_kind"] in FETCH_KINDS
+        try:
+            binding = policy.recovery_binding(row, prior_rows)
+        except ValueError as error:
+            raise CollectionError(str(error)) from error
         result = authenticate(entry, name, version, wheels)
+        if previously_cached:
+            if result is not None and "absent" not in result:
+                different_wheel = result["evidence_source"].partition("!")[0] != row["evidence_source"].partition("!")[0]
+                stronger_binding = (
+                    row["evidence_kind"] == "primary-artifact-url-locked"
+                    and result["evidence_kind"] == "primary-artifact-hash-verified"
+                    and result["evidence_source"] == row["evidence_source"]
+                    and result["evidence_sha256"] == row["evidence_sha256"]
+                )
+                if args.recover_cached and (different_wheel or stronger_binding):
+                    # Reproduce the original locked wheel even if the cache now
+                    # authenticates another wheel or a stronger binding. The
+                    # historical kind remains unchanged in the recovery row.
+                    result = recover_cached(entry, row, FETCH_DIR, prior_rows)
+                else:
+                    if any(result[column] != row[column] for column in ("evidence_source", "evidence_sha256", "evidence_kind")):
+                        raise CollectionError("cache authentication changed historical evidence binding")
+                    result["note"] = row["review_note"]
+            elif args.recover_cached:
+                result = recover_cached(entry, row, FETCH_DIR, prior_rows)
+            if binding is not None:
+                bound = policy.FETCH_EVIDENCE_SOURCE.fullmatch(binding["source"])
+                if bound["artifact"] not in entry["files"] or entry["files"][bound["artifact"]][0] != bound["sha256"]:
+                    raise CollectionError("recovery artifact drifted from locked hash")
         if (
             args.fetch_missing
             and not previously_cached
@@ -710,6 +794,7 @@ def main() -> int:
             result is not None
             and "absent" in result
             and args.fetch_missing
+            and not previously_cached
             and (name, version) in SDIST_FALLBACK_RELEASES
         ):
             result = sdist_license_evidence(
@@ -748,12 +833,26 @@ def main() -> int:
         ):
             unchanged += 1
             continue
+        if previously_cached and row["expires"] == args.expires:
+            # Adding recovery provenance is not permission to renew approval.
+            row.update(updates)
+            unchanged += 1
+            continue
         row.update(updates)
         row.update(reviewer=args.reviewer, reviewed=args.reviewed, expires=args.expires)
         if updates["evidence_kind"] in FETCH_KINDS:
             fetched += 1
         else:
             upgraded += 1
+
+    if args.recovery_output is not None:
+        # Publish only after every identity succeeds. The input stays untouched.
+        args.recovery_output.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode="w", dir=args.recovery_output.parent, delete=False) as stream:
+            json.dump({"schema": 1, "rows": prior_rows}, stream, sort_keys=True, indent=2)
+            stream.write("\n")
+            temporary = Path(stream.name)
+        temporary.replace(args.recovery_output)
 
     print("\t".join(HEADER))
     for key in sorted(keyed):

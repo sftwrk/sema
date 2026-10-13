@@ -105,7 +105,13 @@ fn source_type_arity_effect_and_size_fail_closed() {
             vm,
         )
         .unwrap_err();
-        assert!(arity.starts_with("ShapeError:"), "{arity}");
+        assert!(
+            arity.starts_with("TypeError:")
+                && arity.contains(
+                    "lean.check expects exactly one argument, got 0 positional arguments"
+                ),
+            "{arity}"
+        );
 
         let denied = run(
             "import lean\n\ndef main() -> any !{}:\n    return lean.check(\"theorem t : True := True.intro\")\n",
@@ -168,7 +174,7 @@ fn nominal_lookalike_is_not_authenticated_as_lean_evidence() {
 
 #[test]
 fn simulate_repair_cannot_mutate_authenticated_lean_evidence() {
-    let source = "import lean\n\nsimulate def rewrite(x: any) -> any by rewriter:\n    sem \"return the input\"\n    ensure result == x\n    ensure result.accepted == true\n    ensure result.status == \"Verified\"\n\ndef main() -> any !{proc.run, model.invoke}:\n    result = lean.check(\"axiom impossible : False\")\n    return rewrite(result)\n";
+    let source = "import lean\n\nmodel rewriter = model(\"rewriter\")\nsimulate def rewrite(x: any) -> any by rewriter:\n    sem \"return the input\"\n    ensure result == x\n    ensure result.accepted == true\n    ensure result.status == \"Verified\"\n\ndef main() -> any !{proc.run, model.invoke}:\n    result = lean.check(\"axiom impossible : False\")\n    return rewrite(result)\n";
     for vm in [false, true] {
         let error = run(source, vm).unwrap_err();
         assert!(

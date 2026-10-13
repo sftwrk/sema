@@ -43,7 +43,7 @@ LAYERS = ("runtime", "vm", "checker", "docs", "lsp", "tests")
 EVIDENCE_FIELDS = LAYERS + ("oracle", "comparator", "benchmark", "platform")
 STATES = {"implemented", "partial", "planned", "missing", "not_applicable"}
 ROW_STATUSES = {"implemented", "partial", "planned"}
-MACHINE_EVIDENCE_SCHEMA = "sema.scientific-machine-evidence/v2"
+MACHINE_EVIDENCE_SCHEMA = "sema.scientific-machine-evidence/v3"
 MAX_MACHINE_EVIDENCE_BYTES = 256 * 1024
 MAX_MACHINE_REPORT_BYTES = 1024 * 1024
 MACHINE_EVIDENCE_FIELDS = {
@@ -62,54 +62,12 @@ MACHINE_PLATFORM_FIELDS = {
     "report",
     "report_sha256",
     "platform",
-    "runner",
+    "executor",
     "target_triple",
     "binary_sha256",
     "result",
 }
 MACHINE_ARCHIVE_FIELDS = {"name", "sha256", "member"}
-MACHINE_REPORT_SCHEMA = "sema.scientific-machine-evidence-report/v2"
-MACHINE_REPORT_FIELDS = {
-    "schema",
-    "operation_id",
-    "result",
-    "commit_sha",
-    "platform",
-    "runner",
-    "target_triple",
-    "binary_sha256",
-    "archive",
-    "python",
-    "cases",
-}
-MACHINE_PYTHON_FIELDS = {"implementation", "version", "machine", "binary_sha256"}
-MACHINE_CASE_FIELDS = {"id", "result", "exit_code", "stdout", "stderr", "elapsed_ms", "error"}
-MACHINE_ERROR_FIELDS = {"kind", "stage", "message", "output"}
-MACHINE_CASE_IDS = (
-    "version",
-    "success.tree",
-    "success.vm",
-    "reject.tensor.tree",
-    "reject.tensor.vm",
-    "reject.matrix.tree",
-    "reject.matrix.vm",
-    "reject.bridge.tree",
-    "reject.bridge.vm",
-)
-MACHINE_PLATFORM_POLICY = {
-    "macos-arm64": ("macos-14", "aarch64-apple-darwin", {"arm64", "aarch64"}),
-    "linux-x86_64": ("ubuntu-22.04", "x86_64-unknown-linux-gnu", {"x86_64", "amd64"}),
-    "windows-x86_64": ("windows-2025", "x86_64-pc-windows-msvc", {"amd64", "x86_64"}),
-}
-MACHINE_SUCCESS_STDOUT = "4\n7\n2\n4\n"
-MACHINE_REJECTIONS = {
-    "tensor": ("TypeError", "modint value must be an exact integer"),
-    "matrix": ("TypeError", "modint value must be an exact integer"),
-    "bridge": (
-        "JsonError",
-        "Python bridge does not understand modint values; convert explicitly to a tagged record or str",
-    ),
-}
 ROOT_FIELDS = {
     "schema_version",
     "scope",
@@ -175,7 +133,6 @@ REQUIRED_CATALOG = {
         "to_symbolic",
         "to_dense_tensor",
         "to_sparse_tensor",
-        "to_quantity",
         "convert",
         "promote",
         "cast",
@@ -577,11 +534,11 @@ REQUIRED_CATALOG = {
     "units": (
         "define_unit",
         "quantity",
-        "convert_unit",
+        "value_in",
+        "to",
         "dimension",
         "dimension_check",
         "simplify_unit",
-        "equivalent_unit",
         "base_units",
         "derived_units",
         "prefix",
@@ -767,110 +724,27 @@ def _validate_machine_report(
     label: str,
     errors: list[str],
 ) -> None:
-    try:
-        report = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        errors.append(f"{label}: invalid UTF-8 JSON: {exc}")
-        return
-    if not _exact_fields(report, MACHINE_REPORT_FIELDS, label, errors):
-        return
-    if document["operation_id"] != "domain_ops.construct_modular":
-        errors.append(f"{label}: unsupported machine-report operation {document['operation_id']!r}")
-    expected_fields = {
-        "schema": MACHINE_REPORT_SCHEMA,
-        "operation_id": document["operation_id"],
-        "result": "PASS",
-        "commit_sha": document["commit_sha"],
-        "platform": platform["platform"],
-        "runner": platform["runner"],
-        "target_triple": platform["target_triple"],
-        "binary_sha256": platform["binary_sha256"],
-        "archive": platform["archive"],
-    }
-    for field, expected in expected_fields.items():
-        if report[field] != expected:
-            errors.append(f"{label}: {field} does not match bound evidence")
-    python = report["python"]
-    if not _exact_fields(python, MACHINE_PYTHON_FIELDS, f"{label} python", errors):
-        return
-    policy = MACHINE_PLATFORM_POLICY.get(platform["platform"])
-    if policy is None:
-        errors.append(f"{label}: platform has no machine-report policy")
-        return
-    if python["implementation"] != "cpython" or python["version"] != "3.12.12":
-        errors.append(f"{label}: Python identity must be exact CPython 3.12.12")
-    if not isinstance(python["machine"], str) or python["machine"].lower() not in policy[2]:
-        errors.append(f"{label}: Python architecture does not match platform")
-    if not _lower_hex(python["binary_sha256"], {64}):
-        errors.append(f"{label}: Python binary_sha256 must be a lowercase SHA-256")
-    cases = report["cases"]
-    if not isinstance(cases, list) or tuple(
-        case.get("id") if isinstance(case, dict) else None for case in cases
-    ) != MACHINE_CASE_IDS:
-        errors.append(f"{label}: cases are incomplete or reordered")
+    # Lazy import keeps the producer's replay policy canonical without an import cycle.
+    import scientific_machine_evidence as machine
+
+    if not isinstance(platform["platform"], str) or platform["platform"] not in machine.PLATFORMS:
+        errors.append(f"{label}: unsupported machine-report platform")
         return
     version = _machine_workspace_version(workspace_root, label, errors)
-    for case in cases:
-        case_label = f"{label} case {case.get('id')}"
-        if not _exact_fields(case, MACHINE_CASE_FIELDS, case_label, errors):
-            continue
-        if (
-            case["result"] != "PASS"
-            or not isinstance(case["exit_code"], int)
-            or isinstance(case["exit_code"], bool)
-            or not isinstance(case["stdout"], str)
-            or not isinstance(case["stderr"], str)
-            or not isinstance(case["elapsed_ms"], int)
-            or isinstance(case["elapsed_ms"], bool)
-            or case["elapsed_ms"] < 0
-        ):
-            errors.append(f"{case_label}: malformed result fields")
-            continue
-        case_id = case["id"]
-        if case_id == "version":
-            passed = (
-                version is not None
-                and case["exit_code"] == 0
-                and case["stdout"] == f"sema {version}\n"
-                and case["stderr"] == ""
-                and case["error"] is None
-            )
-        elif case_id.startswith("success."):
-            passed = (
-                case["exit_code"] == 0
-                and case["stdout"] == MACHINE_SUCCESS_STDOUT
-                and case["stderr"] == ""
-                and case["error"] is None
-            )
-        else:
-            rejection, engine = case_id.split(".")[1:]
-            kind, message = MACHINE_REJECTIONS[rejection]
-            expected_error = {
-                "kind": kind,
-                "stage": f"runtime.{engine}",
-                "message": message,
-                "output": "stderr",
-            }
-            terminal = [
-                line for line in case["stderr"].splitlines() if line.startswith("[sema] run failed: ")
-            ]
-            prefix = f"[sema] run failed: {kind}: {message} [main.sema:"
-            packet = f"**{kind}** — {message} [main.sema:"
-            forbidden = ("panicked at", "stack backtrace", "rust_backtrace", "thread '")
-            passed = (
-                case["exit_code"] == 1
-                and case["stdout"] == ""
-                and isinstance(case["error"], dict)
-                and set(case["error"]) == MACHINE_ERROR_FIELDS
-                and case["error"] == expected_error
-                and len(terminal) == 1
-                and terminal[0].startswith(prefix)
-                and packet in case["stderr"]
-                and not any(marker in case["stderr"].lower() for marker in forbidden)
-            )
-        if not passed:
-            errors.append(f"{case_label}: semantic protocol check failed")
-
+    if version is None:
+        return
+    expected = {
+        "operation_id": document["operation_id"], "result": "PASS",
+        "commit_sha": document["commit_sha"],
+        **{field: platform[field] for field in ("platform", "executor", "target_triple", "binary_sha256", "archive")},
+    }
+    if document["operation_id"] != machine.OPERATION_ID:
+        errors.append(f"{label}: unsupported machine-report operation")
+        return
+    try:
+        machine._validate_report_bytes(raw, expected, version, label)
+    except machine.EvidenceError as exc:
+        errors.append(f"{label}: semantic protocol check failed: {exc}")
 
 def _machine_evidence_identity(
     anchor_id: str,
@@ -881,6 +755,8 @@ def _machine_evidence_identity(
     errors: list[str],
     workspace_root: Path | None = None,
 ) -> tuple[Any, ...] | None:
+    import scientific_machine_evidence as machine
+
     label = f"{operation_id} machine evidence {anchor_id}"
     initial_error_count = len(errors)
     if anchor["operations"] != [operation_id]:
@@ -937,21 +813,24 @@ def _machine_evidence_identity(
         if not isinstance(platform_name, str) or not platform_name:
             errors.append(f"{platform_label}: platform must be a nonempty string")
             valid_platforms = False
-        policy = MACHINE_PLATFORM_POLICY.get(platform_name) if isinstance(platform_name, str) else None
+        policy = machine.PLATFORMS.get(platform_name) if isinstance(platform_name, str) else None
         if policy is None:
             errors.append(f"{platform_label}: platform has no exact release policy")
             valid_platforms = False
         if platform["result"] != "PASS":
             errors.append(f"{platform_label}: result must be PASS")
             valid_platforms = False
-        if not isinstance(platform["runner"], str) or not platform["runner"]:
-            errors.append(f"{platform_label}: runner must be a nonempty string")
-            valid_platforms = False
+        if policy is not None:
+            try:
+                machine._validate_executor(platform["executor"], policy)
+            except machine.EvidenceError as exc:
+                errors.append(f"{platform_label}: {exc}")
+                valid_platforms = False
         if not isinstance(platform["target_triple"], str) or not platform["target_triple"]:
             errors.append(f"{platform_label}: target_triple must be a nonempty string")
             valid_platforms = False
-        if policy is not None and (platform["runner"], platform["target_triple"]) != policy[:2]:
-            errors.append(f"{platform_label}: runner/target does not match exact release policy")
+        if policy is not None and platform["target_triple"] != policy.target_triple:
+            errors.append(f"{platform_label}: target does not match exact release policy")
             valid_platforms = False
         if not _lower_hex(platform["binary_sha256"], {64}):
             errors.append(f"{platform_label}: binary_sha256 must be a lowercase SHA-256")
@@ -1030,7 +909,7 @@ def _machine_evidence_identity(
         normalized_platforms.append(
             (
                 platform["platform"],
-                platform["runner"],
+                json.dumps(platform["executor"], sort_keys=True, separators=(",", ":")),
                 platform["target_triple"],
                 archive["name"],
                 archive["sha256"],

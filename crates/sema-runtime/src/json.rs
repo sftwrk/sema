@@ -43,12 +43,25 @@ pub const DEFAULT_LIMITS: JsonLimits = JsonLimits {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JsonEncodeError {
-    Bytes { limit: usize },
+    Bytes {
+        limit: usize,
+    },
+    /// A `bytes` value: JSON has no byte type, and picking one (an int array,
+    /// base64, text) silently would hide the choice from the reader.
+    ByteSequence,
     Cycle,
-    Depth { limit: usize },
-    Members { limit: usize },
-    StringBytes { limit: usize },
-    Unsupported { type_name: &'static str },
+    Depth {
+        limit: usize,
+    },
+    Members {
+        limit: usize,
+    },
+    StringBytes {
+        limit: usize,
+    },
+    Unsupported {
+        type_name: &'static str,
+    },
 }
 
 impl fmt::Display for JsonEncodeError {
@@ -57,6 +70,10 @@ impl fmt::Display for JsonEncodeError {
             Self::Bytes { limit } => write!(
                 formatter,
                 "encoded JSON exceeds the {limit}-byte document limit"
+            ),
+            Self::ByteSequence => write!(
+                formatter,
+                "bytes values are not JSON-serializable; convert explicitly: list(b) for an array of ints, b.decode(\"utf-8\") for text"
             ),
             Self::Cycle => write!(formatter, "cyclic values cannot be encoded as JSON"),
             Self::Depth { limit } => write!(
@@ -88,6 +105,16 @@ pub fn parse(src: &str) -> Result<Value, String> {
 }
 
 pub fn parse_with_limits(src: &str, limits: JsonLimits) -> Result<Value, String> {
+    parse_with_mode(src, limits, false)
+}
+
+/// Internal durable/isolated transport. Ordinary JSON never admits type-forging
+/// runtime envelopes.
+pub(crate) fn parse_durable(src: &str) -> Result<Value, String> {
+    parse_with_mode(src, DEFAULT_LIMITS, true)
+}
+
+fn parse_with_mode(src: &str, limits: JsonLimits, durable: bool) -> Result<Value, String> {
     if src.len() > limits.bytes {
         return Err(format!(
             "JSON document exceeds the {}-byte limit",
@@ -99,6 +126,7 @@ pub fn parse_with_limits(src: &str, limits: JsonLimits) -> Result<Value, String>
         offset: 0,
         members: 0,
         limits,
+        durable,
     };
     parser.whitespace();
     let value = parser.value(0)?;
@@ -131,6 +159,7 @@ pub fn parse_object_with_limits(
         offset: 0,
         members: 0,
         limits,
+        durable: false,
     };
     parser.whitespace();
     if parser.peek() != Some(b'{') {
@@ -160,6 +189,7 @@ struct Parser<'a> {
     offset: usize,
     members: usize,
     limits: JsonLimits,
+    durable: bool,
 }
 
 impl Parser<'_> {
@@ -476,7 +506,8 @@ impl Parser<'_> {
     }
 
     fn object(&mut self, depth: usize) -> Result<Value, String> {
-        decode_object(self.object_map(depth)?)
+        let map = self.object_map(depth)?;
+        decode_object(map, self.durable)
     }
 
     fn object_map(&mut self, depth: usize) -> Result<BTreeMap<String, Value>, String> {
@@ -527,7 +558,7 @@ fn decode_top_level_object(
     if !map.keys().any(|key| key.starts_with(RESERVED_PREFIX)) {
         return Ok(map);
     }
-    let Value::Dict(decoded) = decode_object(map)? else {
+    let Value::Dict(decoded) = decode_object(map, false)? else {
         return Err("JSON document must be an object".into());
     };
     let decoded = decoded.borrow();
@@ -541,7 +572,7 @@ fn decode_top_level_object(
     Ok(map)
 }
 
-fn decode_object(mut map: BTreeMap<String, Value>) -> Result<Value, String> {
+fn decode_object(mut map: BTreeMap<String, Value>, durable: bool) -> Result<Value, String> {
     let reserved = map
         .keys()
         .filter(|key| key.starts_with(RESERVED_PREFIX))
@@ -574,6 +605,7 @@ fn decode_object(mut map: BTreeMap<String, Value>) -> Result<Value, String> {
     };
     let payload = map.remove(VALUE_KEY).expect("validated codec payload");
     match (version, kind.as_str()) {
+        (3, kind) if durable => decode_durable(kind, payload),
         (SEMA_CODEC_VERSION, "float") => decode_float(payload),
         (SEMA_CODEC_VERSION, "int") => decode_integer(payload),
         (SEMA_CODEC_VERSION, "rational") => decode_rational(payload),
@@ -592,6 +624,186 @@ fn decode_object(mut map: BTreeMap<String, Value>) -> Result<Value, String> {
         }
         (version, _) => Err(format!("unsupported Sema JSON codec version {version}")),
     }
+}
+
+fn durable_list(value: Value) -> Result<Vec<Value>, String> {
+    let Value::List(items) = value else {
+        return Err("durable codec payload must be an array".into());
+    };
+    Ok(match Rc::try_unwrap(items) {
+        Ok(items) => items.into_inner(),
+        Err(items) => items.borrow().clone(),
+    })
+}
+
+fn decode_durable(kind: &str, payload: Value) -> Result<Value, String> {
+    if kind == "csr" {
+        return decode_durable_csr(payload);
+    }
+    use crate::value::{EnumVal, ErrorVal, StructVal};
+    if matches!(kind, "float_bits" | "sim_bits") {
+        let value = decode_float_bits(payload)?;
+        return Ok(if kind == "sim_bits" {
+            Value::Sim(value)
+        } else {
+            Value::Float(value)
+        });
+    }
+    if kind == "tuple" {
+        return durable_list(payload).map(Value::tuple);
+    }
+    if kind == "embedding" {
+        let values = durable_list(payload)?
+            .into_iter()
+            .map(decode_float_bits)
+            .collect::<Result<Vec<_>, _>>()?;
+        return Ok(Value::Embedding(Rc::new(values)));
+    }
+    let Value::Dict(fields) = payload else {
+        return Err("durable codec payload must be an object".into());
+    };
+    let fields = fields.borrow();
+    let text = |name: &str| match fields.get(name) {
+        Some(Value::Str(value)) => Ok((**value).clone()),
+        _ => Err(format!("durable codec requires text `{name}`")),
+    };
+    let member = |name: &str| {
+        fields
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("durable codec requires `{name}`"))
+    };
+    match kind {
+        "struct" if fields.len() == 2 => {
+            let Value::Dict(values) = member("fields")? else {
+                return Err("durable struct fields must be an object".into());
+            };
+            let mut result = BTreeMap::new();
+            for (key, value) in values.borrow().entries() {
+                let Value::Str(key) = key else {
+                    return Err("durable struct field names must be text".into());
+                };
+                result.insert((**key).clone(), value.clone());
+            }
+            Ok(Value::Struct(Rc::new(StructVal {
+                ty: text("name")?,
+                fields: RefCell::new(result),
+            })))
+        }
+        "enum" if fields.len() == 3 => Ok(Value::Enum(Rc::new(EnumVal {
+            enum_name: text("name")?,
+            variant: text("variant")?,
+            payload: durable_list(member("payload")?)?,
+        }))),
+        "error" if fields.len() == 4 => {
+            let mut typed_fields = Vec::new();
+            for pair in durable_list(member("fields")?)? {
+                let pair = durable_list(pair)?;
+                let [Value::Str(name), value] = pair.as_slice() else {
+                    return Err("durable error fields must be name/value pairs".into());
+                };
+                typed_fields.push(((**name).clone(), value.clone()));
+            }
+            Ok(Value::Error(Rc::new(ErrorVal {
+                kind: text("kind")?,
+                message: text("message")?,
+                evidence: durable_list(member("evidence")?)?,
+                fields: typed_fields,
+            })))
+        }
+        "quantity_si" if fields.len() == 3 => {
+            let Value::Float(value) = member("si")? else {
+                return Err("durable quantity magnitude must be float".into());
+            };
+            let lanes = durable_list(member("dimensions")?)?;
+            if lanes.len() != 7 {
+                return Err("durable quantity needs seven dimensions".into());
+            }
+            let mut dims = [0i16; 7];
+            for (index, lane) in lanes.iter().enumerate() {
+                let Value::Int(lane) = lane else {
+                    return Err("durable quantity dimensions must be integers".into());
+                };
+                dims[index] = i16::try_from(*lane).map_err(|e| e.to_string())?;
+            }
+            if dims == sema_core::units::DIMENSIONLESS {
+                return Err("durable quantity cannot be dimensionless".into());
+            }
+            let unit = match member("unit")? {
+                Value::None => None,
+                Value::Str(unit) => {
+                    if sema_core::units::dims_of(&unit).map_err(|e| e.to_string())? != dims {
+                        return Err("durable quantity unit has incompatible dimensions".into());
+                    }
+                    Some(Rc::<str>::from(unit.as_str()))
+                }
+                _ => return Err("durable quantity unit must be text or null".into()),
+            };
+            let q = sema_math::Quantity64::from_si(value, dims).map_err(|e| e.to_string())?;
+            Ok(Value::Domain(Rc::new(DomainVal::Quantity(
+                crate::domains::QuantityVal { q, unit },
+            ))))
+        }
+        _ => Err(format!("unknown or malformed durable codec type `{kind}`")),
+    }
+}
+
+fn decode_durable_csr(payload: Value) -> Result<Value, String> {
+    let Value::Dict(fields) = payload else {
+        return Err("durable CSR payload must be an object".into());
+    };
+    let mut fields = fields.borrow_mut();
+    if fields.len() != 8
+        || !matches!(fields.remove("format"), Some(Value::Str(value)) if value.as_str() == "csr")
+        || !matches!(fields.remove("schema"), Some(Value::Str(value)) if value.as_str() == "sema.sparse-matrix/v1")
+    {
+        return Err("invalid durable CSR schema".into());
+    }
+    let integer = |value: Option<Value>| match value {
+        Some(Value::Int(value)) => usize::try_from(value).map_err(|e| e.to_string()),
+        _ => Err("durable CSR dimensions/indices must be nonnegative integers".into()),
+    };
+    let rows = integer(fields.remove("rows"))?;
+    let cols = integer(fields.remove("cols"))?;
+    let nnz = integer(fields.remove("nnz"))?;
+    let indices = |value: Option<Value>| -> Result<Vec<usize>, String> {
+        durable_list(value.ok_or("missing durable CSR array")?)?
+            .into_iter()
+            .map(|value| integer(Some(value)))
+            .collect()
+    };
+    let indptr = indices(fields.remove("indptr"))?;
+    let columns = indices(fields.remove("indices"))?;
+    let values = durable_list(
+        fields
+            .remove("values")
+            .ok_or("missing durable CSR values")?,
+    )?
+    .into_iter()
+    .map(decode_float_bits)
+    .collect::<Result<Vec<_>, _>>()?;
+    if values.len() != nnz {
+        return Err("durable CSR nnz does not match storage".into());
+    }
+    sema_math::CsrMatrix::from_csr(rows, cols, indptr, columns, values)
+        .map(|matrix| Value::SparseMatrix(Rc::new(matrix)))
+        .map_err(|error| format!("{error:?}"))
+}
+
+fn decode_float_bits(value: Value) -> Result<f64, String> {
+    let Value::Str(bits) = value else {
+        return Err("durable float bits must be text".into());
+    };
+    if bits.len() != 16
+        || !bits
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err("durable float bits must be sixteen lowercase hexadecimal digits".into());
+    }
+    Ok(f64::from_bits(
+        u64::from_str_radix(&bits, 16).map_err(|e| e.to_string())?,
+    ))
 }
 
 fn decode_integer(payload: Value) -> Result<Value, String> {
@@ -690,36 +902,26 @@ fn decode_real_ball(payload: Value) -> Result<Value, String> {
         .map_err(|error| format!("invalid Sema real-ball codec payload: {}", error.message))
 }
 
+/// `{"value": 2.5, "unit": "nm"}` — the magnitude in a unit expression
+/// (§5.55). The encoder only writes pairs that reproduce the SI value
+/// bit-exactly, so a round trip is lossless.
 fn decode_quantity(payload: Value) -> Result<Value, String> {
     let Value::Dict(fields) = payload else {
         return Err("Sema quantity codec payload must be an object".into());
     };
     let fields = fields.borrow();
     if fields.len() != 2 {
-        return Err("Sema quantity codec payload requires value_si and dimensions".into());
+        return Err("Sema quantity codec payload requires value and unit".into());
     }
-    let Some(Value::Float(value_si)) = fields.get("value_si") else {
-        return Err("Sema quantity value_si must be a finite float".into());
+    let value = match fields.get("value") {
+        Some(Value::Float(value)) if value.is_finite() => *value,
+        Some(Value::Int(value)) => *value as f64,
+        _ => return Err("Sema quantity value must be a finite number".into()),
     };
-    if !value_si.is_finite() {
-        return Err("Sema quantity value_si must be a finite float".into());
-    }
-    let Some(Value::List(dimensions)) = fields.get("dimensions") else {
-        return Err("Sema quantity dimensions must be a seven-integer list".into());
+    let Some(Value::Str(unit)) = fields.get("unit") else {
+        return Err("Sema quantity unit must be a unit-expression string".into());
     };
-    let dimensions = dimensions.borrow();
-    if dimensions.len() != 7 {
-        return Err("Sema quantity dimensions must contain seven integers".into());
-    }
-    let mut decoded = [0_i16; 7];
-    for (index, value) in dimensions.iter().enumerate() {
-        let Value::Int(value) = value else {
-            return Err("Sema quantity dimensions must contain i16 integers".into());
-        };
-        decoded[index] = i16::try_from(*value)
-            .map_err(|_| "Sema quantity dimension exceeds i16 bounds".to_string())?;
-    }
-    crate::domains::quantity_si(*value_si, decoded)
+    crate::domains::quantity(value, unit)
         .map_err(|error| format!("invalid Sema quantity codec payload: {}", error.message))
 }
 
@@ -1189,6 +1391,12 @@ pub fn try_to_json(value: &Value) -> Result<String, JsonEncodeError> {
     try_to_json_with_limits(value, DEFAULT_LIMITS)
 }
 
+/// Faithful bounded encoding shared by replay keys, memo artifacts, and worker
+/// transport. No diagnostic rendering or lossy public JSON conversion.
+pub(crate) fn try_to_durable_json(value: &Value) -> Result<String, JsonEncodeError> {
+    try_to_json_with_mode(value, DEFAULT_LIMITS, &mut |_| None, true)
+}
+
 pub fn try_to_json_with_limits(
     value: &Value,
     limits: JsonLimits,
@@ -1207,6 +1415,7 @@ pub(crate) fn try_to_json_key(value: &Value) -> Result<String, JsonEncodeError> 
         members: 0,
         active: HashSet::new(),
         extension: &mut extension,
+        durable: false,
     };
     encoder.key(value, 0)?;
     Ok(encoder.output)
@@ -1224,12 +1433,25 @@ pub(crate) fn try_to_json_with<F>(
 where
     F: FnMut(&Value) -> Option<Value>,
 {
+    try_to_json_with_mode(value, limits, extension, false)
+}
+
+fn try_to_json_with_mode<F>(
+    value: &Value,
+    limits: JsonLimits,
+    extension: &mut F,
+    durable: bool,
+) -> Result<String, JsonEncodeError>
+where
+    F: FnMut(&Value) -> Option<Value>,
+{
     let mut encoder = Encoder {
         output: String::with_capacity(limits.bytes.min(4096)),
         limits,
         members: 0,
         active: HashSet::new(),
         extension,
+        durable,
     };
     encoder.value(value, 0, true)?;
     Ok(encoder.output)
@@ -1241,6 +1463,7 @@ struct Encoder<'a, F> {
     members: usize,
     active: HashSet<(u8, usize)>,
     extension: &'a mut F,
+    durable: bool,
 }
 
 impl<F> Encoder<'_, F>
@@ -1278,6 +1501,11 @@ where
         depth: usize,
         allow_extension: bool,
     ) -> Result<(), JsonEncodeError> {
+        if self.durable {
+            if let Some(result) = self.durable_value(value, depth, allow_extension) {
+                return result;
+            }
+        }
         match value {
             Value::None => self.push("null"),
             Value::Bool(value) => self.push(if *value { "true" } else { "false" }),
@@ -1372,20 +1600,16 @@ where
                     self.push("}}")
                 }
                 DomainVal::Quantity(value) => {
-                    self.check_depth(depth + 3)?;
-                    self.add_members(12)?;
+                    self.check_depth(depth + 2)?;
+                    self.add_members(5)?;
+                    let (magnitude, unit) = quantity_codec_pair(value);
                     self.push(
-                        "{\"$sema.codec\":1,\"$sema.type\":\"quantity\",\"$sema.value\":{\"value_si\":",
+                        "{\"$sema.codec\":1,\"$sema.type\":\"quantity\",\"$sema.value\":{\"value\":",
                     )?;
-                    self.float(value.value_si(), depth + 2)?;
-                    self.push(",\"dimensions\":[")?;
-                    for (index, dimension) in value.dimensions().into_iter().enumerate() {
-                        if index != 0 {
-                            self.push(",")?;
-                        }
-                        self.push(&dimension.to_string())?;
-                    }
-                    self.push("]}}")
+                    self.float(magnitude, depth + 2)?;
+                    self.push(",\"unit\":")?;
+                    self.string(&unit)?;
+                    self.push("}}")
                 }
                 DomainVal::RealBall(value) => {
                     self.check_depth(depth + 2)?;
@@ -1439,10 +1663,137 @@ where
                 self.string(&value.message)?;
                 self.push("}")
             }
+            Value::Bytes(_) => Err(JsonEncodeError::ByteSequence),
             other => Err(JsonEncodeError::Unsupported {
                 type_name: unsupported_type_name(other),
             }),
         }
+    }
+
+    fn durable_bits(
+        &mut self,
+        kind: &str,
+        value: f64,
+        depth: usize,
+    ) -> Result<(), JsonEncodeError> {
+        self.durable_header(kind, depth)?;
+        self.bits_string(value)?;
+        self.push("}")
+    }
+
+    fn bits_string(&mut self, value: f64) -> Result<(), JsonEncodeError> {
+        let mut digits = [b'0'; 16];
+        let bits = value.to_bits();
+        for (index, digit) in digits.iter_mut().enumerate() {
+            *digit = b"0123456789abcdef"[((bits >> ((15 - index) * 4)) & 15) as usize];
+        }
+        self.string(std::str::from_utf8(&digits).expect("hexadecimal digits are ASCII"))
+    }
+
+    fn durable_header(&mut self, kind: &str, depth: usize) -> Result<(), JsonEncodeError> {
+        self.check_depth(depth + 1)?;
+        self.add_members(3)?;
+        self.push("{\"$sema.codec\":3,\"$sema.type\":")?;
+        self.string(kind)?;
+        self.push(",\"$sema.value\":")
+    }
+
+    fn durable_value(
+        &mut self,
+        value: &Value,
+        depth: usize,
+        extension: bool,
+    ) -> Option<Result<(), JsonEncodeError>> {
+        let kind = match value {
+            Value::Sim(_) => "sim_bits",
+            Value::Tuple(_) => "tuple",
+            Value::Embedding(_) => "embedding",
+            Value::Struct(_) => "struct",
+            Value::Enum(_) => "enum",
+            Value::Error(_) => "error",
+            Value::Domain(domain) if matches!(&**domain, DomainVal::Quantity(_)) => "quantity_si",
+            Value::SparseMatrix(_) => "csr",
+            _ => return None,
+        };
+        Some((|| {
+            if let Value::Sim(value) = value {
+                return self.durable_bits(kind, *value, depth);
+            }
+            self.durable_header(kind, depth)?;
+            match value {
+                Value::Tuple(values) => self.sequence(values, depth + 1, extension)?,
+                Value::Embedding(values) => self.float_sequence(values, depth + 1)?,
+                Value::SparseMatrix(matrix) => self.sparse_matrix(matrix, depth + 1)?,
+                Value::Struct(value) => {
+                    self.check_depth(depth + 2)?;
+                    self.add_members(2)?;
+                    self.push("{\"name\":")?;
+                    self.string(&value.ty)?;
+                    self.push(",\"fields\":")?;
+                    self.string_map(&value.fields.borrow(), depth + 2, extension)?;
+                    self.push("}")?;
+                }
+                Value::Enum(value) => {
+                    self.check_depth(depth + 2)?;
+                    self.add_members(3)?;
+                    self.push("{\"name\":")?;
+                    self.string(&value.enum_name)?;
+                    self.push(",\"variant\":")?;
+                    self.string(&value.variant)?;
+                    self.push(",\"payload\":")?;
+                    self.sequence(&value.payload, depth + 2, extension)?;
+                    self.push("}")?;
+                }
+                Value::Error(value) => {
+                    self.check_depth(depth + 2)?;
+                    self.add_members(4)?;
+                    self.push("{\"kind\":")?;
+                    self.string(&value.kind)?;
+                    self.push(",\"message\":")?;
+                    self.string(&value.message)?;
+                    self.push(",\"evidence\":")?;
+                    self.sequence(&value.evidence, depth + 2, extension)?;
+                    self.push(",\"fields\":[")?;
+                    self.check_depth(depth + 4)?;
+                    self.add_members(value.fields.len().saturating_mul(3))?;
+                    for (index, (name, field)) in value.fields.iter().enumerate() {
+                        if index > 0 {
+                            self.push(",")?;
+                        }
+                        self.push("[")?;
+                        self.string(name)?;
+                        self.push(",")?;
+                        self.value(field, depth + 4, extension)?;
+                        self.push("]")?;
+                    }
+                    self.push("]}")?;
+                }
+                Value::Domain(domain) => {
+                    let DomainVal::Quantity(value) = &**domain else {
+                        unreachable!()
+                    };
+                    self.check_depth(depth + 3)?;
+                    self.add_members(10)?;
+                    self.push("{\"si\":")?;
+                    self.float(value.value_si(), depth + 2)?;
+                    self.push(",\"dimensions\":[")?;
+                    for (index, dimension) in value.dimensions().iter().enumerate() {
+                        if index > 0 {
+                            self.push(",")?;
+                        }
+                        self.push(&dimension.to_string())?;
+                    }
+                    self.push("],\"unit\":")?;
+                    match &value.unit {
+                        Some(unit) => self.string(unit)?,
+                        None => self.push("null")?,
+                    }
+                    self.push("}")?;
+                }
+                _ => unreachable!(),
+            }
+            self.push("}")
+        })())
     }
 
     fn sequence(
@@ -1471,7 +1822,11 @@ where
             if index > 0 {
                 self.push(",")?;
             }
-            self.float(*value, depth + 1)?;
+            if self.durable {
+                self.bits_string(*value)?;
+            } else {
+                self.float(*value, depth + 1)?;
+            }
         }
         self.push("]")
     }
@@ -1483,7 +1838,7 @@ where
     ) -> Result<(), JsonEncodeError> {
         self.check_depth(depth + 2)?;
         self.add_members(
-            7 + matrix.indptr().len() + matrix.indices().len() + matrix.values().len(),
+            8 + matrix.indptr().len() + matrix.indices().len() + matrix.values().len(),
         )?;
         self.push("{\"cols\":")?;
         self.push(&matrix.cols().to_string())?;
@@ -1510,7 +1865,11 @@ where
             if index > 0 {
                 self.push(",")?;
             }
-            self.float(*value, depth + 2)?;
+            if self.durable {
+                self.bits_string(*value)?;
+            } else {
+                self.float(*value, depth + 2)?;
+            }
         }
         self.push("]}")
     }
@@ -1741,6 +2100,9 @@ where
     }
 
     fn float(&mut self, value: f64, depth: usize) -> Result<(), JsonEncodeError> {
+        if self.durable {
+            return self.durable_bits("float_bits", value, depth);
+        }
         if value.is_finite() {
             return self.push(&float_to_json(value));
         }
@@ -1846,8 +2208,8 @@ fn unsupported_type_name(value: &Value) -> &'static str {
         Value::Module(_) => "module",
         Value::Suite(_) => "suite",
         Value::Bridge(_) => "bridge",
-        Value::Duration(_) => "duration",
         Value::Equation(_) => "equation",
+        Value::Bytes(_) => "bytes",
         Value::Decorated(_) => "decorated function",
         _ => "unsupported runtime value",
     }
@@ -2385,5 +2747,200 @@ mod tests {
                 Err(JsonEncodeError::Unsupported { .. })
             ));
         }
+    }
+}
+
+/// The `(magnitude, unit)` a quantity serializes as: its own unit when the
+/// (12-digit rounded) magnitude reproduces the SI value exactly, otherwise
+/// the SI value in the coherent SI spelling (scale 1), so decoding is exact.
+fn quantity_codec_pair(value: &crate::domains::QuantityVal) -> (f64, String) {
+    let unit = value.unit_text();
+    if let Ok((scale, _)) = sema_core::units::resolve(&unit) {
+        let magnitude = sema_core::units::round_magnitude(value.value_si() / scale);
+        if magnitude * scale == value.value_si() {
+            return (magnitude, unit);
+        }
+        let raw = value.value_si() / scale;
+        if raw * scale == value.value_si() {
+            return (raw, unit);
+        }
+    }
+    (
+        value.value_si(),
+        sema_core::units::canonical_unit(value.dimensions()),
+    )
+}
+
+#[cfg(test)]
+mod durable_codec_tests {
+    use super::*;
+    use crate::value::{EnumVal, ErrorVal, StructVal};
+
+    fn round_trip(value: &Value) -> Value {
+        let encoded = try_to_durable_json(value).unwrap();
+        let decoded = parse_durable(&encoded).unwrap();
+        assert_eq!(try_to_durable_json(&decoded).unwrap(), encoded);
+        decoded
+    }
+
+    #[test]
+    fn recursively_tagged_values_do_not_collapse_public_json_shapes() {
+        let tuple = Value::list(vec![Value::tuple(vec![Value::Int(1), Value::Int(2)])]);
+        let list = Value::list(vec![Value::list(vec![Value::Int(1), Value::Int(2)])]);
+        assert_eq!(try_to_json(&tuple).unwrap(), try_to_json(&list).unwrap());
+        assert_ne!(
+            try_to_durable_json(&tuple).unwrap(),
+            try_to_durable_json(&list).unwrap()
+        );
+        let Value::List(decoded) = round_trip(&tuple) else {
+            panic!("list kind lost")
+        };
+        assert!(matches!(&decoded.borrow()[0], Value::Tuple(_)));
+        let fields = BTreeMap::from([("value".to_string(), tuple)]);
+        let record = Value::Struct(Rc::new(StructVal {
+            ty: "pkg.Record".to_string(),
+            fields: RefCell::new(fields.clone()),
+        }));
+        let dict = Value::dict(fields);
+        assert_eq!(try_to_json(&record).unwrap(), try_to_json(&dict).unwrap());
+        assert_ne!(
+            try_to_durable_json(&record).unwrap(),
+            try_to_durable_json(&dict).unwrap()
+        );
+        assert!(matches!(round_trip(&record), Value::Struct(value) if value.ty == "pkg.Record"));
+        for name in ["pkg.Left", "pkg.Right"] {
+            let value = Value::Enum(Rc::new(EnumVal {
+                enum_name: name.to_string(),
+                variant: "Some".to_string(),
+                payload: vec![list.clone()],
+            }));
+            assert!(
+                matches!(round_trip(&value), Value::Enum(value) if value.enum_name == name && value.variant == "Some")
+            );
+            assert!(
+                parse(&try_to_durable_json(&value).unwrap()).is_err(),
+                "ordinary JSON must not forge an enum type"
+            );
+        }
+    }
+
+    #[test]
+    fn exact_float_sim_embedding_error_and_quantity_metadata_round_trip() {
+        for bits in [
+            0,
+            0x8000_0000_0000_0000,
+            0x7ff0_0000_0000_0000,
+            0xfff0_0000_0000_0000,
+            0x7ff8_0000_0000_0001,
+            0x7ff8_0000_0000_002a,
+            1,
+            0x3ff0_0000_0000_0001,
+        ] {
+            let value = f64::from_bits(bits);
+            assert!(
+                matches!(round_trip(&Value::Float(value)), Value::Float(result) if result.to_bits() == bits)
+            );
+            assert!(
+                matches!(round_trip(&Value::Sim(value)), Value::Sim(result) if result.to_bits() == bits)
+            );
+            assert_ne!(
+                try_to_durable_json(&Value::Float(value)).unwrap(),
+                try_to_durable_json(&Value::Sim(value)).unwrap()
+            );
+        }
+        let embedding =
+            Value::Embedding(Rc::new(vec![-0.0, f64::from_bits(0x7ff8_0000_0000_002a)]));
+        assert!(
+            matches!(round_trip(&embedding), Value::Embedding(values) if values[0].to_bits() == (-0.0f64).to_bits() && values[1].to_bits() == 0x7ff8_0000_0000_002a)
+        );
+        let error = Value::Error(Rc::new(ErrorVal {
+            kind: "TaskError".to_string(),
+            message: "failed".to_string(),
+            evidence: vec![Value::tuple(vec![Value::Sim(-0.0), Value::str("evidence")])],
+            fields: vec![
+                ("cause".to_string(), Value::error("Denied", "no authority")),
+                (
+                    "payload".to_string(),
+                    Value::some(Value::list(vec![Value::Int(3)])),
+                ),
+            ],
+        }));
+        let Value::Error(decoded) = round_trip(&error) else {
+            panic!("error kind lost")
+        };
+        assert_eq!(decoded.kind, "TaskError");
+        assert!(matches!(&decoded.evidence[0], Value::Tuple(_)));
+        assert!(matches!(&decoded.fields[0].1, Value::Error(cause) if cause.kind == "Denied"));
+        let quantity = crate::domains::quantity(0.482, "mg").unwrap();
+        let decoded = round_trip(&quantity);
+        let before = crate::domains::as_quantity_val(&quantity).unwrap();
+        let after = crate::domains::as_quantity_val(&decoded).unwrap();
+        assert_eq!(before.value_si().to_bits(), after.value_si().to_bits());
+        assert_eq!(before.dimensions(), after.dimensions());
+        assert_eq!(before.unit, after.unit);
+    }
+
+    #[test]
+    fn canonical_csr_survives_transport_with_exact_native_storage() {
+        let matrix = sema_math::CsrMatrix::from_csr(
+            2,
+            3,
+            vec![0, 2, 3],
+            vec![0, 2, 1],
+            vec![-0.0, 1.23456789012345e-300, -9.0],
+        )
+        .unwrap();
+        let value = Value::SparseMatrix(Rc::new(matrix));
+        let encoded = try_to_durable_json(&value).unwrap();
+        assert!(
+            parse(&encoded).is_err(),
+            "ordinary JSON must not admit internal native tags"
+        );
+        let Value::SparseMatrix(decoded) = round_trip(&value) else {
+            panic!("CSR native kind lost")
+        };
+        let Value::SparseMatrix(original) = value else {
+            unreachable!()
+        };
+        assert_eq!(decoded.rows(), original.rows());
+        assert_eq!(decoded.cols(), original.cols());
+        assert_eq!(decoded.indptr(), original.indptr());
+        assert_eq!(decoded.indices(), original.indices());
+        assert_eq!(
+            decoded
+                .values()
+                .iter()
+                .map(|value| value.to_bits())
+                .collect::<Vec<_>>(),
+            original
+                .values()
+                .iter()
+                .map(|value| value.to_bits())
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            sema_math::CsrMatrix::from_csr(1, 2, vec![0, 2], vec![1, 0], vec![1.0, 2.0]).is_err()
+        );
+        assert!(
+            sema_math::CsrMatrix::from_csr(1, 2, vec![0, 3], vec![0, 1], vec![1.0, 2.0]).is_err()
+        );
+    }
+
+    #[test]
+    fn durable_values_remain_bounded_and_cycles_fail_closed() {
+        let value = Value::list(Vec::new());
+        let Value::List(values) = &value else {
+            unreachable!()
+        };
+        values.borrow_mut().push(value.clone());
+        assert_eq!(try_to_durable_json(&value), Err(JsonEncodeError::Cycle));
+        let mut value = Value::None;
+        for _ in 0..DEFAULT_LIMITS.depth {
+            value = Value::tuple(vec![value]);
+        }
+        assert!(matches!(
+            try_to_durable_json(&value),
+            Err(JsonEncodeError::Depth { .. })
+        ));
     }
 }

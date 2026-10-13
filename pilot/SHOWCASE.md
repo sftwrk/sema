@@ -101,6 +101,18 @@ The first launch builds and installs `sema_lang_native` into this isolated virtu
 
 The web path serves both the viewer and Rerun's data endpoint locally. It does not require a cloud account. See Rerun's [operating modes](https://rerun.io/docs/reference/sdk/operating-modes) and [web embedding options](https://rerun.io/docs/howto/integrations/embed-web) for deployment variants.
 
+## Installed-host acceptance
+
+With a genuinely built `sema-lang-native` installed in the managed Python environment, run the finite in-process consumer against a fresh manifest-admitted pilot root:
+
+```bash
+MANAGED_PYTHON pilot/showcase/validate_host.py \
+  --pilot-root ISOLATED_ADMITTED_PILOT \
+  --showcase-module "$PWD/pilot/showcase/sema_runtime.py"
+```
+
+This consumer imports the extension before loading the showcase host, so missing bindings fail instead of triggering its interactive auto-build path. It calls actual `showcase.initialize`/`advance` exports, checks every sequential causal frame and ordered detection/adaptation/recovery, closes in a `finally` block, verifies idempotent close and use-after-close rejection, and rejects malformed state in a second actual session. Each session must have one unique terminal `run.end`, with outcomes `ok` and `error` respectively; repeated close must not mutate their journals. It does not start a viewer or certify Rerun/process lifecycle. The existing independent scientific oracle remains required. Viewer/recording release acceptance separately needs the locked Rerun environment and an owned child process terminated and waited by its supervising harness; never infer that evidence from this finite host script.
+
 ## Maintain it
 
 - Scientific state and decisions belong in `src/live.sema`; never compute them in Python.

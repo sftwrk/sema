@@ -1,16 +1,30 @@
-from finops_ledger.domain import LedgerEntry
+from finops_ledger.domain import Counterparty, Currency, EntryKind, LedgerEntry, Money, RiskTier, parse_currency, parse_entry_kind
 from finops_ledger.policies import LedgerOps
 
 assure gold
 
+pub def ledger_entry_from_row(row: dict[str, any], counterparty: Counterparty) -> LedgerEntry !{}:
+    # One `ledger_entries` row leaves the dynamic world here; the caller
+    # already holds the counterparty record the rows were selected for.
+    require "id" in row and "kind" in row and "amount_minor" in row and "currency" in row and "booked_epoch_s" in row and "memo" in row
+    require "counterparty_id" in row and row["counterparty_id"] == counterparty.id
+    return LedgerEntry(
+        id=row["id"],
+        kind=parse_entry_kind(row["kind"]),
+        counterparty=counterparty,
+        amount=Money(currency=parse_currency(row["currency"]), minor_units=row["amount_minor"]),
+        booked_epoch_s=row["booked_epoch_s"],
+        memo=row["memo"],
+    )
+
 @LedgerOps
 def load_counterparty_entries(
-    db: Db,
     tenant_id: str,
-    counterparty_id: str,
+    counterparty: Counterparty,
     start_epoch_s: i64,
 ) -> list[LedgerEntry] !{db.read}:
-    sem "Load tenant-scoped ledger rows through a typed SQL interpolation"
+    sem "Load tenant-scoped ledger rows from the project database through a typed SQL interpolation"
+    counterparty_id = counterparty.id
     query = validate sql"""
         select id, kind, counterparty_id, amount_minor, currency, booked_epoch_s, memo
         from ledger_entries
@@ -24,4 +38,13 @@ def load_counterparty_entries(
         ensure sql.has_parameter(value, "tenant_id")
         ensure sql.has_parameter(value, "counterparty_id")
         check semantics("query cannot read outside the requested tenant", value, alpha=0.01)
-    return db.query(query)
+    return [ledger_entry_from_row(row, counterparty) for row in db.query(query)]
+
+test "ledger rows map onto typed entries for the selected counterparty":
+    party = Counterparty(id="cp-1", legal_name="Acme GmbH", country_code="AT", risk_tier=RiskTier.low)
+    entry = ledger_entry_from_row({"id": "le-1", "kind": "invoice", "counterparty_id": "cp-1", "amount_minor": 12500, "currency": "EUR", "booked_epoch_s": 1700000000, "memo": "INV 42"}, party)
+    ensure entry.id == "le-1"
+    ensure entry.kind == EntryKind.invoice
+    ensure entry.counterparty == party
+    ensure entry.amount == Money(currency=Currency.eur, minor_units=12500)
+    ensure entry.booked_epoch_s == 1700000000

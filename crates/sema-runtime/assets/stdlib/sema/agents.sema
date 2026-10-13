@@ -4,6 +4,19 @@ Models and tools are injected by the caller. Presets create validated data;
 `Agent.build(spec, under=envelope)` performs the governed runtime admission.
 """
 
+pub struct Budget:
+    """The one budget vocabulary as a value (LANGUAGE §5.54 Budgets).
+
+    The same keys as every `budget` clause and `with budget(...)` scope; a
+    missing key is uncapped. `Agent.build(spec, under=envelope)` admits a spec
+    only if each key the envelope caps is capped no higher by the spec.
+    """
+    model_calls: int | None = None
+    tokens: int | None = None
+    agent_calls: int | None = None
+    spawn_depth: int | None = None
+    time: duration | None = None
+
 pub struct AgentSpec[I, O]:
     name: str
     input_type: str
@@ -12,8 +25,7 @@ pub struct AgentSpec[I, O]:
     model: str
     tools: list[any]
     completion: str
-    model_calls: int
-    tokens: int
+    budget: Budget
     context: list[str] = []
     review_required: bool = true
     lifespan: str = "circuit"
@@ -24,10 +36,7 @@ pub struct AgentEnvelope[I, O]:
     output_type: str
     allowed_models: list[str]
     tools: list[any]
-    max_model_calls: int
-    max_tokens: int
-    max_children: int
-    max_spawn_depth: int
+    budget: Budget
 
 pub struct AgentPool[I, O]:
     envelope: AgentEnvelope[I, O]
@@ -60,7 +69,7 @@ def role_spec[I, O](name: str, input_type: str, output_type: str, purpose: str,
                     model: str, tools: list[any], model_calls: int, tokens: int) -> AgentSpec[I, O]:
     return AgentSpec(name=name, input_type=input_type, output_type=output_type,
                      sem=purpose, model=model, tools=tools,
-                     completion="contract", model_calls=model_calls, tokens=tokens)
+                     completion="contract", budget=Budget(model_calls=model_calls, tokens=tokens))
 
 pub def Researcher[I, O](input_type: str, output_type: str, model: str,
                          tools: list[any], model_calls: int = 8, tokens: int = 12000) -> AgentSpec[I, O] !{}:

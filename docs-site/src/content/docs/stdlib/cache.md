@@ -1,70 +1,104 @@
 ---
 title: std.cache
-description: Memoization as ordinary Sema decorators — memoize caches within a run, memoize_disk persists across runs.
+description: Memoization as ordinary Sema decorators, with explicit wrapped and cache effects.
 sidebar:
   order: 3
 ---
 
-`std.cache` provides **memoization as a decorator**. Apply `@memoize` to any
-function and its result is cached by `(callee, arguments)` for the duration of the
-run. It is the everyday way to avoid recomputing an expensive step — a model call,
-an embedding, a fetch — that you know is pure for its inputs.
+`std.cache` provides `memoize` (ambient in-run memory) and `memoize_disk`
+(JSON files under `.sema/cache/`). Cache only operations whose result can safely
+be reused for the same callee and arguments. Caching an effectful operation does
+not make that operation pure or remove its authority requirements.
+
+## In-run embeddings
+
+Complete executable project: put this source in `src/main.sema` and use a normal
+`[project]` manifest. No generation model or deterministic test-engine opt-in is
+needed for the built-in hash embedder. The default embedding is deterministic,
+not a claim of learned semantic quality. `embed` returns a `Tensor`, and its
+`model.embed` effect remains explicit. The caller also admits the decorator's
+`memory.read` and `memory.write` effects. The decorator keeps that explicit row;
+it does not need `!{*}`. During this invocation, its `call(fn, args)` proceed
+handle forwards only the admitted inner callable chain's effects. Caller and
+helper rows, module authority and policies still constrain execution, including
+cache hits. The original `require`/`ensure`/`check` contracts remain enforced.
+Proceed expires when the wrapper exits; it is not reusable ambient authority.
+The strict fixture gate exercises this actual compiler/stdlib contract.
+
+Complete executable program — `cache-memory`; [source and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
-from std.cache import memoize, memoize_disk
-```
+from std.cache import memoize
 
-## Why it exists
-
-Caching an expensive AI step is universal, and hand-rolled caches drift into
-bespoke pickle paths and ad-hoc keys (the usual hand-rolled pickle memoization
-helper). `std.cache` standardizes it, and because it is written in Sema as an
-ordinary decorator, you can write your own variants (TTL, namespacing) the same
-way — no framework hooks required.
-
-## `memoize` — cache within a run
-
-`memoize` keys on the callee and its arguments and stores results in the ambient
-`memory` store, so its effect row is `!{memory.read, memory.write}`:
-
-```sema
 @memoize
-def embed(text: str) -> list[f64] !{model.invoke}:
-    return semantic.embed(text)
+def encode(text: str) -> Tensor !{model.embed}:
+    return embed(text)
 
-a = embed("hello")   # computes
-b = embed("hello")   # cache hit — no second model call
+def main() -> None !{model.embed, memory.read, memory.write, observe.record}:
+    first = encode("hello")
+    repeated = encode("hello")
+    changed = encode("different input")
+    ensure sum((first - repeated) ** 2.0) == 0.0
+    ensure sum((first - changed) ** 2.0) > 0.0
+    print("repeated embedding agrees; changed input differs")
 ```
 
-The decorated function's own effects still apply the first time it runs; the cache
-only short-circuits repeats within the same process.
+Run `sema check .` then `SEMA_STRICT=1 sema run .`. The program requires identical
+values for repeated input and different values for a changed input, then prints
+`repeated embedding agrees; changed input differs`. It does not claim a measured
+speedup or second-call backend count.
 
-## `memoize_disk` — persist across runs
+## Persistent, serializable values
 
-`memoize_disk` JSON-encodes each result under `.sema/cache/<hash>.json`, keyed by
-`(callee, arguments)`, so the cache survives process restarts. Its effect row is
-`!{fs.read, fs.write}`:
+Complete executable project (separate from the previous one) with the real native
+HTTP client. `http` exposes server operations, not `http.get`; `net.get` below
+returns the response body and accepts an optional positional options dictionary.
+It needs `net.connect`, not a Python/FFI dependency. Pass the base URL of an owned service with `sema run . -- --base-url http://127.0.0.1:8765`.
+The explicit local fixture service returns `report one: 3 accepted` at
+`/report/one` and `report two: 5 accepted` at `/report/two`. Its synthetic data is
+input-sensitive; the network request and cache are real, not a model fallback.
+
+Complete executable program — `cache-disk`; [source and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
+from std.cache import memoize_disk
+
+args CacheArgs:
+    base_url: str = option("--base-url", default="http://127.0.0.1:8765")
+
 @memoize_disk
 def fetch_report(url: str) -> str !{net.connect}:
-    return http.get(url)
+    return net.get(url, {"timeout_ms": 1000})
 
-# First run writes .sema/cache/<hash>.json; later runs read it back.
+def main() -> None !{net.connect, fs.read, fs.write, observe.record}:
+    first = fetch_report(CacheArgs.base_url + "/report/one")
+    repeated = fetch_report(CacheArgs.base_url + "/report/one")
+    changed = fetch_report(CacheArgs.base_url + "/report/two")
+    ensure first == "report one: 3 accepted"
+    ensure repeated == first
+    ensure changed == "report two: 5 accepted"
+    print("disk cache preserves distinct HTTP report bodies")
 ```
 
-:::note[When to use disk vs. in-run]
-Reach for `memoize` for within-run reuse (embeddings, repeated sub-queries), and
-`memoize_disk` when a result is expensive *and* worth keeping between runs (a
-fetched document, a slow model synthesis). Because the disk cache is JSON, the
-result must be JSON-serializable.
-:::
+This prints `disk cache preserves distinct HTTP report bodies`. The fixture gate
+starts an actual loopback HTTP service, runs this project twice and requires
+exactly one request per distinct URL across both runs. That checks cache misses,
+input-sensitive keys, hits and persistent reuse. The service is closed afterward.
+The cache is JSON-backed; the returned text is serializable. The caller declares
+both the cache effects and the wrapped `net.connect` authority; the
+cache cannot widen a restricting caller policy.
 
-:::tip[Decorators are just functions]
-Any Sema function is a decorator, and a decorator resumes the wrapped call with
-`call(fn, args)`. `memoize` is only ~7 lines of Sema — read it and copy the
-pattern to build a TTL or namespaced variant of your own.
-:::
+## Applying the pattern to remote data
 
-See the exact signatures and effect rows in the generated
-[std.cache API reference](/reference/stdlib-api/cache/).
+A native HTTP wrapper declares `net.connect` and runs beneath a caller and
+policy that admit the endpoint as well as the cache effects. `net.get` returns
+bodies even for HTTP error statuses; use `net.request` and inspect `status` when
+your application needs status admission before caching.
+A decorator cannot widen its caller's authority. Define expiry and invalidation for
+your actual remote data; `memoize_disk` does not supply TTL semantics. Do not cache
+permissions, mutable authorization decisions, or secrets merely because a function
+has repeated arguments.
+
+Decorators resume the wrapped call with `call(fn, args)`. Read the actual
+[std.cache API](/reference/stdlib-api/cache/) and its embedded source before
+building variants; the API reference is generated, not a separately maintained copy.

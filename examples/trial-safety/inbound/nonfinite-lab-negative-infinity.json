@@ -1,0 +1,61 @@
+[
+  {
+    "subject": {
+      "study_id": "SYNTH-STUDY-A",
+      "subject_id": "PSEUDO-001",
+      "site_id": "SITE-X"
+    },
+    "code": "ALT",
+    "value": {
+      "$sema.codec": 1,
+      "$sema.type": "float",
+      "$sema.value": "-infinity"
+    },
+    "unit": "U/L",
+    "collected_epoch_s": 1700000100
+  },
+  {
+    "subject": {
+      "study_id": "SYNTH-STUDY-A",
+      "subject_id": "PSEUDO-001",
+      "site_id": "SITE-X"
+    },
+    "code": "AST",
+    "value": 31.0,
+    "unit": "U/L",
+    "collected_epoch_s": 1700000200
+  },
+  {
+    "subject": {
+      "study_id": "SYNTH-STUDY-B",
+      "subject_id": "PSEUDO-001",
+      "site_id": "SITE-Y"
+    },
+    "code": "ALT",
+    "value": 202.0,
+    "unit": "U/L",
+    "collected_epoch_s": 1700000250
+  },
+  {
+    "subject": {
+      "study_id": "SYNTH-STUDY-A",
+      "subject_id": "PSEUDO-002",
+      "site_id": "SITE-X"
+    },
+    "code": "CRP",
+    "value": 7.0,
+    "unit": "mg/L",
+    "collected_epoch_s": 1700000300
+  },
+  {
+    "subject": {
+      "study_id": "SYNTH-STUDY-A",
+      "subject_id": "PSEUDO-001",
+      "site_id": "SITE-OTHER"
+    },
+    "code": "ALT",
+    "value": 999.0,
+    "unit": "U/L",
+    "collected_epoch_s": 1700000400
+  }
+]

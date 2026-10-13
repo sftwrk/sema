@@ -4,23 +4,105 @@ from semantic_library.policies import LibrarySynthesis
 
 assure gold
 
-pub def sample_citation() -> Citation !{}:
-    return Citation(title="Scheduler Design", authors=["A. Example"], year=2026, uri="doi:mock")
+pub struct LibraryPass:
+    sem "Inspectable consumer draft results, not publication approval"
+    profile: str
+    integrated: Book
+    redacted: Book
 
-pub def sample_claim() -> Claim !{}:
-    return Claim(id="claim-1", text="Schedulers coordinate work safely.", citation=sample_citation(), status=ClaimStatus.supported)
+def text_field(value: str) -> str !{}:
+    require len(value) > 0
+    return value
+
+def year_field(value: int) -> int !{}:
+    require 1400 <= value <= 2200
+    return value
+
+def authors_field(value: list[str]) -> list[str] !{}:
+    require len(value) >= 1
+    for author in value:
+        ensure len(author) > 0
+    return value
+
+def parse_audience(value: str) -> Audience !{}:
+    match value:
+        case "general":
+            return Audience.general
+        case "technical":
+            return Audience.technical
+        case "legal":
+            return Audience.legal
+        case "scientific":
+            return Audience.scientific
+        case _:
+            ensure false
+            return Audience.general
+
+def parse_status(value: str) -> ClaimStatus !{}:
+    match value:
+        case "asserted":
+            return ClaimStatus.asserted
+        case "supported":
+            return ClaimStatus.supported
+        case "contradicted":
+            return ClaimStatus.contradicted
+        case "removed":
+            return ClaimStatus.removed
+        case _:
+            ensure false
+            return ClaimStatus.removed
+
+def parse_citation(raw: dict[str, any]) -> Citation !{}:
+    # Preserve bibliographic integer provenance before typed integer admission.
+    require domain_of(raw["year"]) == "machine_int"
+    return Citation(title=text_field(raw["title"]), authors=authors_field(raw["authors"]), year=year_field(raw["year"]), uri=text_field(raw["uri"]))
+
+def parse_claim(raw: dict[str, any]) -> Claim !{}:
+    return Claim(id=text_field(raw["id"]), text=text_field(raw["text"]), citation=parse_citation(raw["citation"]), status=parse_status(raw["status"]))
+
+def parse_claims(raw: list[dict[str, any]]) -> list[Claim] !{}:
+    mut claims: list[Claim] = []
+    for item in raw:
+        claims.append(parse_claim(item))
+    return claims
+
+def parse_citations(raw: list[dict[str, any]]) -> list[Citation] !{}:
+    mut citations: list[Citation] = []
+    for item in raw:
+        citations.append(parse_citation(item))
+    return citations
+
+def parse_chapter(raw: dict[str, any]) -> Chapter !{}:
+    return Chapter(title=text_field(raw["title"]), body=text_field(raw["body"]), claims=parse_claims(raw["claims"]))
+
+def parse_chapters(raw: list[dict[str, any]]) -> list[Chapter] !{}:
+    mut chapters: list[Chapter] = []
+    for item in raw:
+        chapters.append(parse_chapter(item))
+    return chapters
 
 pub def read_book(path: str) -> Book !{fs.read}:
-    chapter = Chapter(title="Runtime Scheduling", body="Schedulers coordinate work safely.", claims=[sample_claim()])
-    return Book(title="Runtime Systems", audience=Audience.technical, chapters=[chapter], bibliography=[sample_citation()])
+    raw = json.read(path)
+    return Book(title=text_field(raw["title"]), audience=parse_audience(raw["audience"]), chapters=parse_chapters(raw["chapters"]), bibliography=parse_citations(raw["bibliography"]))
 
 pub def read_paper(path: str) -> Paper !{fs.read}:
-    return Paper(title="New Scheduler Design", abstract="A scheduler design.", body="Schedulers coordinate work safely.", claims=[sample_claim()], audience=Audience.technical)
+    raw = json.read(path)
+    return Paper(title=text_field(raw["title"]), abstract=text_field(raw["abstract"]), body=text_field(raw["body"]), claims=parse_claims(raw["claims"]), audience=parse_audience(raw["audience"]))
 
 @LibrarySynthesis
-def main() -> None !{fs.read, fs.write, model.invoke, model.embed, observe.record}:
+pub def run_library(profile: str) -> LibraryPass !{env.read, fs.read, fs.write, model.invoke, model.load("library/models/**"), model.embed, observe.record}:
+    require profile == "consumer-fixture" or profile == "model"
     book = read_book("library/books/runtime-systems.json")
     paper = read_paper("library/papers/new-scheduler-design.json")
-    integrated = integrate(book, paper)
-    redacted = redact(integrated, paper)
-    log.info("semantic operator pass complete", integrated=len(integrated.chapters), redacted=len(redacted.chapters))
+    integrated = integrate(book, paper, profile)
+    redacted = redact(integrated, paper, profile)
+    return LibraryPass(profile=profile, integrated=integrated, redacted=redacted)
+
+pub def selected_profile(value: str) -> str !{}:
+    return value if len(value) > 0 else "consumer-fixture"
+
+
+@LibrarySynthesis
+def main() -> LibraryPass !{env.read, fs.read, fs.write, model.invoke, model.load("library/models/**"), model.embed, observe.record}:
+    selected = env.var("SEMA_LIBRARY_PROFILE")
+    return run_library(selected_profile(selected))

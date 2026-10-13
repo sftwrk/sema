@@ -18,13 +18,30 @@ pub struct LexError {
 }
 
 pub fn lex(src: &str) -> Result<Vec<Token>, LexError> {
+    lex_internal(src, false).map(|lexed| lexed.tokens)
+}
+
+/// Parser metadata maps decoded f-string bytes back to exact source spans.
+/// Ordinary token consumers do not pay for these maps.
+pub(crate) struct Lexed {
+    pub tokens: Vec<Token>,
+    pub string_maps: std::collections::BTreeMap<u32, Vec<Span>>,
+}
+
+pub(crate) fn lex_with_source_maps(src: &str) -> Result<Lexed, LexError> {
+    lex_internal(src, true)
+}
+
+fn lex_internal(src: &str, capture_maps: bool) -> Result<Lexed, LexError> {
     if src.len() > MAX_SOURCE_BYTES {
         return Err(LexError {
             message: format!("source exceeds the {MAX_SOURCE_BYTES}-byte lexer limit"),
             span: Span::new(0, 0),
         });
     }
-    Lexer::new(src).run()
+    let mut lexer = Lexer::new(src);
+    lexer.capture_maps = capture_maps;
+    lexer.run()
 }
 
 struct Lexer<'a> {
@@ -35,6 +52,8 @@ struct Lexer<'a> {
     indents: Vec<u32>,
     bracket_depth: u32,
     at_line_start: bool,
+    capture_maps: bool,
+    string_maps: std::collections::BTreeMap<u32, Vec<Span>>,
 }
 
 impl<'a> Lexer<'a> {
@@ -47,6 +66,8 @@ impl<'a> Lexer<'a> {
             indents: vec![0],
             bracket_depth: 0,
             at_line_start: true,
+            capture_maps: false,
+            string_maps: Default::default(),
         }
     }
 
@@ -82,7 +103,7 @@ impl<'a> Lexer<'a> {
         });
     }
 
-    fn run(mut self) -> Result<Vec<Token>, LexError> {
+    fn run(mut self) -> Result<Lexed, LexError> {
         loop {
             if self.at_line_start && self.bracket_depth == 0 {
                 if !self.handle_line_start()? {
@@ -114,7 +135,10 @@ impl<'a> Lexer<'a> {
         let p = self.pos;
         self.push(Tok::Eof, p);
         self.ensure_token_limit()?;
-        Ok(self.tokens)
+        Ok(Lexed {
+            tokens: self.tokens,
+            string_maps: self.string_maps,
+        })
     }
 
     fn ensure_token_limit(&self) -> Result<(), LexError> {
@@ -370,7 +394,7 @@ impl<'a> Lexer<'a> {
         if let Some(quote @ (b'"' | b'\'')) = self.peek() {
             match word {
                 "f" => {
-                    let s = self.lex_string(start, quote, false)?;
+                    let s = self.lex_fstring(start, quote, false)?;
                     self.push(Tok::FStr(s, false), start);
                     return Ok(());
                 }
@@ -378,7 +402,7 @@ impl<'a> Lexer<'a> {
                 // `{expr}` interpolation still applies and `{{`/`}}` spell
                 // literal braces.
                 "rf" | "fr" => {
-                    let s = self.lex_string(start, quote, true)?;
+                    let s = self.lex_fstring(start, quote, true)?;
                     self.push(Tok::FStr(s, true), start);
                     return Ok(());
                 }
@@ -411,6 +435,16 @@ impl<'a> Lexer<'a> {
         Ok(())
     }
 
+    fn lex_fstring(&mut self, start: usize, quote: u8, raw: bool) -> Result<String, LexError> {
+        if !self.capture_maps {
+            return self.lex_string(start, quote, raw);
+        }
+        let mut map = Vec::new();
+        let text = self.lex_string_mapped(start, quote, raw, Some(&mut map))?;
+        self.string_maps.insert(start as u32, map);
+        Ok(text)
+    }
+
     /// Lexes a string body starting at the opening quote (`"` or `'`;
     /// self.pos points at it). Non-raw bodies resolve escapes (see the match
     /// below — a Python-oriented set; unknown escapes are loud errors, never
@@ -420,16 +454,33 @@ impl<'a> Lexer<'a> {
     /// interpolation splitting in the parser. Triple-quoted bodies
     /// (`"""…"""`/`'''…'''`) are raw and may span lines.
     fn lex_string(&mut self, err_start: usize, quote: u8, raw: bool) -> Result<String, LexError> {
+        self.lex_string_mapped(err_start, quote, raw, None)
+    }
+
+    fn lex_string_mapped(
+        &mut self,
+        err_start: usize,
+        quote: u8,
+        raw: bool,
+        mut map: Option<&mut Vec<Span>>,
+    ) -> Result<String, LexError> {
         debug_assert_eq!(self.peek(), Some(quote));
         if self.peek2() == Some(quote) && self.peek3() == Some(quote) {
-            return self.lex_triple_string(err_start, quote);
+            return self.lex_triple_string(err_start, quote, map);
         }
         self.pos += 1;
         let mut out = String::new();
         loop {
+            let source_start = self.pos;
+            let decoded_start = out.len();
             match self.bump() {
                 None => return Err(self.err("unterminated string literal", err_start)),
-                Some(b) if b == quote => break,
+                Some(b) if b == quote => {
+                    if let Some(map) = &mut map {
+                        map.push(Span::new(source_start as u32, source_start as u32));
+                    }
+                    break;
+                }
                 Some(b'\n') => {
                     return Err(self.err("newline inside string literal", err_start));
                 }
@@ -496,6 +547,18 @@ impl<'a> Lexer<'a> {
                     }
                 }
             }
+            if let Some(map) = &mut map {
+                let decoded = &out[decoded_start..];
+                let original = &self.src[source_start..self.pos];
+                if decoded == original {
+                    map.extend((source_start..self.pos).map(|i| Span::new(i as u32, i as u32 + 1)));
+                } else {
+                    map.extend(std::iter::repeat_n(
+                        Span::new(source_start as u32, self.pos as u32),
+                        decoded.len(),
+                    ));
+                }
+            }
         }
         Ok(out)
     }
@@ -528,7 +591,12 @@ impl<'a> Lexer<'a> {
     }
 
     /// Raw multi-line body between `"""`/`'''` fences; no escape processing.
-    fn lex_triple_string(&mut self, err_start: usize, quote: u8) -> Result<String, LexError> {
+    fn lex_triple_string(
+        &mut self,
+        err_start: usize,
+        quote: u8,
+        mut map: Option<&mut Vec<Span>>,
+    ) -> Result<String, LexError> {
         self.pos += 3;
         let body_start = self.pos;
         loop {
@@ -538,6 +606,12 @@ impl<'a> Lexer<'a> {
                     if b == quote && self.peek2() == Some(quote) && self.peek3() == Some(quote) =>
                 {
                     let body = self.src[body_start..self.pos].to_string();
+                    if let Some(map) = &mut map {
+                        map.extend(
+                            (body_start..self.pos).map(|i| Span::new(i as u32, i as u32 + 1)),
+                        );
+                        map.push(Span::new(self.pos as u32, self.pos as u32));
+                    }
                     self.pos += 3;
                     return Ok(body);
                 }
@@ -586,6 +660,71 @@ impl<'a> Lexer<'a> {
             }
         }
         let raw: String = self.src[start..self.pos].replace('_', "");
+        // A unit glued to the number makes a quantity literal (§5.55):
+        // `250ms`, `2.5nm`, `5mM`, `1.2kDa`, `2m^2`, `1s^-1`. The unit table
+        // decides which spellings are units, so a stray letter is a loud error
+        // rather than two adjacent atoms.
+        let next_char = |lexer: &Self| lexer.src[lexer.pos..].chars().next();
+        if next_char(self).is_some_and(|c| sema_syntax::units::is_symbol_char(c) || c == '_') {
+            let unit_start = self.pos;
+            while let Some(c) = next_char(self).filter(|c| {
+                sema_syntax::units::is_symbol_char(*c) || c.is_ascii_alphanumeric() || *c == '_'
+            }) {
+                self.pos += c.len_utf8();
+            }
+            // An integer power glued to the unit: `m^2`, `s^-1` (never `s ^ 2`).
+            let exponent_digits = match (self.peek(), self.peek2(), self.peek3()) {
+                (Some(b'^'), Some(d), _) if d.is_ascii_digit() => Some(1),
+                (Some(b'^'), Some(b'-' | b'+'), Some(d)) if d.is_ascii_digit() => Some(2),
+                _ => None,
+            };
+            if let Some(skip) = exponent_digits {
+                self.pos += skip;
+                while self.peek().is_some_and(|b| b.is_ascii_digit()) {
+                    self.pos += 1;
+                }
+            }
+            let unit = &self.src[unit_start..self.pos];
+            let shown: String = raw.chars().take(24).collect();
+            let ellipsis = if shown.len() < raw.len() { "…" } else { "" };
+            let scale = match sema_syntax::units::literal_unit(unit) {
+                Ok((scale, _)) => scale,
+                Err(error) => {
+                    // Echo at most a short prefix: a mutated source can glue a
+                    // number to an arbitrarily long identifier.
+                    let unit_shown: String = unit.chars().take(24).collect();
+                    let unit_ellipsis = if unit_shown.len() < unit.len() {
+                        "…"
+                    } else {
+                        ""
+                    };
+                    let message = match error {
+                        sema_syntax::units::UnitError::Affine(_) => error.to_string(),
+                        sema_syntax::units::UnitError::Unknown(_) => format!(
+                            "unknown unit `{unit_shown}{unit_ellipsis}` after number `{shown}{ellipsis}`; a quantity literal takes one SI unit symbol with an optional prefix and integer power (`2.5nm`, `5mM`, `310K`, `2m^2`), compound units go through `Quantity({shown}, \"m/s\")` (write `{shown} * {unit_shown}{unit_ellipsis}` to multiply by a name)"
+                        ),
+                        other => format!("invalid unit `{unit_shown}{unit_ellipsis}` after number `{shown}{ellipsis}`: {other}"),
+                    };
+                    return Err(self.err(message, start));
+                }
+            };
+            let value: f64 = raw.parse().map_err(|_| {
+                self.err(
+                    format!("invalid quantity magnitude `{shown}{ellipsis}`"),
+                    start,
+                )
+            })?;
+            if !(value * scale).is_finite() {
+                return Err(self.err(
+                    format!(
+                        "quantity literal `{shown}{ellipsis}{unit}` exceeds the finite f64 range"
+                    ),
+                    start,
+                ));
+            }
+            self.push(Tok::Quantity(value, unit.to_string()), start);
+            return Ok(());
+        }
         if is_float {
             let v: f64 = raw
                 .parse()
@@ -674,6 +813,32 @@ impl<'a> Lexer<'a> {
             (b'>', Some(b'>')) => {
                 self.pos += 2;
                 Tok::Shr
+            }
+            // Augmented assignment. `**`/`//` are matched by their own arms
+            // (`//=` first), so `**=` still lexes as `**` `=` exactly as before.
+            (b'/', Some(b'/')) if self.peek3() == Some(b'=') => {
+                self.pos += 3;
+                Tok::SlashSlashAssign
+            }
+            (b'+', Some(b'=')) => {
+                self.pos += 2;
+                Tok::PlusAssign
+            }
+            (b'-', Some(b'=')) => {
+                self.pos += 2;
+                Tok::MinusAssign
+            }
+            (b'*', Some(b'=')) => {
+                self.pos += 2;
+                Tok::StarAssign
+            }
+            (b'/', Some(b'=')) => {
+                self.pos += 2;
+                Tok::SlashAssign
+            }
+            (b'%', Some(b'=')) => {
+                self.pos += 2;
+                Tok::PercentAssign
             }
             (b'*', Some(b'*')) => {
                 self.pos += 2;
@@ -784,6 +949,149 @@ mod tests {
         assert!(toks.contains(&Tok::Arrow));
         assert!(toks.contains(&Tok::NotEq));
         assert!(toks.contains(&Tok::SlashSlash));
+    }
+
+    #[test]
+    fn quantity_literals_glue_a_registered_unit() {
+        let toks = kinds("a = 250ms + 1.5s + 1_000us + 1e3ns + 5min + 2h\n");
+        for (value, unit) in [
+            (250.0, "ms"),
+            (1.5, "s"),
+            (1_000.0, "us"),
+            (1_000.0, "ns"),
+            (5.0, "min"),
+            (2.0, "h"),
+        ] {
+            assert!(
+                toks.contains(&Tok::Quantity(value, unit.into())),
+                "{value}{unit}"
+            );
+        }
+        // Separated by whitespace, a number and a name stay two tokens.
+        assert!(kinds("x = 5 s\n").contains(&Tok::Int(5)));
+        // `x[0].id`, ranges, and exponents are unaffected.
+        assert!(kinds("1e5\n").contains(&Tok::Float(1e5, "1e5".into())));
+    }
+
+    #[test]
+    fn quantity_literals_take_every_si_unit_with_prefix_and_power() {
+        let toks = kinds(
+            "a = [2.5nm, 310K, 5mM, 1.2kDa, 30pS, 70mV, 1e-10m, 2m^2, 1s^-1, 3µM, 4uM, 1.5Å, 2angstrom, 10kΩ, 9.81m, 1s^2, 4mol, 2cd, 101Pa, 1Mm]\n",
+        );
+        for (value, unit) in [
+            (2.5, "nm"),
+            (310.0, "K"),
+            (5.0, "mM"),
+            (1.2, "kDa"),
+            (30.0, "pS"),
+            (70.0, "mV"),
+            (1e-10, "m"),
+            (2.0, "m^2"),
+            (1.0, "s^-1"),
+            (3.0, "µM"),
+            (4.0, "uM"),
+            (1.5, "Å"),
+            (2.0, "angstrom"),
+            (10.0, "kΩ"),
+            (9.81, "m"),
+            (1.0, "s^2"),
+            (4.0, "mol"),
+            (2.0, "cd"),
+            (101.0, "Pa"),
+            (1.0, "Mm"),
+        ] {
+            assert!(
+                toks.contains(&Tok::Quantity(value, unit.into())),
+                "{value}{unit}: {toks:?}"
+            );
+        }
+        // `-70mV` is unary minus applied to the literal.
+        let negative = kinds("v = -70mV\n");
+        assert!(
+            negative.contains(&Tok::Minus) && negative.contains(&Tok::Quantity(70.0, "mV".into()))
+        );
+        // A spaced caret is the bitwise operator, not a unit power.
+        let spaced = kinds("x = 2m ^ 2\n");
+        assert!(spaced.contains(&Tok::Quantity(2.0, "m".into())) && spaced.contains(&Tok::Caret));
+    }
+
+    #[test]
+    fn unknown_unit_suffix_is_a_lex_error_naming_the_rule() {
+        let error = lex("y = 5x\n").unwrap_err();
+        assert!(
+            error.message.contains("unknown unit `x`"),
+            "{}",
+            error.message
+        );
+        assert!(
+            error.message.contains("Quantity(5, \"m/s\")"),
+            "{}",
+            error.message
+        );
+        let affine = lex("t = 37degC\n").unwrap_err();
+        assert!(
+            affine.message.contains("celsius(37.0)"),
+            "{}",
+            affine.message
+        );
+        let prefixed = lex("t = 5kmin\n").unwrap_err();
+        assert!(
+            prefixed.message.contains("unknown unit `kmin`"),
+            "{}",
+            prefixed.message
+        );
+        let power = lex("a = 2m^99\n").unwrap_err();
+        assert!(power.message.contains("exceeds ±64"), "{}", power.message);
+    }
+
+    #[test]
+    fn augmented_assignment_operators() {
+        let toks = kinds("a += 1\nb -= 1\nc *= 1\nd /= 1\ne //= 1\nf %= 1\n");
+        for op in [
+            Tok::PlusAssign,
+            Tok::MinusAssign,
+            Tok::StarAssign,
+            Tok::SlashAssign,
+            Tok::SlashSlashAssign,
+            Tok::PercentAssign,
+        ] {
+            assert_eq!(toks.iter().filter(|t| **t == op).count(), 1, "{op:?}");
+        }
+    }
+
+    #[test]
+    fn augmented_assignment_does_not_change_existing_sequences() {
+        // `x=-1` is `=` then `-1`; `**=`/`~+`/`~-` keep their old split.
+        let tok_of = |src: &str| -> Vec<Tok> {
+            let mut toks = kinds(src);
+            toks.retain(|t| !matches!(t, Tok::Newline | Tok::Eof));
+            toks
+        };
+        let x = || Tok::Ident("x".into());
+        let y = || Tok::Ident("y".into());
+        assert_eq!(
+            tok_of("f(x=-1)\n"),
+            vec![
+                Tok::Ident("f".into()),
+                Tok::LParen,
+                x(),
+                Tok::Assign,
+                Tok::Minus,
+                Tok::Int(1),
+                Tok::RParen
+            ]
+        );
+        assert_eq!(
+            tok_of("x**=y\n"),
+            vec![x(), Tok::StarStar, Tok::Assign, y()]
+        );
+        assert_eq!(tok_of("x~+=y\n"), vec![x(), Tok::SemAdd, Tok::Assign, y()]);
+        assert_eq!(tok_of("x~-=y\n"), vec![x(), Tok::SemSub, Tok::Assign, y()]);
+        assert_eq!(tok_of("x->y\n"), vec![x(), Tok::Arrow, y()]);
+        assert_eq!(tok_of("x//y\n"), vec![x(), Tok::SlashSlash, y()]);
+        assert_eq!(tok_of("x<=y\n"), vec![x(), Tok::LtEq, y()]);
+        assert_eq!(tok_of("x!=y\n"), vec![x(), Tok::NotEq, y()]);
+        assert_eq!(tok_of("x==-y\n"), vec![x(), Tok::Eq, Tok::Minus, y()]);
     }
 
     #[test]

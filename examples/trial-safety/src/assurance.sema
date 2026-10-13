@@ -1,0 +1,121 @@
+from trial_safety.domain import AdverseEvent
+from trial_safety.inputs import admit_event, read_safety_reports, read_events, read_labs
+from trial_safety.intake import intake_reports
+from trial_safety.review import prepare_board_packets
+from trial_safety.supervision import run_safety_batch
+
+assure gold
+
+def publish_input_files(reports_path: str, events_path: str, labs_path: str) !{fs.read, fs.write, model.invoke, model.embed, ffi.call, observe.record}:
+    reports = read_safety_reports(reports_path)
+    prior = read_events(events_path)
+    labs = read_labs(labs_path)
+    events = intake_reports(reports, prior)
+    return prepare_board_packets(events, labs)
+
+test "finite fractional lab values survive files and board projection":
+    raw = json.read("state/labs.json")
+    raw[0]["value"] = 17.125
+    fs.write_text("state/changed-fractional-labs.json", json.stringify(raw))?
+    prior = json.read("state/adverse-events.json")
+    prior[0]["id"] = "fractional-lab-event"
+    fs.write_text("state/changed-fractional-event.json", json.stringify(prior))?
+    admitted = read_labs("state/changed-fractional-labs.json")
+    batch = prepare_board_packets(read_events("state/changed-fractional-event.json"), admitted)
+    ensure len(batch.accepted) == 1 and batch.quarantined == []
+    ensure batch.accepted[0].lab_findings[0].value == 17.125
+    ensure json.read("out/board/fractional-lab-event.json")["lab_findings"][0]["value"] == 17.125
+
+test "actual nonfinite lab files fail before any board write":
+    prior = json.read("state/adverse-events.json")
+    prior[0]["id"] = "nonfinite-no-write"
+    fs.write_text("state/changed-nonfinite-event.json", json.stringify(prior))?
+    fs.write_text("state/changed-empty-reports.json", "[]")?
+    for file in ["inbound/nonfinite-lab-nan.json", "inbound/nonfinite-lab-positive-infinity.json", "inbound/nonfinite-lab-negative-infinity.json"]:
+        ensure not is_finite(json.read(file)[0]["value"])
+        mut rejected = false
+        expect batch = publish_input_files("state/changed-empty-reports.json", "state/changed-nonfinite-event.json", file):
+            pass
+        except ContractViolation:
+            rejected = true
+        ensure rejected
+        ensure not fs.exists("out/board/nonfinite-no-write.json")
+
+test "duplicate reports and prior identities in real files are rejected before board writes":
+    mut reports_rejected = false
+    expect batch = publish_input_files("inbound/duplicate-report-ids.json", "state/adverse-events.json", "state/labs.json"):
+        pass
+    except ContractViolation:
+        reports_rejected = true
+    ensure reports_rejected
+    ensure not fs.exists("out/board/evt-identity-report.json")
+    mut priors_rejected = false
+    expect batch = publish_input_files("inbound/safety-reports.json", "inbound/duplicate-prior-ids.json", "state/labs.json"):
+        pass
+    except ContractViolation:
+        priors_rejected = true
+    ensure priors_rejected
+    ensure not fs.exists("out/board/identity-prior.json")
+
+test "final batch collisions preflight every event before the first board write":
+    # Decode each valid record independently to exercise publication's separate
+    # whole-batch identity boundary instead of merely testing the file loader.
+    events = [admit_event(raw) for raw in json.read("inbound/duplicate-final-ids.json")]
+    ensure len(events) == 3
+    ensure events[0].id == "identity-first"
+    ensure events[1].id == events[2].id
+    ensure events[1].subject != events[2].subject
+    mut rejected = false
+    expect batch = prepare_board_packets(events, read_labs("state/labs.json")):
+        pass
+    except ContractViolation:
+        rejected = true
+    ensure rejected
+    ensure not fs.exists("out/board/identity-first.json")
+    ensure not fs.exists("out/board/identity-prior.json")
+
+test "generated event identity cannot collide with a different prior subject":
+    mut rejected = false
+    expect batch = publish_input_files("inbound/cross-report.json", "inbound/cross-prior.json", "state/labs.json"):
+        pass
+    except ContractViolation:
+        rejected = true
+    ensure rejected
+    ensure not fs.exists("out/board/evt-identity-cross.json")
+
+test "same-path identity mutation is not masked by prior successful admission":
+    raw = json.read("inbound/safety-reports.json")
+    fs.write_text("state/changed-identity-reports.json", json.stringify(raw))?
+    ensure len(read_safety_reports("state/changed-identity-reports.json")) == 3
+    raw[1]["id"] = raw[0]["id"]
+    fs.write_text("state/changed-identity-reports.json", json.stringify(raw))?
+    mut rejected = false
+    expect reports = read_safety_reports("state/changed-identity-reports.json"):
+        pass
+    except ContractViolation:
+        rejected = true
+    ensure rejected
+
+test "timestamp domains reject booleans strings and negative integers":
+    for literal in ["true", "false", "\"1700000000\"", "-1"]:
+        reports = json.read("inbound/safety-reports.json")
+        reports[0]["received_epoch_s"] = json.decode(literal)
+        fs.write_text("state/changed-invalid-time-domain.json", json.stringify(reports))?
+        mut rejected = false
+        expect values = read_safety_reports("state/changed-invalid-time-domain.json"):
+            pass
+        except ContractViolation:
+            rejected = true
+        ensure rejected
+
+test "path-like event identity is denied before another candidate is written":
+    raw = json.read("inbound/duplicate-final-ids.json")
+    raw[1]["id"] = "nested/identity-prior"
+    fs.write_text("state/changed-path-identity.json", json.stringify(raw))?
+    mut rejected = false
+    expect events = read_events("state/changed-path-identity.json"):
+        pass
+    except ContractViolation:
+        rejected = true
+    ensure rejected
+    ensure not fs.exists("out/board/identity-first.json")

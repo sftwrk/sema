@@ -1,17 +1,172 @@
-from robotics_cell.domain import WorkOrder
-from robotics_cell.policies import CellRuntime
-from robotics_cell.supervision import run_supervised_order
+from robotics_cell.domain import FaultEvent, FaultKind, JointVector, MotionPlan, Pose, RobotState, TelemetryFrame, WorkOrder, is_bin_id, plan_duration_budget, resolve_bin_pose
+from robotics_cell.interop import trapezoid_profile
+from robotics_cell.planner import build_nominal_plan, detect_fault, distance_between
+from robotics_cell.policies import OfflinePlanning
+from std.json import encode as encode_json
+
+import math
 
 assure gold
 
-def read_work_orders(path: str) !{fs.read}:
-    return []
+pub def parse_robot_state(label: str) -> RobotState !{}:
+    states = {"idle": RobotState.idle, "moving": RobotState.moving, "gripping": RobotState.gripping, "blocked": RobotState.blocked, "faulted": RobotState.faulted, "safe_stopped": RobotState.safe_stopped}
+    ensure label in states
+    return states[label]
 
-@CellRuntime
-def main() -> None !{fs.read, fs.write, ffi.call, net.connect, model.invoke, model.embed, code.patch, observe.record}:
-    orders = read_work_orders("config/orders.json")
+struct TelemetryRow:
+    order_id: str where len(value) > 0
+    epoch_us: i64 where value >= 0
+    x_mm: f64
+    y_mm: f64
+    z_mm: f64
+    roll_rad: f64
+    pitch_rad: f64
+    yaw_rad: f64
+    values_rad: list[f64] where len(value) == 6
+    gripper_force_n: f32 where value >= 0.0
+    vibration_rms: f32 where value >= 0.0
+    state: RobotState coerce by parse_robot_state
+
+pub struct OrderObservation:
+    order_id: str
+    frame: TelemetryFrame
+
+pub struct InputEvidence:
+    path: str
+    sha256: str
+
+pub struct OfflineOrderAnalysis:
+    order: WorkOrder
+    plan: MotionPlan
+    frames: int
+    faults: list[FaultEvent]
+    final_state: RobotState
+    timed_out: bool
+    observed_idle: bool
+    hardware_executed: bool
+    nominal_profile: list[f64]
+    nominal_duration_ms: int
+    latency_budget_ms: int
+    budget_feasible: bool
+    elapsed_us: i64
+    latency_budget_us: i64
+
+pub struct OfflineAnalysis:
+    profile: str
+    orders_sources: list[InputEvidence]
+    telemetry_sources: list[InputEvidence]
+    analyses: list[OfflineOrderAnalysis]
+
+pub def discover_input_files(input_dir: str) -> list[str] !{fs.read}:
+    require path.is_relative_to(input_dir, "config") and not path.contains_parent_ref(input_dir)
+    require fs.is_dir(input_dir)
+    mut files: list[str] = []
+    for name in sorted(fs.list(input_dir)):
+        ensure not path.contains_parent_ref(name) and "/" not in name and "\\" not in name
+        if not name.endswith(".json"):
+            continue
+        input_path = f"{input_dir}/{name}"
+        ensure fs.is_file(input_path)
+        files.append(input_path)
+    ensure len(files) > 0
+    return files
+
+pub def read_work_orders(input_path: str) -> Result[list[WorkOrder], ContractViolation] !{fs.read}:
+    require path.is_relative_to(input_path, "config") and not path.contains_parent_ref(input_path)
+    raw_orders = json.read(input_path)
+    ensure domain_of(raw_orders) == "list"
+    mut orders: list[WorkOrder] = []
+    for raw in raw_orders:
+        ensure domain_of(raw) == "dict"
+        ensure all(field in raw for field in ["id", "source_bin", "target_bin", "sku", "max_latency_ms"])
+        ensure all(domain_of(raw[field]) == "str" for field in ["id", "source_bin", "target_bin", "sku"])
+        ensure domain_of(raw["max_latency_ms"]) == "machine_int"
+        ensure raw["max_latency_ms"] > 0
+        order = WorkOrder.parse(raw)?
+        ensure len(order.sku) > 0
+        ensure is_bin_id(order.source_bin) and is_bin_id(order.target_bin)
+        ensure order.source_bin != order.target_bin
+        ensure all(previous.id != order.id for previous in orders)
+        orders.append(order)
+    ensure len(orders) > 0
+    return Ok(orders)
+
+pub def require_telemetry_scalar(raw: any) -> None !{}:
+    require domain_of(raw) == "machine_int" or domain_of(raw) == "real"
+    require is_finite(raw)
+
+pub def read_observations(input_path: str) -> Result[list[OrderObservation], ContractViolation] !{fs.read}:
+    require path.is_relative_to(input_path, "config") and not path.contains_parent_ref(input_path)
+    raw_observations = json.read(input_path)
+    ensure domain_of(raw_observations) == "list"
+    mut observations: list[OrderObservation] = []
+    for raw in raw_observations:
+        ensure domain_of(raw) == "dict"
+        ensure all(field in raw for field in ["order_id", "epoch_us", "x_mm", "y_mm", "z_mm", "roll_rad", "pitch_rad", "yaw_rad", "values_rad", "gripper_force_n", "vibration_rms", "state"])
+        ensure domain_of(raw["order_id"]) == "str" and domain_of(raw["state"]) == "str"
+        ensure domain_of(raw["epoch_us"]) == "machine_int" and raw["epoch_us"] >= 0
+        for field in ["x_mm", "y_mm", "z_mm", "roll_rad", "pitch_rad", "yaw_rad", "gripper_force_n", "vibration_rms"]:
+            require_telemetry_scalar(raw[field])
+        ensure domain_of(raw["values_rad"]) == "list"
+        ensure len(raw["values_rad"]) == 6
+        for joint_value in raw["values_rad"]:
+            require_telemetry_scalar(joint_value)
+        row = TelemetryRow.parse(raw)?
+        pose = Pose(x_mm=row.x_mm, y_mm=row.y_mm, z_mm=row.z_mm, roll_rad=row.roll_rad, pitch_rad=row.pitch_rad, yaw_rad=row.yaw_rad)
+        frame = TelemetryFrame(epoch_us=row.epoch_us, pose=pose, joints=JointVector(values_rad=row.values_rad), gripper_force_n=row.gripper_force_n, vibration_rms=row.vibration_rms, state=row.state)
+        observations.append(OrderObservation(order_id=row.order_id, frame=frame))
+    ensure len(observations) > 0
+    return Ok(observations)
+
+pub def analyze_order(order: WorkOrder, frames: list[TelemetryFrame]) -> OfflineOrderAnalysis !{}:
+    require len(frames) > 0
+    require all(frames[i].epoch_us < frames[i + 1].epoch_us for i in range(len(frames) - 1))
+    elapsed_us = frames[-1].epoch_us - frames[0].epoch_us
+    latency_budget_ms = plan_duration_budget(order)
+    latency_budget_us = latency_budget_ms * 1000
+    plan = build_nominal_plan(order, resolve_bin_pose(order.source_bin), resolve_bin_pose(order.target_bin))
+    nominal_profile = trapezoid_profile(distance_between(plan.segments[0].start, plan.segments[0].finish), 600.0, 1200.0)
+    nominal_duration_ms = max(1, int(math.ceil(nominal_profile[-1] * 1000.0)))
+    mut faults: list[FaultEvent] = []
+    for frame in frames:
+        match detect_fault(order, frame):
+            case Some(fault):
+                faults.append(fault)
+            case None:
+                pass
+    final_state = frames[-1].state
+    return OfflineOrderAnalysis(order=order, plan=plan, frames=len(frames), faults=faults, final_state=final_state, timed_out=(final_state == RobotState.moving or final_state == RobotState.gripping or elapsed_us > latency_budget_us), observed_idle=final_state == RobotState.idle, hardware_executed=false, nominal_profile=nominal_profile, nominal_duration_ms=nominal_duration_ms, latency_budget_ms=latency_budget_ms, budget_feasible=nominal_duration_ms <= latency_budget_ms, elapsed_us=elapsed_us, latency_budget_us=latency_budget_us)
+
+pub def analyze_files(orders_files: list[str], telemetry_files: list[str]) -> OfflineAnalysis !{fs.read}:
+    require len(orders_files) > 0 and len(telemetry_files) > 0
+    mut orders: list[WorkOrder] = []
+    mut orders_sources: list[InputEvidence] = []
+    for input_path in sorted(orders_files):
+        for order in read_work_orders(input_path)?:
+            ensure all(previous.id != order.id for previous in orders)
+            orders.append(order)
+        orders_sources.append(InputEvidence(path=input_path, sha256=file_sha256(input_path)))
+    mut observations: list[OrderObservation] = []
+    mut telemetry_sources: list[InputEvidence] = []
+    for input_path in sorted(telemetry_files):
+        for observation in read_observations(input_path)?:
+            observations.append(observation)
+        telemetry_sources.append(InputEvidence(path=input_path, sha256=file_sha256(input_path)))
+    ensure all(any(order.id == observation.order_id for order in orders) for observation in observations)
+    mut analyses: list[OfflineOrderAnalysis] = []
     for order in orders:
-        pick = resolve_bin_pose(order.source_bin)
-        place = resolve_bin_pose(order.target_bin)
-        summary = run_supervised_order(order, pick, place)
-        log.info("order complete", order=summary.order_id, faulted=summary.faulted)
+        frames = [observation.frame for observation in observations if observation.order_id == order.id]
+        analyses.append(analyze_order(order, frames))
+    return OfflineAnalysis(profile="offline-planning-telemetry", orders_sources=orders_sources, telemetry_sources=telemetry_sources, analyses=analyses)
+
+pub def analyze_inputs(orders_path: str, telemetry_path: str) -> OfflineAnalysis !{fs.read}:
+    return analyze_files([orders_path], [telemetry_path])
+
+pub def analyze_discovered(orders_dir: str, telemetry_dir: str) -> OfflineAnalysis !{fs.read}:
+    return analyze_files(discover_input_files(orders_dir), discover_input_files(telemetry_dir))
+
+@OfflinePlanning
+pub def main() -> OfflineAnalysis !{fs.read, fs.write}:
+    analysis = analyze_discovered("config/orders", "config/telemetry")
+    fs.write_text("state/offline-analysis.json", encode_json(analysis))?
+    return analysis

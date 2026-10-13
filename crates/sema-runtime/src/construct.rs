@@ -14,6 +14,220 @@ use crate::interp::{type_last_name, Ctx, Interp};
 use crate::value::*;
 
 impl Interp {
+    /// Validate an already shape-decoded complete result without constructing,
+    /// normalizing, defaulting, or replacing any part of it. The complete-plan
+    /// admission pass must first prove these predicates pure and bound their
+    /// verifier work; this traversal does not grant authority to predicates.
+    /// Call before repair, after each repair, and before publishing the result.
+    pub(crate) fn validate_complete_value(
+        &mut self,
+        ctx: &Ctx,
+        value: &Value,
+        span: Span,
+    ) -> ExecResult<()> {
+        self.validate_complete_value_inner(
+            ctx,
+            value,
+            span,
+            0,
+            &mut 0,
+            &mut std::collections::HashSet::new(),
+        )
+    }
+
+    fn validate_complete_value_inner(
+        &mut self,
+        ctx: &Ctx,
+        value: &Value,
+        span: Span,
+        depth: usize,
+        nodes: &mut usize,
+        active: &mut std::collections::HashSet<(u8, usize)>,
+    ) -> ExecResult<()> {
+        // Share the existing runtime-value traversal ceilings and aggregate
+        // identities. Count occurrences, not distinct pointers: shared DAGs
+        // must not turn a small graph into unbounded predicate work.
+        let limits = DEFAULT_VALUE_RENDER_LIMITS;
+        if depth > limits.depth || *nodes >= limits.nodes {
+            return self.err_at(
+                ctx,
+                span,
+                "ResourceLimit",
+                "complete result validation exceeds the runtime value traversal limit",
+            );
+        }
+        *nodes += 1;
+        let identity = aggregate_identity(value);
+        if let Some(identity) = identity {
+            if !active.insert(identity) {
+                return self.err_at(
+                    ctx,
+                    span,
+                    "ValueEncodingError",
+                    "complete result validation encountered a reference cycle",
+                );
+            }
+        }
+        // Keep cleanup outside the fallible walk so every error restores the
+        // active path. Immutable borrows are safe under admission's purity rule.
+        let result = (|| -> ExecResult<()> {
+            match value {
+                Value::Struct(record) => {
+                    let Some(info) = self.structs.get(&record.ty) else {
+                        return self.err_at(
+                            ctx,
+                            span,
+                            "TypeError",
+                            &format!("unknown complete result struct {}", record.ty),
+                        );
+                    };
+                    let decl = info.decl.clone();
+                    let module = info.module.clone();
+                    {
+                        let fields = record.fields.borrow();
+                        if let Some(extra) = fields
+                            .keys()
+                            .find(|name| !decl.fields.iter().any(|field| &field.name == *name))
+                        {
+                            return self.err_at(
+                                ctx,
+                                span,
+                                "TypeError",
+                                &format!("unknown field `{extra}` for {}", record.ty),
+                            );
+                        }
+                        for field in &decl.fields {
+                            let Some(nested) = fields.get(&field.name) else {
+                                return self.err_at(
+                                    ctx,
+                                    span,
+                                    "TypeError",
+                                    &format!("missing field `{}` for {}", field.name, record.ty),
+                                );
+                            };
+                            self.validate_complete_value_inner(
+                                ctx,
+                                nested,
+                                span,
+                                depth + 1,
+                                nodes,
+                                active,
+                            )?;
+                            // Use the existing structural error payload, with
+                            // identical raw/normalized values: no coerce-by runs.
+                            self.check_field_refinement(
+                                &module, &record.ty, field, nested, nested, "model", span,
+                            )?;
+                        }
+                    }
+                    let policy_depth = self.policies.len();
+                    if let Some(attached) = self.module_policies.get(&module) {
+                        self.policies.extend(attached.iter().cloned());
+                    }
+                    let checked = self.check_invariants(ctx, &decl, &module, value, span);
+                    self.policies.truncate(policy_depth);
+                    checked?;
+                }
+                Value::List(items) => {
+                    for nested in items.borrow().iter() {
+                        self.validate_complete_value_inner(
+                            ctx,
+                            nested,
+                            span,
+                            depth + 1,
+                            nodes,
+                            active,
+                        )?;
+                    }
+                }
+                Value::Tuple(items) => {
+                    for nested in items.iter() {
+                        self.validate_complete_value_inner(
+                            ctx,
+                            nested,
+                            span,
+                            depth + 1,
+                            nodes,
+                            active,
+                        )?;
+                    }
+                }
+                Value::Dict(items) => {
+                    for (key, nested) in items.borrow().entries() {
+                        self.validate_complete_value_inner(
+                            ctx,
+                            key,
+                            span,
+                            depth + 1,
+                            nodes,
+                            active,
+                        )?;
+                        self.validate_complete_value_inner(
+                            ctx,
+                            nested,
+                            span,
+                            depth + 1,
+                            nodes,
+                            active,
+                        )?;
+                    }
+                }
+                Value::Enum(variant) => {
+                    for nested in &variant.payload {
+                        self.validate_complete_value_inner(
+                            ctx,
+                            nested,
+                            span,
+                            depth + 1,
+                            nodes,
+                            active,
+                        )?;
+                    }
+                }
+                Value::FiniteSet(items) => {
+                    for nested in items.values() {
+                        self.validate_complete_value_inner(
+                            ctx,
+                            nested,
+                            span,
+                            depth + 1,
+                            nodes,
+                            active,
+                        )?;
+                    }
+                }
+                Value::Error(error) => {
+                    for nested in &error.evidence {
+                        self.validate_complete_value_inner(
+                            ctx,
+                            nested,
+                            span,
+                            depth + 1,
+                            nodes,
+                            active,
+                        )?;
+                    }
+                    for (_, nested) in &error.fields {
+                        self.validate_complete_value_inner(
+                            ctx,
+                            nested,
+                            span,
+                            depth + 1,
+                            nodes,
+                            active,
+                        )?;
+                    }
+                }
+                _ => {} // Scalar/native leaves: their shape is the caller's job.
+            }
+            Ok(())
+        })();
+        if let Some(identity) = identity {
+            active.remove(&identity);
+        }
+        result
+    }
+
     pub fn construct_struct(
         &mut self,
         ctx: &Ctx,
@@ -33,6 +247,17 @@ impl Interp {
                 fields.insert(f.name.clone(), v.clone());
             }
         }
+        // The std.agents `Budget` record has exactly the budget vocabulary's
+        // keys (§5.54, D150): an unknown or retired field would be silently
+        // uncapped, so it is refused here with the same fix-it as a clause.
+        if name == "Budget" && module == "agents" {
+            if let Some(message) = kwargs
+                .iter()
+                .find_map(|(key, _)| crate::budget::record_key_error(key))
+            {
+                return self.err_at(ctx, span, "BudgetError", &message);
+            }
+        }
         for (k, v) in kwargs {
             fields.insert(k, v);
         }
@@ -46,12 +271,101 @@ impl Interp {
                 fields.insert(f.name.clone(), v);
             }
         }
+        // A field declared with a dimension (`conductance: Quantity[S]`,
+        // §5.55) is checked at construction like a parameter.
+        for f in &decl.fields {
+            let dimensioned = matches!(
+                &f.ty.kind,
+                TypeKind::Named { path, args } if path.len() == 1 && path[0] == "Quantity" && args.len() == 1
+            );
+            if !dimensioned {
+                continue;
+            }
+            let Some(value) = fields.get(&f.name).cloned() else {
+                continue;
+            };
+            if matches!(value, Value::None) && f.default.is_none() {
+                continue; // an omitted field without a default stays unset
+            }
+            if let Err(reason) = self.coerce_runtime_annotation(value, &f.ty) {
+                let detail = reason
+                    .strip_prefix(crate::interop::DIMENSION_REASON)
+                    .unwrap_or(&reason);
+                return self.err_at(
+                    ctx,
+                    span,
+                    crate::interop::annotation_error_kind(&reason),
+                    &format!(
+                        "field '{}' of {name} has the wrong dimension: {detail}",
+                        f.name
+                    ),
+                );
+            }
+        }
+        for field in &decl.fields {
+            if let Some(value) = fields.get(&field.name) {
+                self.check_field_refinement(&module, name, field, value, value, "caller", span)?;
+            }
+        }
         let val = Value::Struct(Rc::new(StructVal {
             ty: name.to_string(),
             fields: RefCell::new(fields),
         }));
         self.check_invariants(ctx, &decl, module.as_str(), &val, span)?;
         Ok(val)
+    }
+
+    fn check_field_refinement(
+        &mut self,
+        module: &str,
+        owner: &str,
+        field: &FieldDecl,
+        raw: &Value,
+        normalized: &Value,
+        blame: &str,
+        span: Span,
+    ) -> ExecResult<()> {
+        let Some(predicate) = &field.where_ else {
+            return Ok(());
+        };
+        let scope = Ctx {
+            module: module.to_string(),
+            env: self.menv(module).child(),
+        };
+        scope.env.declare("value", normalized.clone());
+        let before = self.policies.len();
+        if let Some(attached) = self.module_policies.get(module) {
+            self.policies.extend(attached.iter().cloned());
+        }
+        let result = self.eval_truth(&scope, predicate);
+        self.policies.truncate(before);
+        if !result? {
+            return Err(Flow::Error(RtError::with_fields(
+                "ContractViolation",
+                format!("{owner}.{} failed its field where-clause", field.name),
+                vec![
+                    (
+                        "field_path".to_string(),
+                        Value::str(format!("{owner}.{}", field.name)),
+                    ),
+                    (
+                        "descriptor".to_string(),
+                        Value::str(field.sem.clone().unwrap_or_default()),
+                    ),
+                    ("raw_value".to_string(), raw.clone()),
+                    ("normalized_value".to_string(), normalized.clone()),
+                    ("blame".to_string(), Value::str(blame)),
+                    (
+                        "source_span".to_string(),
+                        Value::tuple(vec![
+                            Value::Int(span.start as i64),
+                            Value::Int(span.end as i64),
+                        ]),
+                    ),
+                ],
+            )));
+        }
+        Ok(())
     }
 
     fn check_invariants(
@@ -237,6 +551,7 @@ impl Interp {
                 .get(&f.name)
                 .cloned()
                 .unwrap_or_else(|| self.zero_value(&f.ty));
+            let raw_value = v.clone();
             // coerce by <fn>: transform the raw scalar through a user function.
             if let Some(coerce) = &f.coerce_by {
                 let fname = coerce.last().cloned().unwrap_or_default();
@@ -247,19 +562,7 @@ impl Interp {
             } else {
                 v = self.coerce_scalar(&f.ty, v);
             }
-            if let Some(w) = &f.where_ {
-                let wscope = Ctx {
-                    module: scope.module.clone(),
-                    env: scope.env.child(),
-                };
-                wscope.env.declare("value", v.clone());
-                if !self.eval_truth(&wscope, w)? {
-                    return Err(Flow::Error(RtError::new(
-                        "ContractViolation",
-                        format!("{name}.{} failed its where-clause during parse", f.name),
-                    )));
-                }
-            }
+            self.check_field_refinement(module, name, f, &raw_value, &v, "wire", f.span)?;
             fields.insert(f.name.clone(), v);
         }
         let val = Value::Struct(Rc::new(StructVal {

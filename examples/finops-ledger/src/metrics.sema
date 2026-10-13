@@ -6,4 +6,4 @@ pub collector ReconciliationMetrics:
     candidate_score: f32 mode series retention ring(100_000)
     candidate: MatchCandidate mode bag retention ring(25_000)
     decision: ReconciliationDecision mode bag retention ring(50_000)
-    export local path="out/metrics/reconciliation.arrow"
+    export local

@@ -7,7 +7,10 @@ use super::{ParseError, Parser};
 use crate::ast::*;
 use crate::lexer;
 use crate::span::Span;
-use crate::token::{Kw, Tok};
+use crate::token::{Kw, Tok, Token};
+
+/// The `parallel` operation words (LANGUAGE §5.17).
+const PARALLEL_OPS: [&str; 6] = ["map", "filter", "find", "any", "all", "reduce"];
 
 impl Parser {
     pub(crate) fn expr(&mut self) -> Result<Expr, ParseError> {
@@ -384,12 +387,14 @@ impl Parser {
                     let negated = self.eat(&Tok::Kw(Kw::Not));
                     let path = self.qualified("type or trait name after `is`")?;
                     let type_name = path.last().cloned().unwrap_or_default();
+                    let qualified = path.len() > 1;
                     let span = left.span.merge(self.prev_span());
                     left = Expr {
                         span,
                         kind: ExprKind::Is {
                             value: Box::new(left),
                             type_name,
+                            qualified,
                             negated,
                         },
                     };
@@ -678,6 +683,9 @@ impl Parser {
             }
             if matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_at(1), Tok::Assign) {
                 let k = self.ident("keyword argument")?;
+                if kwargs.iter().any(|(name, _)| name == &k) {
+                    return Err(self.err(format!("duplicate keyword argument `{k}`")));
+                }
                 self.bump();
                 let v = self.expr()?;
                 kwargs.push((k, v));
@@ -720,6 +728,10 @@ impl Parser {
                 self.bump();
                 ExprKind::Lit(Lit::Float(v))
             }
+            Tok::Quantity(value, unit) => {
+                self.bump();
+                ExprKind::Lit(Lit::Quantity { value, unit })
+            }
             Tok::Str(s) => {
                 self.bump();
                 ExprKind::Lit(Lit::Str(s))
@@ -755,12 +767,23 @@ impl Parser {
                     "parallel" if matches!(self.peek_at(1), Tok::LBracket) => {
                         self.bump();
                         let inner = self.atom()?;
+                        // `parallel [1, 2, 3] map x => f(x)`: a bracketed
+                        // iterable followed by an operation is the op form,
+                        // not the comprehension shortcut.
+                        if self.at_parallel_op() {
+                            return self.parallel_tail(start, false, inner);
+                        }
                         return Ok(Expr {
                             span: start.merge(self.prev_span()),
                             kind: ExprKind::ParallelComprehension(Box::new(inner)),
                         });
                     }
-                    "parallel" => return self.parallel_expr(),
+                    "parallel" => {
+                        self.bump(); // 'parallel'
+                        let stream = self.eat_ident("stream");
+                        let iterable = self.postfix_expr()?;
+                        return self.parallel_tail(start, stream, iterable);
+                    }
                     "spawn" if self.spawnable_at(1) => {
                         self.bump();
                         let call = self.postfix_expr()?;
@@ -954,15 +977,38 @@ impl Parser {
         })
     }
 
+    /// Whether the next token is a `parallel` operation word.
+    fn at_parallel_op(&self) -> bool {
+        PARALLEL_OPS.iter().any(|op| self.at_ident(op))
+    }
+
     /// `parallel [stream] iterable op lambda [reduce init with lambda]
-    /// [by profile] [ordered|unordered|stable] [limit e] [chunk e]
-    /// [on_error mode]`.
-    fn parallel_expr(&mut self) -> Result<Expr, ParseError> {
-        let start = self.span();
-        self.bump(); // 'parallel'
-        let stream = self.eat_ident("stream");
-        let iterable = self.postfix_expr()?;
+    /// [ordered|unordered|stable] [limit e] [chunk e] [on_error mode]`,
+    /// after the iterable.
+    ///
+    /// The reference executor is sequential (LANGUAGE §5.17, D153): merge
+    /// modes, `limit`, and `chunk` are satisfied by construction and their
+    /// values are validated at run time; `on_error` selects one of the three
+    /// implemented failure policies. `by <profile>` names a worker profile,
+    /// which is not implemented, so it is a parse error instead of a clause
+    /// that silently selects nothing.
+    fn parallel_tail(
+        &mut self,
+        start: Span,
+        stream: bool,
+        iterable: Expr,
+    ) -> Result<Expr, ParseError> {
+        let op_span = self.span();
         let op = self.ident("parallel operation")?;
+        if !PARALLEL_OPS.contains(&op.as_str()) {
+            return Err(ParseError {
+                message: format!(
+                    "unknown parallel operation `{op}`; expected one of {}",
+                    PARALLEL_OPS.join(", ")
+                ),
+                span: op_span,
+            });
+        }
         let (init, lambda) = if op == "reduce" {
             let init = self.postfix_expr()?;
             self.expect_tok(&Tok::Kw(Kw::With), "'with' after reduce init")?;
@@ -971,34 +1017,79 @@ impl Parser {
         } else {
             (None, self.lambda_expr()?)
         };
-        let mut by = None;
         let mut merge = None;
-        let mut opts = Vec::new();
+        let mut opts: Vec<(String, Expr)> = Vec::new();
         loop {
-            if self.eat_ident("by") {
-                by = Some(Box::new(self.postfix_expr()?));
-            } else if self.at_ident("ordered")
-                || self.at_ident("unordered")
-                || self.at_ident("stable")
-            {
-                merge = Some(self.ident("merge mode")?);
-            } else if self.eat_ident("limit") {
-                let e = self.postfix_expr()?;
-                opts.push(("limit".to_string(), e));
-            } else if self.eat_ident("chunk") {
-                let e = self.postfix_expr()?;
-                opts.push(("chunk".to_string(), e));
-            } else if self.eat_ident("on_error") {
-                let m = self.ident("on_error mode")?;
-                opts.push((
-                    "on_error".to_string(),
-                    Expr {
-                        span: self.prev_span(),
-                        kind: ExprKind::Name(m),
-                    },
-                ));
-            } else {
-                break;
+            let span = self.span();
+            if self.at_ident("by") {
+                return Err(ParseError {
+                    message: "`parallel … by <profile>` selects a worker profile, and worker profiles are not implemented: the reference executor runs `parallel` sequentially (§5.17) — remove `by …`".to_string(),
+                    span,
+                });
+            }
+            let option = [
+                "ordered",
+                "unordered",
+                "stable",
+                "limit",
+                "chunk",
+                "on_error",
+            ]
+            .into_iter()
+            .find(|word| self.at_ident(word));
+            let Some(option) = option else { break };
+            let repeated = match option {
+                "ordered" | "unordered" | "stable" => merge.is_some(),
+                key => opts.iter().any(|(k, _)| k == key),
+            };
+            if repeated {
+                return Err(ParseError {
+                    message: format!("`{option}` is given twice on one `parallel` expression"),
+                    span,
+                });
+            }
+            self.bump();
+            match option {
+                "ordered" | "unordered" | "stable" => merge = Some(option.to_string()),
+                "limit" | "chunk" => {
+                    let e = self.unary_expr()?;
+                    opts.push((option.to_string(), e));
+                }
+                _ => {
+                    let mode_span = self.span();
+                    let mode = self.ident("on_error mode")?;
+                    if !matches!(mode.as_str(), "fail_fast" | "collect" | "skip") {
+                        return Err(ParseError {
+                            message: format!(
+                                "unknown `on_error` mode `{mode}`; expected `fail_fast`, `collect`, or `skip`"
+                            ),
+                            span: mode_span,
+                        });
+                    }
+                    if mode == "collect" && op != "map" {
+                        return Err(ParseError {
+                            message: format!(
+                                "`on_error collect` returns one `Result` per item, so it applies to `map` only (this is `{op}`)"
+                            ),
+                            span: mode_span,
+                        });
+                    }
+                    if mode == "skip" && !matches!(op.as_str(), "map" | "filter") {
+                        return Err(ParseError {
+                            message: format!(
+                                "`on_error skip` drops failing items, so it applies to `map` and `filter` only (this is `{op}`)"
+                            ),
+                            span: mode_span,
+                        });
+                    }
+                    opts.push((
+                        "on_error".to_string(),
+                        Expr {
+                            span: mode_span,
+                            kind: ExprKind::Name(mode),
+                        },
+                    ));
+                }
             }
         }
         Ok(Expr {
@@ -1009,7 +1100,6 @@ impl Parser {
                 op,
                 init,
                 lambda: Box::new(lambda),
-                by,
                 merge,
                 opts,
             },
@@ -1028,6 +1118,13 @@ impl Parser {
         span: Span,
         raw_form: bool,
     ) -> Result<Vec<FStringPart>, ParseError> {
+        let source_map = self
+            .string_maps
+            .remove(&span.start)
+            .ok_or_else(|| ParseError {
+                message: "missing interpolation source map".into(),
+                span,
+            })?;
         let mut parts = Vec::new();
         let mut lit = String::new();
         let bytes = raw.as_bytes();
@@ -1059,8 +1156,58 @@ impl Parser {
                     let expr_start = i + 1;
                     let mut fmt_split = None;
                     let mut j = expr_start;
+                    let mut quoted: Option<(u8, usize, bool)> = None;
+                    let mut groups = 0usize;
                     while j < bytes.len() {
+                        if let Some((quote, width, raw_string)) = quoted {
+                            if bytes[j] == b'\\' && width == 1 {
+                                j = (j + if !raw_string || bytes.get(j + 1) == Some(&quote) {
+                                    2
+                                } else {
+                                    1
+                                })
+                                .min(bytes.len());
+                                continue;
+                            }
+                            if bytes[j] == quote
+                                && (width == 1
+                                    || bytes.get(j..j + 3) == Some(&[quote, quote, quote]))
+                            {
+                                quoted = None;
+                                j += width;
+                                continue;
+                            }
+                            j += 1;
+                            continue;
+                        }
                         match bytes[j] {
+                            b'#' if fmt_split.is_none() => {
+                                while j < bytes.len() && bytes[j] != b'\n' {
+                                    j += 1;
+                                }
+                                continue;
+                            }
+                            quote @ (b'\'' | b'"') if fmt_split.is_none() => {
+                                let width = if bytes.get(j..j + 3) == Some(&[quote, quote, quote]) {
+                                    3
+                                } else {
+                                    1
+                                };
+                                let mut prefix = j;
+                                while prefix > 0
+                                    && (bytes[prefix - 1].is_ascii_alphanumeric()
+                                        || bytes[prefix - 1] == b'_'
+                                        || bytes[prefix - 1] >= 0x80)
+                                {
+                                    prefix -= 1;
+                                }
+                                let raw_string = matches!(&bytes[prefix..j], b"r" | b"rf" | b"fr");
+                                quoted = Some((quote, width, raw_string));
+                                j += width;
+                                continue;
+                            }
+                            b'(' | b'[' => groups += 1,
+                            b')' | b']' => groups = groups.saturating_sub(1),
                             b'{' => depth += 1,
                             b'}' => {
                                 depth -= 1;
@@ -1068,7 +1215,7 @@ impl Parser {
                                     break;
                                 }
                             }
-                            b':' if depth == 1 && fmt_split.is_none() => {
+                            b':' if depth == 1 && groups == 0 && fmt_split.is_none() => {
                                 fmt_split = Some(j);
                             }
                             _ => {}
@@ -1085,7 +1232,14 @@ impl Parser {
                         Some(k) => (&raw[expr_start..k], Some(raw[k + 1..j].to_string())),
                         None => (&raw[expr_start..j], None),
                     };
-                    let expr = parse_embedded_expr(expr_src, span, self.depth.clone())?;
+                    let (expr, tokens) = parse_embedded_expr(
+                        expr_src,
+                        span,
+                        &source_map[expr_start..expr_start + expr_src.len() + 1],
+                        self.depth.clone(),
+                        self.retain_embedded,
+                    )?;
+                    self.embedded_tokens.extend(tokens);
                     parts.push(FStringPart::Expr {
                         expr: Box::new(expr),
                         format,
@@ -1327,7 +1481,57 @@ impl Parser {
         }
         let path = self.qualified("type name")?;
         let mut args = Vec::new();
-        if self.at(&Tok::LBracket) {
+        // `Quantity[m/s]`, `Quantity[M^-1*s^-1]`: a dimension written as a unit
+        // expression (§5.55). Its one argument carries the expression text as
+        // a single-segment path; the unit table validates it here.
+        if path.len() == 1 && path[0] == "Quantity" && self.at(&Tok::LBracket) {
+            self.bump();
+            let arg_start = self.span();
+            let mut text = String::new();
+            let mut atom_before = false;
+            loop {
+                // (text, starts an atom, ends an atom)
+                let (piece, opens, closes) = match self.peek().clone() {
+                    Tok::RBracket => break,
+                    Tok::Ident(name) => (name, true, true),
+                    // An exponent continues its factor: `m^2`, `s^-1`.
+                    Tok::Int(value) if text.ends_with('^') || text.ends_with("^-") => {
+                        (value.to_string(), false, true)
+                    }
+                    Tok::Int(value) => (value.to_string(), true, true),
+                    Tok::LParen => ("(".to_string(), true, false),
+                    Tok::RParen => (")".to_string(), false, true),
+                    Tok::Star => ("*".to_string(), false, false),
+                    Tok::Slash => ("/".to_string(), false, false),
+                    Tok::Caret => ("^".to_string(), false, false),
+                    Tok::Minus => ("-".to_string(), false, false),
+                    _ => {
+                        return Err(self.err(
+                            "expected a unit expression such as `Quantity[m/s]` or `Quantity[M^-1*s^-1]`",
+                        ))
+                    }
+                };
+                // Juxtaposed atoms multiply (`Quantity[kg m^2]`), as in unit strings.
+                if opens && atom_before {
+                    text.push(' ');
+                }
+                atom_before = closes;
+                text.push_str(&piece);
+                self.bump();
+            }
+            if let Err(error) = sema_syntax::units::resolve(&text) {
+                return Err(self.err(&format!("invalid dimension in `Quantity[{text}]`: {error}")));
+            }
+            let arg_span = arg_start.merge(self.prev_span());
+            self.expect_tok(&Tok::RBracket, "']' closing the Quantity dimension")?;
+            args.push(Type {
+                span: arg_span,
+                kind: TypeKind::Named {
+                    path: vec![text],
+                    args: Vec::new(),
+                },
+            });
+        } else if self.at(&Tok::LBracket) {
             self.bump();
             loop {
                 args.push(self.type_()?);
@@ -1377,16 +1581,45 @@ fn is_cmp(op: BinOp) -> bool {
 fn parse_embedded_expr(
     src: &str,
     outer: Span,
+    source_map: &[Span],
     depth: std::rc::Rc<std::cell::Cell<usize>>,
-) -> Result<Expr, ParseError> {
-    let toks = lexer::lex(&format!("{src}\n")).map_err(|e| ParseError {
+    retain_embedded: bool,
+) -> Result<(Expr, Vec<Token>), ParseError> {
+    let trimmed = src.trim_start();
+    let skip = src.len() - trimmed.len();
+    let src = trimmed.trim_end();
+    let source_map = &source_map[skip..skip + src.len() + 1];
+    let mut lexed = lexer::lex_with_source_maps(&format!("{src}\n")).map_err(|e| ParseError {
         message: format!("invalid interpolation: {}", e.message),
         span: outer,
     })?;
-    let mut p = Parser::new_embedded(toks, depth);
+    let mapped = |location: Span| {
+        let start = (location.start as usize).min(source_map.len() - 1);
+        let end = (location.end as usize).min(source_map.len() - 1);
+        if end > start {
+            Span::new(source_map[start].start, source_map[end - 1].end)
+        } else {
+            Span::new(source_map[start].start, source_map[start].start)
+        }
+    };
+    let mut string_maps = std::collections::BTreeMap::new();
+    for (start, map) in lexed.string_maps {
+        let key = mapped(Span::new(start, start)).start;
+        string_maps.insert(key, map.into_iter().map(&mapped).collect());
+    }
+    lexed.string_maps = string_maps;
+    for token in &mut lexed.tokens {
+        token.span = mapped(token.span);
+    }
+    let mut p = Parser::new_embedded(lexed, depth, retain_embedded);
     let e = p.expr().map_err(|e| ParseError {
         message: format!("invalid interpolation: {}", e.message),
-        span: outer,
+        span: e.span,
     })?;
-    Ok(e)
+    if retain_embedded {
+        p.toks.extend(p.embedded_tokens);
+        Ok((e, p.toks))
+    } else {
+        Ok((e, Vec::new()))
+    }
 }

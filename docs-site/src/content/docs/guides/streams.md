@@ -1,18 +1,21 @@
 ---
 title: Long-Stream Processing
-description: Handle unbounded data in Sema — generators and Stream[T], bounded-memory pipelines, live token/speech streaming, and whole-document folds with compaction.
+description: Distinguish finite eager generators and model token emission from the intended Stream transport, and process long documents with bounded folds.
 ---
 
 Some data must never be resident all at once: a ten-hour audio file, a 200 MB
-document, a token stream, a dataset larger than memory. Sema answers this with
-`Stream[T]` — a first-class, pull-driven, bounded-memory type — and with a
-`stream` stdlib module that folds a whole document larger than any context window
-into a bounded digest. This guide covers both: the streaming *type* and the
-long-context *pattern*.
+document, a token stream, a dataset larger than memory. The reference executor
+currently **collects `stream def` yields eagerly**; it does not implement the
+lazy-frame, affine-escape or backpressure guarantees of the Stream transport
+design. `parallel stream` is rejected, not an eager-list alias.
+
+This guide distinguishes that design from the shipped finite generator, live
+model-token callback and `stream` module document-fold surfaces. Do not use the
+eager generator as an unbounded producer.
 
 ## The unit doctrine
 
-A Sema stream has no byte-level unit. The **element type `T` is the unit of
+In the Stream transport design, the **element type `T` is the unit of
 meaning** — `AudioFrame`, `Row`, `Utterance`, `Bytes` — and declaring a stream
 *is* choosing that unit. Transport framing (packet coalescing, chunking oversized
 elements) belongs to the runtime and is invisible to programs. Re-unitizing for
@@ -21,47 +24,52 @@ consumer via windowing adapters, never by a producer guessing.
 
 ## Generators: `stream def`
 
-`stream def` declares a lazy, pull-driven generator whose return type is
-`Stream[U]`; `yield` suspends until the consumer pulls, and a bare `return` ends
-the stream:
+`stream def` declares a generator with return type `Stream[U]`. In the current
+reference executor, `yield` accumulates values eagerly and a bare `return` ends
+the producer. Keep the source finite, as in this complete ten-unit sum:
+
+**Complete executable project — [`guides-streams-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
 
 ```sema
-stream def rows(path: Path) -> Stream[Row] !{fs.read}:   # generator: lazy, pull-driven
-    with open_csv(path) as f:
-        while f.has_next():
-            yield f.next_row()                           # suspends until the consumer pulls
+stream def rows(values: list[int]) -> Stream[int] !{}:
+    for value in values:
+        yield value
 
-def totals(path: Path) -> Money !{fs.read}:
-    mut sum = Money.zero
-    for batch in rows(path).batch(4096):                 # 100 GB file, O(batch) resident
-        sum = sum + batch_total(batch)
-    return sum
+def main() -> None !{observe.record}:
+    mut total = 0
+    for value in rows([2, 3, 5]):
+        total += value
+    ensure total == 10
+    print(total)
 ```
 
-The **bounded-memory law**: resident memory per stage is `O(queue + window)`,
-independent of stream length — nothing materializes unless you write `collect`.
+The intended transport has an `O(queue + window)` resident-memory law.
+That is a design obligation, **not** a guarantee of the current eager generator.
 
 :::note
-`stream def` is **not** `async` — suspension is a pull-driven frame in the
-runtime, not a coroutine that colors every caller. Effects execute at pull time in
-the consumer's dynamic extent, charged to the puller's budget.
+`stream def` is **not** an asynchronous background task. The design calls for
+pull-time effect accounting; the eager executor runs its body when invoked.
+Do not rely on unimplemented suspension or credit-based backpressure.
 :::
 
 ## Pipelines: the adapter chain
 
-Prelude adapters are lazy, fused where provable, and `O(window)` in memory.
-Chaining them is the transform surface — open a stream, pipe it through, and what
-falls out the end is already clean:
+The following adapter chain describes the **intended** lazy transport surface.
+It is not a runnable reference-executor pipeline; `follow`, the feed and the
+windowed adapters are not supplied by the finite example above:
 
-```sema
-clean = follow(feed)
+**Non-runnable sketch.** Transport-design sketch, not runnable in the reference executor: follow/feed and these lazy adapters describe the intended Stream transport. Parentheses keep the multiline chain one expression; they do not implement missing adapters.
+
+```text
+clean = (follow(feed)
     .filter(a => a.lang == "en", label="english")
     .distinct(within=10_000, label="dedupe")      # sliding dedupe; bound in the signature
     .map(normalize)
     .window(size=256, stride=256)
+)
 ```
 
-The vocabulary includes `map` / `filter` / `flat_map` / `scan` / `take` /
+The design vocabulary includes `map` / `filter` / `flat_map` / `scan` / `take` /
 `take_while` / `distinct(within=)`; `batch(n) -> Stream[list[T]]`;
 `window(size=, stride=, by=)` where `by` is an optional measure
 (`by=f => f.duration` for time windows); `lift()` for the error channel;
@@ -76,17 +84,17 @@ first". `distinct(within=)` is the sliding exception, its bound in the signature
 
 ## Fallibility, without hiding it
 
-`Stream[T]` cannot fail mid-flow — by construction, not convention. A producer
+The intended transport represents fallibility in its element type. A producer
 that *can* fail types its elements `Result[T, E]`, so "can this pipe break?" is
 answered by the type. The **terminator law**: a producer that cannot continue
 yields exactly one terminal `Err`, then ends — a stream never just stops silently.
 Consumers stop by leaving the `for`, satisfying `.take(n)`, or scope exit;
 cancellation propagates upstream.
 
-Stream values are **affine scoped resources**: consumed at most once, never
-duplicated, and released — with their producers cancelled — at scope exit. A live
-stream can't be stored in a struct, emitted in an event, or serialized (only
-`service` signatures carry one, because there the runtime manages the wire form).
+The transport design requires **affine scoped resources**: single consumption,
+producer cancellation on release and no escaping live stream inside data. The
+reference eager executor does not establish these affine/escape guarantees;
+ordinary resource cleanup is not proof of that future transport contract.
 
 ## Live model streaming
 
@@ -94,9 +102,14 @@ Two ready-to-use streaming builtins let a program show partial output instead of
 blocking. `generate_stream` streams an LLM completion token-by-token — each
 decoded piece is emitted live and the chunks are returned as a list:
 
+**Complete executable project — [`guides-streams-3`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
+
 ```sema
-streamed = generate_stream("Summarize the logistics plan", 24)
-log.info("streamed", chunks=len(streamed))
+def main() -> None !{model.invoke, observe.record}:
+    streamed = generate_stream("Summarize the logistics plan", 24)
+    log.info("streamed", chunks=len(streamed))
+    ensure len(streamed) > 0
+    print("stream chunks returned")
 ```
 
 `transcribe_stream(audio)` transcribes a file in 30-second windows, emitting each
@@ -121,20 +134,21 @@ language primitive. `import stream` gives you a **streaming fold with automatic
 compaction**, so processing an entire book with an 8k-context model is one call at
 constant memory:
 
+**Complete executable project — [`guides-streams-4`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
+
 ```sema
 import stream
 
-# Fold a whole on-disk book into a bounded digest, streaming from disk.
-digest = stream.fold_file("book.txt", window=1000, budget=4000)
-
-# Or over an in-memory string:
-digest = stream.fold(text, window=1000, budget=4000)
-
-# Semantic full-text search over a document too big to embed at once:
-hits = stream.search(book, "apple gpu inference", window=500, k=5)
-
-# Process each window and collect results:
-names = stream.map(book, lambda w: semantic.extract(w, "person names"), window=800)
+def main() -> None !{fs.read, model.invoke, model.embed, observe.record}:
+    text = "Ada studies solar energy. Ben studies grid storage. Apple GPU inference uses accelerators."
+    file_digest = stream.fold_file("book.txt", window=8, budget=16)
+    digest = stream.fold(text, window=8, budget=16)
+    hits = stream.search(text, "apple gpu inference", window=8, k=2)
+    names = stream.map(text, lambda w: semantic.extract(w, "person names"), window=8)
+    ensure len(file_digest) > 0 and len(digest) > 0
+    ensure len(hits) <= 2
+    ensure len(names) > 0
+    print("bounded document processed")
 ```
 
 `fold` walks the text in `window`-token pieces, keeps a running digest, and **the
@@ -150,6 +164,8 @@ local model or a frontier API, and `window` / `budget` adapt it to any context
 size. Set the defaults once in `sema.toml` (see
 [Packaging & Providers](/guides/packaging/)):
 
+**Foreign/configuration example — not standalone Sema.** TOML configuration fragment, not executable Sema; merge into the named project configuration.
+
 ```toml
 [stream]
 window = 1000
@@ -160,27 +176,29 @@ budget = 4000
 
 Streaming builtins and the `stream` module check like any project:
 
+**Foreign/configuration example — not standalone Sema.** Shell command example, not standalone Sema; substitute project/run identifiers and satisfy the stated prerequisites before running.
+
 ```bash
 sema check <your-project>
 SEMA_STRICT=1 sema run <your-project>
 ```
 
-The stream primitives are crash-proof by construction (char-safe truncation,
-saturating arithmetic, clamped windows). `SEMA_STRICT=1` turns any degradation — a
-truncation, a skipped window — into a hard, typed error while you verify; leave it
-off in production so the system self-heals.
+The stream module uses character-safe truncation, saturating arithmetic and
+clamped windows. These implementation precautions are not a crash-proofness
+claim. `SEMA_STRICT=1` makes recoverable degradations fail loudly; choose recovery
+policy explicitly rather than treating skipped windows as successful processing.
 
 :::caution[Materializing defeats the point]
-`sema doctor` flags `collect` on a wire or generator stream with no upstream bound
-— materializing an unbounded source is exactly what streams exist to avoid. Bound
-it with a window, `take`, or a lane budget first.
+There is no `sema doctor` command that checks this. Bound sources explicitly
+and inspect actual allocations before making memory claims. The current eager
+generator must be finite even if downstream code only wants a prefix.
 :::
 
 ## Variations
 
-- **Sliding window into a generative function.** The sanctioned long-context
-  pattern is `text.window(size=4096, stride=3584, by=tok)` feeding a `simulate`
-  function per window.
+- **Sliding windows into a generative function.** Use the shipped
+  `stream.windows(text, window=4096)` or a bounded `stream.map`; the lazy
+  `text.window(..., by=tok)` form belongs to the transport design.
 - **Progressive speech-to-speech.** `transcribe_stream` → `generate_stream` →
   per-sentence TTS makes a spoken exchange responsive.
 - **Search before you fold.** `stream.search` finds the relevant windows of a huge

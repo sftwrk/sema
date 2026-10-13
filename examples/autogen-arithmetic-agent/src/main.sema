@@ -2,6 +2,9 @@
 
 assure silver
 
+model arithmetic_model = model("arithmetic-model")
+model verifier_model = model("verifier-model")
+
 enum OutcomeKind:
     success | failure
 
@@ -108,11 +111,11 @@ def scripted_model(packet: dict[str, any]) -> any:
 
 agent solver(request: Request) -> Candidate by arithmetic_model:
     sem "Compute exact signed floor division or return a typed zero-division outcome"
-    budget model_calls=1, tokens=64
+    budget model_calls=1, tokens=128
 
 agent verifier(candidate: Candidate) -> Verdict by verifier_model:
     sem "Verify the candidate and emit the bounded terminal verdict"
-    budget model_calls=1, tokens=64
+    budget model_calls=1, tokens=128
 
 def user_event(request: Request):
     return {"ordinal": 0, "source": "user", "kind": "TextMessage",
@@ -237,7 +240,7 @@ def rerun_after_reset(used: UsedTeam) !{model.invoke}:
     return execute_from_start(reset_team(used))
 
 circuit case_paths(request: Request) -> dict[str, any] !{model.invoke}:
-    budget agents=6, spawn_depth=0, model_calls=6, tokens=512
+    budget agent_calls=6, model_calls=6, tokens=512
     full = uninterrupted(request)
     restored = resumed(request)
     reset = rerun_after_reset(full.used)

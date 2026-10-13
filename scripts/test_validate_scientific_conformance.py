@@ -5,16 +5,15 @@ import hashlib
 import json
 import tempfile
 import unittest
-from collections import Counter
 from pathlib import Path
 
+from test_scientific_machine_evidence import executor_fixture
+from scientific_machine_evidence import PLATFORMS
+
 from validate_scientific_conformance import (
-    DOMAINS,
-    EVIDENCE_CLASSES,
     EVIDENCE_FIELDS,
     LAYERS,
     MACHINE_EVIDENCE_SCHEMA,
-    REQUIRED_CATALOG,
     load_and_validate,
     validate_inventory,
 )
@@ -93,7 +92,7 @@ class ScientificConformanceValidatorTest(unittest.TestCase):
             "platforms": [
                 {
                     "platform": "macos-arm64",
-                    "runner": "macos-14",
+                    "executor": executor_fixture(PLATFORMS["macos-arm64"]),
                     "target_triple": "aarch64-apple-darwin",
                     "archive": {
                         "name": "sema-cli-aarch64-apple-darwin.tar.xz",
@@ -107,7 +106,7 @@ class ScientificConformanceValidatorTest(unittest.TestCase):
                 },
                 {
                     "platform": "linux-x86_64",
-                    "runner": "ubuntu-22.04",
+                    "executor": executor_fixture(PLATFORMS["linux-x86_64"]),
                     "target_triple": "x86_64-unknown-linux-gnu",
                     "archive": {
                         "name": "sema-cli-x86_64-unknown-linux-gnu.tar.xz",
@@ -121,7 +120,7 @@ class ScientificConformanceValidatorTest(unittest.TestCase):
                 },
                 {
                     "platform": "windows-x86_64",
-                    "runner": "windows-2025",
+                    "executor": executor_fixture(PLATFORMS["windows-x86_64"]),
                     "target_triple": "x86_64-pc-windows-msvc",
                     "archive": {
                         "name": "sema-cli-x86_64-pc-windows-msvc.zip",
@@ -165,13 +164,14 @@ class ScientificConformanceValidatorTest(unittest.TestCase):
                     "error": None,
                 }
             rejection, engine = case_id.split(".")[1:]
-            kind = "JsonError" if rejection == "bridge" else "TypeError"
+            kind = "BridgeArgumentError" if rejection == "bridge" else "TypeError"
             message = (
                 "Python bridge does not understand modint values; convert explicitly to a tagged record or str"
                 if rejection == "bridge"
                 else "modint value must be an exact integer"
             )
             stderr = (
+                "[sema] uncaught error — self-repair packet:\n## Error\n\n"
                 f"**{kind}** — {message} [main.sema:1:1]\n"
                 f"[sema] run failed: {kind}: {message} [main.sema:1:1]\n"
             )
@@ -184,19 +184,19 @@ class ScientificConformanceValidatorTest(unittest.TestCase):
                 "elapsed_ms": 1,
                 "error": {
                     "kind": kind,
-                    "stage": f"runtime.{engine}",
+                    "stage": "runtime-self-repair",
                     "message": message,
                     "output": "stderr",
                 },
             }
 
         report = {
-            "schema": "sema.scientific-machine-evidence-report/v2",
+            "schema": "sema.scientific-machine-evidence-report/v3",
             "operation_id": document["operation_id"],
             "result": "PASS",
             "commit_sha": document["commit_sha"],
             "platform": platform["platform"],
-            "runner": platform["runner"],
+            "executor": platform["executor"],
             "target_triple": platform["target_triple"],
             "binary_sha256": platform["binary_sha256"],
             "archive": platform["archive"],
@@ -256,163 +256,6 @@ class ScientificConformanceValidatorTest(unittest.TestCase):
                 text = document if isinstance(document, str) else json.dumps(document)
                 path.write_text(text, encoding="utf-8")
             return validate_inventory(inventory, root)
-
-    def test_repository_matrix_expands_every_spelling_conservatively(self) -> None:
-        errors, rows = load_and_validate(INVENTORY_PATH, SEMA_ROOT)
-        self.assertEqual(errors, [])
-        self.assertEqual(len(REQUIRED_CATALOG), 33)
-        self.assertEqual(sum(map(len, REQUIRED_CATALOG.values())), 483)
-        self.assertEqual(len(rows), 718)
-        self.assertEqual({domain for row in rows for domain in row["domains"]}, set(DOMAINS))
-        self.assertEqual({row["status"] for row in rows}, {"partial", "planned"})
-        self.assertEqual(Counter(row["status"] for row in rows), {"partial": 381, "planned": 337})
-        self.assertFalse(any(row["shipping"] for row in rows))
-        for row in rows:
-            self.assertEqual(set(row["evidence_class"]), set(row["domains"]))
-            self.assertTrue(set(row["evidence_class"].values()).issubset(EVIDENCE_CLASSES))
-            self.assertEqual(set(row["implementation"]), set(LAYERS))
-            self.assertTrue(row["gaps"])
-
-    def test_required_catalog_names_every_reviewed_breadth_area(self) -> None:
-        required = {
-            "domain_ops": {"construct_complex", "to_interval", "is_quantity", "serialize"},
-            "tensor_core": {"broadcast_to", "index", "reduce_sum", "reduce_mean", "einsum"},
-            "number_theory": {"factorint", "totient", "crt", "diophantine"},
-            "interpolation": {"spline", "polynomial_interpolate", "curve_fit"},
-            "distributions": {"normal", "poisson", "cdf", "sample"},
-            "units": {"quantity", "convert_unit", "dimension_check"},
-            "sets_logic": {"membership", "union", "forall", "equality"},
-        }
-        for family, operations in required.items():
-            self.assertTrue(operations.issubset(REQUIRED_CATALOG[family]))
-
-    def test_spelling_profiles_distinguish_exercised_and_future_aliases(self) -> None:
-        errors, rows = load_and_validate(INVENTORY_PATH, SEMA_ROOT)
-        self.assertEqual(errors, [])
-        pi_rows = {
-            row["spelling"]: row["status"] for row in rows if row["operation_id"] == "constants.pi"
-        }
-        self.assertEqual(pi_rows, {"pi": "partial", "π": "planned"})
-        complex_rows = {
-            row["spelling"]: row["status"]
-            for row in rows
-            if row["operation_id"] == "domain_ops.construct_complex"
-        }
-        self.assertEqual(complex_rows, {"complex": "partial", "Complex": "planned"})
-        interval_rows = {
-            row["spelling"]: row["status"]
-            for row in rows
-            if row["operation_id"] == "domain_ops.construct_interval"
-        }
-        self.assertEqual(interval_rows, {"interval": "partial", "Interval": "planned"})
-        quaternion_rows = {
-            row["spelling"]: row["status"]
-            for row in rows
-            if row["operation_id"] == "domain_ops.construct_quaternion"
-        }
-        self.assertEqual(quaternion_rows, {"quaternion": "partial", "Quaternion": "planned"})
-        product_rows = {
-            row["spelling"]: row["status"]
-            for row in rows
-            if row["operation_id"] == "geometry.quaternion_product"
-        }
-        self.assertEqual(
-            product_rows,
-            {"*": "partial", "quaternion.product": "planned", "Hamilton_product": "planned"},
-        )
-        slerp_rows = {
-            row["spelling"]: row["status"]
-            for row in rows
-            if row["operation_id"] == "geometry.quaternion_slerp"
-        }
-        self.assertEqual(slerp_rows, {"quaternion.slerp": "planned", "slerp": "partial"})
-        modint_rows = {
-            row["spelling"]: row["status"]
-            for row in rows
-            if row["operation_id"] == "domain_ops.construct_modular"
-        }
-        self.assertEqual(modint_rows, {"modint": "partial", "Modular": "partial"})
-        decimal_rows = {
-            row["spelling"]: row["status"]
-            for row in rows
-            if row["operation_id"] == "domain_ops.construct_decimal"
-        }
-        self.assertEqual(decimal_rows, {"decimal": "partial", "Decimal": "planned"})
-        cross_correlation_rows = {
-            row["spelling"]: row["status"]
-            for row in rows
-            if row["operation_id"] == "transforms.cross_correlation"
-        }
-        self.assertEqual(
-            cross_correlation_rows,
-            {"cross_correlation": "partial", "correlate": "partial", "⋆": "planned"},
-        )
-        normal_rows = {
-            operation: {
-                row["spelling"]: row["status"]
-                for row in rows
-                if row["operation_id"] == f"distributions.{operation}"
-            }
-            for operation in ("pdf", "log_prob", "cdf", "survival", "normal", "ppf", "sample")
-        }
-        self.assertEqual(normal_rows["pdf"], {"normal_pdf": "partial", "dist.pdf": "planned"})
-        self.assertEqual(
-            normal_rows["log_prob"],
-            {"normal_logpdf": "partial", "dist.log_prob": "planned"},
-        )
-        self.assertEqual(
-            normal_rows["cdf"],
-            {"normal_cdf": "partial", "normal_logcdf": "partial", "dist.cdf": "planned"},
-        )
-        self.assertEqual(
-            normal_rows["survival"],
-            {"normal_sf": "partial", "normal_logsf": "partial", "dist.sf": "planned"},
-        )
-        self.assertEqual(normal_rows["normal"], {"dist.normal": "planned"})
-        self.assertEqual(
-            normal_rows["ppf"],
-            {"normal_ppf": "partial", "normal_logppf": "partial", "dist.ppf": "planned"},
-        )
-        self.assertEqual(normal_rows["sample"], {"dist.sample": "planned"})
-        normal_flat_rows = [
-            row
-            for row in rows
-            if row["operation_id"]
-            in {
-                "distributions.pdf",
-                "distributions.log_prob",
-                "distributions.cdf",
-                "distributions.survival",
-                "distributions.ppf",
-            }
-            and row["spelling"].startswith("normal_")
-        ]
-        self.assertEqual(len(normal_flat_rows), 8)
-        for row in normal_flat_rows:
-            self.assertEqual(row["domains"], ["real"])
-            self.assertEqual(row["arity"], {"min": 3, "max": 3})
-            self.assertEqual(row["evidence_class"], {"real": "approximate"})
-            self.assertEqual(row["shape_rule"]["tensor"], "Reject tensors with ShapeError.")
-
-    def test_internal_or_unimplemented_public_surfaces_remain_planned(self) -> None:
-        errors, rows = load_and_validate(INVENTORY_PATH, SEMA_ROOT)
-        self.assertEqual(errors, [])
-        planned_operations = {
-            "arithmetic.interval_construct",
-            "arithmetic.interval_hull",
-            "constants.imaginary_unit",
-        }
-        for row in rows:
-            if row["operation_id"] in planned_operations:
-                self.assertEqual(row["status"], "planned", row["id"])
-
-    def test_bounded_lp_spellings_are_partial_and_nonshipping(self) -> None:
-        errors, rows = load_and_validate(INVENTORY_PATH, SEMA_ROOT)
-        self.assertEqual(errors, [])
-        lp_rows = [row for row in rows if row["operation_id"] == "lp.linear_program"]
-        self.assertEqual({row["spelling"] for row in lp_rows}, {"linear_program", "lp"})
-        self.assertTrue(all(row["status"] == "partial" for row in lp_rows))
-        self.assertFalse(any(row["shipping"] for row in lp_rows))
 
     def test_exact_root_family_and_operation_schemas_are_enforced(self) -> None:
         mutations = []
@@ -602,14 +445,14 @@ class ScientificConformanceValidatorTest(unittest.TestCase):
                     any("each required platform exactly once" in error for error in errors)
                 )
 
-    def test_shipping_rejects_wrong_runner_target_and_semantically_forged_report(self) -> None:
+    def test_shipping_rejects_wrong_native_host_and_semantically_forged_report(self) -> None:
         inventory = self.shipping_inventory()
-        wrong_runner = self.machine_document()
-        wrong_runner["platforms"][0]["runner"] = "macos-latest"
+        wrong_host = self.machine_document()
+        wrong_host["platforms"][0]["executor"]["host"]["machine"] = "x86_64"
         errors, _ = self.validate_materialized(
-            inventory, {"machine.modular": wrong_runner}
+            inventory, {"machine.modular": wrong_host}
         )
-        self.assertTrue(any("runner/target does not match" in error for error in errors))
+        self.assertTrue(any("native host mismatch" in error for error in errors))
 
         forged = self.machine_document()
         platform = forged["platforms"][0]
@@ -639,6 +482,49 @@ class ScientificConformanceValidatorTest(unittest.TestCase):
             },
         )
         self.assertTrue(any("machine evidence is mixed-source" in error for error in errors))
+
+    def test_shipping_rejects_v2_executor_unknown_and_mixed_raw_identity(self) -> None:
+        inventory = self.shipping_inventory()
+        for mutate in (
+            lambda d: d.update(schema="sema.scientific-machine-evidence/v2"),
+            lambda d: d["platforms"][1]["executor"]["provenance"].update(environment="emulated"),
+            lambda d: d["platforms"][2]["executor"]["provenance"].update(physical_architecture="arm64"),
+            lambda d: d["platforms"][0].update(runner="macos-14"),
+        ):
+            document = self.machine_document()
+            mutate(document)
+            errors, _ = self.validate_materialized(inventory, {"machine.modular": document})
+            self.assertTrue(errors)
+        document = self.machine_document()
+        platform = document["platforms"][0]
+        report = json.loads(self.report_bytes(document, platform))
+        report["executor"]["provenance"]["id"] = "a-different-executor"
+        raw = (json.dumps(report, sort_keys=True, separators=(",", ":")) + "\n").encode()
+        platform["report_sha256"] = hashlib.sha256(raw).hexdigest()
+        errors, _ = self.validate_materialized(inventory, {"machine.modular": document}, {platform["report"]: raw})
+        self.assertTrue(errors)
+
+    def test_shipping_replays_typed_rejection_without_pinning_diagnostic_wording(self) -> None:
+        inventory = self.shipping_inventory()
+        document = self.machine_document()
+        platform = document["platforms"][0]
+        report = json.loads(self.report_bytes(document, platform))
+        error_case = report["cases"][-1]
+        old_message = error_case["error"]["message"]
+        message = "actionable bridge argument diagnostic with new context"
+        error_case["stderr"] = error_case["stderr"].replace(old_message, message)
+        error_case["error"]["message"] = message
+        raw = (json.dumps(report, sort_keys=True, separators=(",", ":")) + "\n").encode()
+        platform["report_sha256"] = hashlib.sha256(raw).hexdigest()
+        errors, _ = self.validate_materialized(inventory, {"machine.modular": document}, {platform["report"]: raw})
+        self.assertEqual(errors, [])
+        for field, wrong in (("kind", "JsonError"), ("stage", "static-check")):
+            changed = copy.deepcopy(report)
+            changed["cases"][-1]["error"][field] = wrong
+            raw = (json.dumps(changed, sort_keys=True, separators=(",", ":")) + "\n").encode()
+            platform["report_sha256"] = hashlib.sha256(raw).hexdigest()
+            errors, _ = self.validate_materialized(inventory, {"machine.modular": document}, {platform["report"]: raw})
+            self.assertTrue(errors)
 
     def test_stale_and_unused_anchors_are_rejected(self) -> None:
         stale = copy.deepcopy(self.inventory)

@@ -319,10 +319,8 @@ fn stdlib_public_surface_covers_what_it_documents() {
              from std.usage import Usage, zero\n\
              from std.world_model import State, world_tree\n\
              from std.json import encode\n\
-             from std.quantities import Dimension, Quantity, Unit\n\
-             from std.quantities import quantity, convert, display_value, meters, seconds\n\
-             from std.quantities import same_dimension, multiply_dimensions, divide_dimensions\n\
-             from std.quantities import derivative_compatible\n\
+             from std.units import k_B, N_A, R, e_charge, epsilon_0, mu_0, h_planck, hbar\n\
+             from std.units import c_light, F_faraday, G_newton, m_e, m_p, m_u, g_n, kT, celsius\n\
              from std.inference import SamplingOptions, GenerationLimits, InferenceTask\n\
              from std.inference import valid_sampling, greedy_sampling, valid_generation_limits\n\
              from std.inference import valid_task, render_task, strip_outer_fence, contains_all\n\

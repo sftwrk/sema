@@ -30,7 +30,9 @@ sessions.
 A `protocol` declares states and their outgoing transitions. Each line is
 `state: PayloadType -> target | target | ...`:
 
-```sema
+**Non-runnable sketch.** Protocol-shape sketch, not runnable: Draft, Critique and Final are application-defined payload types; this state-machine declaration is not an exchange driver.
+
+```text
 protocol Review:                        # session type for a multi-turn generative exchange
     propose:  Draft    -> critique
     critique: Critique -> revise | accept
@@ -45,6 +47,8 @@ the optional explicit terminal.
 
 The verified `robotics-cell` corpus declares two operational protocols this way — an
 operator recovery workflow and the cell supervisor lifecycle:
+
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/robotics-cell/src/protocols.sema`](https://github.com/Xpitfire/sema/blob/main/examples/robotics-cell/src/protocols.sema#L6-L18); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
 
 ```sema
 protocol OperatorRecovery:
@@ -79,21 +83,13 @@ transitions). The `protocol.*` operations check a live session against it:
 An illegal sequence — say, stepping from `propose` straight to `accept` in `Review` —
 does not quietly succeed; it raises `ProtocolViolation` at the step.
 
-## Constraining a `simulate` or session
+## Protocols and `simulate`
 
-A [`simulate`](/neurosymbolic/simulate/) site or a `context` declaration binds to a
-session type with **`use protocol <Name>`**. Once bound, the multi-turn conversation
-is typed against the protocol: the *content* each turn produces is up to the model,
-but the *structure* — the sequence of turns and their payload types — is checked
-against the declared transitions. Fidelity, progress, and deadlock-freedom become
-compile-time facts rather than hopes.
-
-:::note[Inside `simulate` the protocol can be implicit]
-When a `simulate def` returns a schema-typed value, the protocol is implicit — the
-return type *is* the schema. `use protocol <Name>` is the explicit form for
-multi-turn exchanges where you want the whole interaction shape, not just a single
-return, checked.
-:::
+Protocols are driven explicitly through the protocol runtime above. There is no
+`use protocol <Name>` binding: `use` accepts only `tools`, `context`, and
+`template`, so `use protocol` on a `simulate`, `context`, or service is rejected.
+For a single generative exchange the schema-typed return of a
+[`simulate def`](/neurosymbolic/simulate/) is the checked interaction shape.
 
 ## Structured concurrency: `scope`, `spawn`, `parallel`
 
@@ -102,22 +98,24 @@ same discipline: **no orphan tasks.** A `scope` is a structured nursery — chil
 that outlive the scope are an error; scope exit joins all children, and a failure
 cancels siblings and propagates typed:
 
-```sema
-scope:                                  # structured nursery
-    a = spawn summarize(article)
-    b = spawn classify(article)
-    c = spawn embed_related(article)
-    # scope exit joins all; failures cancel siblings and propagate typed
+**Non-runnable sketch.** Structured-concurrency sketch, not runnable: summarize, classify, embed_related and feed are application declarations. A Task handle is not a promise of independent background execution.
 
-results = parallel [summarize(x) for x in feed] # data-parallel; scheduler batches model calls
+```text
+def triage(article: str) -> list[str]:
+    scope:                              # structured nursery, inside a function body
+        a = spawn summarize(article)
+        b = spawn classify(article)
+        c = spawn embed_related(article)
+        # scope exit joins all; failures cancel siblings and propagate typed
+    return parallel [summarize(x) for x in feed] # input order; batches model calls
 ```
 
 - `spawn` returns a `Task[T]` handle with `join() -> Result[T, TaskError]` and
   `cancel()`; cancellation is cooperative, propagates the scope's cancellation token,
   and is journaled.
-- `parallel` / `scope` bodies compile to independent dataflow branches — parallel by
-  default — and the compiler maps shared prefixes and forks onto KV-cache reuse and
-  [batching](/governance/budget/).
+- `parallel` evaluates in input order; real concurrency exists only for
+  `parallel [agent(x) for x in xs]`, sized by `[scheduler] max_agent_parallel`.
+  Concurrent model calls are [batched](/governance/budget/) by the scheduler.
 - `scope`/`spawn` closures obey the same capture rule as parallel lambdas: immutable
   captures unless the type is thread-safe.
 
@@ -134,16 +132,13 @@ results = parallel [summarize(x) for x in feed] # data-parallel; scheduler batch
 ## How it's checked
 
 - `sema check <project>` compiles each `protocol` to a state machine and validates
-  `use protocol` bindings and transition targets.
-- `sema assure <project>` exercises multi-turn `simulate` interactions against their
-  bound protocols.
+  transition targets.
 - `protocol.step` violations and `spawn` cancellations are journaled, so replay
   reproduces the exact interaction and concurrency trace.
 
 ## See also
 
-- [Simulate](/neurosymbolic/simulate/) — `use protocol <Name>` and schema-typed
-  returns.
+- [Simulate](/neurosymbolic/simulate/) — schema-typed returns.
 - [Events](/governance/events/) — asynchronous typed signals (vs. synchronous session
   transitions).
 - [Budgets & Metering](/governance/budget/) — how the scheduler batches concurrent

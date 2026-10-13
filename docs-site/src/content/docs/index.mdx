@@ -5,24 +5,14 @@ template: splash
 hero:
   tagline: Semantic Execution & Model Assurance. Models, contracts, effects, and semantics are language constructs — not library calls.
   actions:
-    - text: Open Playground
+    - text: Start learning
+      link: /start/installation/
+      icon: open-book
+      variant: primary
+    - text: Open playground
       link: /playground/
       icon: rocket
-      variant: primary
-    - text: Get Started
-      link: /start/why-sema/
-      icon: right-arrow
       variant: secondary
-    - text: Install the Skill
-      link: /install-skill/
-      icon: puzzle
-    - text: Language Tour
-      link: /language/overview/
-      icon: open-book
-    - text: View on GitHub
-      link: https://github.com/Xpitfire/sema
-      icon: external
-      variant: minimal
   image:
     html: |
       <div class="sm-hero-art" aria-hidden="true">
@@ -92,19 +82,66 @@ Its syntax is familiar — Python-shaped indentation, `def`, `struct`, `enum`, t
 an operator**, **effects and budgets are part of a type**, and **contracts are
 checked, not hoped for**.
 
+Complete executable project: save the Sema fence as `src/main.sema` and the
+configuration below as `sema.toml`. This learning fixture explicitly opts into
+an input-sensitive extractive provider and the deterministic semantic judge;
+it demonstrates contracts and effects, **not**
+real-model quality or calibrated grounding. For real inference, follow
+[model setup](/start/installation/#model-setup-before-simulate).
+
+Complete executable program — `intro-model-and-dedup`; [source and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
-# A function whose body is written by a model — but fenced by types, effects,
-# a token budget, and a semantic contract that is actually checked.
-simulate def summarize(article: str) -> str !{model.invoke} by gpt:
+# Explicit input-sensitive fixture provider, not a real language model.
+@provides("generate")
+def fixture_generate(prompt: str, max_tokens: int) -> str !{}:
+    require max_tokens > 0
+    require "[sema:simulate fn=summarize]" in prompt
+    inputs = [line for line in prompt.split("\n") if line.startswith("input article: ")]
+    ensure len(inputs) == 1
+    article = inputs[0][15:]
+    return json.stringify(article.split(".")[0] + ".")
+
+model tutorial_model = model("tutorial-model")
+
+simulate def summarize(article: str) -> str !{model.invoke} by tutorial_model:
     sem "A faithful, single-paragraph summary of the article."
     budget tokens=400
+    ensure len(result) > 0
     ensure len(result) < len(article)
-    check semantics("the summary makes no claim absent from the article")
+    check semantics("the summary makes no claim absent from the article", article, result)
 
-# The deterministic core stays provably invoke-free: `!{}` means no model, no I/O.
-def dedup_titles(titles: list[str]) -> list[str] !{}:
-    return semantic.dedup(titles, threshold=0.86)
+def dedup_titles(titles: list[str]) -> list[str] !{model.embed}:
+    return semantic.dedup(titles, threshold=0.99)
+
+def main() -> None !{model.invoke, model.embed, observe.record}:
+    article = "The library opens at nine. Readers may borrow two books for a week. Returns go to the front desk."
+    summary = summarize(article)
+    titles = dedup_titles(["Sema", "Sema", "Physics"])
+    ensure titles == ["Sema", "Physics"]
+    ensure len(summary) > 0
+    changed = summarize("The library opens at ten. Weekend hours differ from weekdays.")
+    ensure summary == "The library opens at nine."
+    ensure changed == "The library opens at ten."
+    print("unique_titles=" + str(len(titles)))
+    print(summary)
 ```
+
+Complete executable project configuration (TOML, not Sema):
+
+Named real-context configuration fragment — `intro-model-and-dedup`; TOML belongs in `sema.toml`, not a Sema source file.
+
+```toml
+[project]
+name = "docs-fixture"
+version = "0.0.0"
+
+[engine]
+deterministic = true
+```
+
+Run `sema check .` and `SEMA_STRICT=1 sema run .` from this project.
+The first output line is `unique_titles=2`; the next is the generated summary.
 
 <CardGrid stagger>
   <Card title="Models are first-class" icon="puzzle">
@@ -134,11 +171,26 @@ def dedup_titles(titles: list[str]) -> list[str] !{}:
   </Card>
   <Card title="No silent no-ops" icon="error">
     A construct that parses must have a real effect or fail loudly. `sema check`
-    flags anything it does not recognize. What you write is what runs.
+    checks supported names, types, effects and binding rules; strict execution
+    checks runtime boundaries. Static checks do not prove every dynamic dispatch
+    or external implementation. Read diagnostics instead of treating a parsed
+    program as verified.
   </Card>
 </CardGrid>
 
 ## Start here
+
+Follow one path from ordinary functions to governed model work:
+
+1. [Install the CLI](/start/installation/), then [write and run a complete project](/start/first-program/).
+2. Add [types](/language/types/), [pattern matching](/language/pattern-matching/) and [hard contracts](/neurosymbolic/contracts/).
+3. Learn [imports](/language/modules/) and [effects](/language/functions-and-effects/); deterministic embeddings still declare `model.embed`.
+4. Choose [explicit test or real-model setup](/start/installation/#model-setup-before-simulate), then introduce [simulate](/neurosymbolic/simulate/).
+5. Build [typed agents and durable circuits](/guides/agents-and-circuits/) with [budgets](/governance/budget/), then [assure the actual behavior](/neurosymbolic/verification/).
+6. Explore [equations and tensors](/language/equations/), [physics](/guides/physics/), [formal adapters](/reference/native-api/native-lean/), [debugging](/reference/cli/#sema-debug) and [interop](/guides/python-interop/).
+
+Already using a coding agent? [Install the language skill](/install-skill/) after
+orientation; generated suggestions still need the same checks and real evidence.
 
 <CardGrid>
   <LinkCard title="Why Sema" href="/start/why-sema/" description="The problem Sema solves and the bet it makes." />
@@ -155,7 +207,10 @@ def dedup_titles(titles: list[str]) -> list[str] !{}:
   <LinkCard title="Governance & Ops" href="/governance/effects/" description="Policies, monitors, budgets, protocols, self-healing." />
   <LinkCard title="Standard Library" href="/stdlib/overview/" description="belief, cache, document, agent_loop, provenance, usage." />
   <LinkCard title="Agents & Circuits" href="/guides/agents-and-circuits/" description="Typed roles, parallel work graphs, dynamic specialists, and durable resume." />
-  <LinkCard title="Guides" href="/guides/agent-loops/" description="Build agent loops, reports, solvers; interop, multimodal, packaging." />
+  <LinkCard title="Scientific computing" href="/language/equations/" description="Equations, tensors, exact arithmetic and honest numerical bounds." />
+  <LinkCard title="Physics engines" href="/guides/physics/" description="Models, source evidence and declared approximation limits." />
+  <LinkCard title="Formal verification" href="/reference/native-api/native-lean/" description="Bounded Lean evidence; CheckedUntrusted is not Verified." />
+  <LinkCard title="Debugging and interop" href="/reference/cli/#sema-debug" description="Inspect durable runs, then follow the governed foreign-code boundary." />
   <LinkCard title="Language Specification" href="/reference/language-spec/01-design-principles/" description="The normative spec, generated from LANGUAGE.md." />
 </CardGrid>
 
@@ -163,5 +218,8 @@ def dedup_titles(titles: list[str]) -> list[str] !{}:
 Sema has a working Rust reference implementation — an interpreter plus an opt-in
 bytecode VM, four native model backends, and a full toolchain (`sema
 check/run/assure/doc/parse/repl`). The API reference on this site is generated
-directly from the compiler with `sema doc`, so it never drifts from the language.
+from authoritative sources with a source-matched compiler and a drift gate.
+Generation is not execution evidence. Model operations need an explicitly
+configured backend or the labelled deterministic test mode; failures do not
+silently fall back.
 :::

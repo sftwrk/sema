@@ -52,25 +52,59 @@ guards both.
 
 That means moving the harness *into* the language:
 
+Complete executable project: save the Sema fence as `src/main.sema` and the
+configuration below as `sema.toml`. This learning fixture explicitly opts into
+an input-sensitive extractive provider and the deterministic semantic judge;
+it demonstrates contracts and effects, **not**
+real-model quality or calibrated grounding. For real inference, follow
+[model setup](/start/installation/#model-setup-before-simulate).
+
+Complete executable program — `intro-model-and-dedup`; [source and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
-# A function whose body is written by a model — but fenced by a type, an
-# effect row, a token budget, and a semantic contract that is actually checked.
-simulate def summarize(article: str) -> str by models.writer:
+# Explicit input-sensitive fixture provider, not a real language model.
+@provides("generate")
+def fixture_generate(prompt: str, max_tokens: int) -> str !{}:
+    require max_tokens > 0
+    require "[sema:simulate fn=summarize]" in prompt
+    inputs = [line for line in prompt.split("\n") if line.startswith("input article: ")]
+    ensure len(inputs) == 1
+    article = inputs[0][15:]
+    return json.stringify(article.split(".")[0] + ".")
+
+model tutorial_model = model("tutorial-model")
+
+simulate def summarize(article: str) -> str !{model.invoke} by tutorial_model:
     sem "A faithful, single-paragraph summary of the article."
     budget tokens=400
+    ensure len(result) > 0
     ensure len(result) < len(article)
-    check semantics("the summary makes no claim absent from the article")
+    check semantics("the summary makes no claim absent from the article", article, result)
 
-# The deterministic core stays provably model-free and I/O-free.
-def dedup_titles(titles: list[str]) -> list[str] !{}:
-    return semantic.dedup(titles, 0.86)
+def dedup_titles(titles: list[str]) -> list[str] !{model.embed}:
+    return semantic.dedup(titles, threshold=0.99)
+
+def main() -> None !{model.invoke, model.embed, observe.record}:
+    article = "The library opens at nine. Readers may borrow two books for a week. Returns go to the front desk."
+    summary = summarize(article)
+    titles = dedup_titles(["Sema", "Sema", "Physics"])
+    ensure titles == ["Sema", "Physics"]
+    ensure len(summary) > 0
+    changed = summarize("The library opens at ten. Weekend hours differ from weekdays.")
+    ensure summary == "The library opens at nine."
+    ensure changed == "The library opens at ten."
+    print("unique_titles=" + str(len(titles)))
+    print(summary)
 ```
+
+Use the explicit test configuration shown on the [introduction](/); this
+program is the same complete fixture, not an implicitly configured model.
 
 Read what each construct is doing, because none of it is a library call:
 
-- `simulate def … by models.writer` — the model *implements the body*. `models.writer`
-  is a pinned, first-class model value (a hash, a revision, a role), never a
-  floating `"latest"`.
+- `simulate def … by tutorial_model` — the declared model *implements the body*.
+  The fixture name does not download or pin weights. Production setup must
+  provide real, admitted artifacts or a governed capability provider.
 - `sem "…"` — the natural-language descriptor the model works from, part of the
   compiled artifact, not a runtime string.
 - `budget tokens=400` — a hard, typed budget the scheduler enforces; overspend is
@@ -78,9 +112,9 @@ Read what each construct is doing, because none of it is a library call:
 - `ensure …` and `check semantics(…)` — a *hard* contract and a *monitored*
   semantic one. A value that fails `ensure` is typed as failed and cannot flow
   onward. `summarize`'s output is `untrusted` until a check clears it.
-- `!{}` on `dedup_titles` — a proof that this function performs **no model calls
-  and no I/O**. The deterministic core is a type-enforced sublanguage, not a
-  convention.
+- `!{model.embed}` on `dedup_titles` — embeddings remain an effect even with
+  the built-in deterministic hash embedder. Only genuinely effect-free
+  functions use `!{}`; deterministic does not mean pure.
 
 The result is one program in which a model's output and a proved property carry
 graded, honest labels on the *same* lattice — from `proved` down to `best_effort`

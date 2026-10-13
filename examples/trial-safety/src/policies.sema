@@ -3,7 +3,8 @@ from trial_safety.domain import ReviewPacket, SafetyReport
 pub policy TrialSafetyOps:
     allow:
         fs.read("inbound/**"), fs.read("state/**"), fs.write("state/**")
-        # nested BoardReview writes out/board/**; the outer meet must admit it
+        fs.read("out/board/**"), fs.read("out/regulatory/**")
+        # Nested BoardReview writes out/board/**; the outer meet admits it.
         fs.write("out/**")
         model.invoke, model.embed
         observe.record
@@ -26,6 +27,7 @@ pub policy BoardReview:
     allow:
         fs.read("state/review/**"), fs.write("out/board/**")
         model.invoke, model.embed
+        observe.record
     forbid cap:
         net.connect, code.exec, proc.spawn
     examples:
@@ -41,6 +43,7 @@ pub policy RegulatoryExport:
         fs.write("out/regulatory/**")
         net.connect("regulator-gateway.internal:443")
         model.invoke, model.embed
+        observe.record
     forbid cap:
         code.exec, proc.spawn, package.install
     examples:
@@ -51,29 +54,39 @@ pub policy RegulatoryExport:
     justification "Regulatory export is endpoint-bound and contains only approved deidentified packets."
 
 def mask_labeled_identifier(text: str, label: str) !{}:
-    mut out = ""
+    chars = [ch for ch in text]
+    label_size = len(label)
+    folded_label = label.lower()
+    mut out = []
     mut redact = false
-    mut i = 0
-    while i < len(text):
-        before = i == 0 or not text.substring(i - 1, 1).isalnum()
-        if not redact and before and text.substring(i, len(label)).lower() == label.lower():
-            mut delimiter = i + len(label)
-            while delimiter < len(text) and text.substring(delimiter, 1).isspace() and text.substring(delimiter, 1) != "\n":
-                delimiter = delimiter + 1
-            if delimiter < len(text) and text.substring(delimiter, 1) in [":", "=", "#"]:
-                out = out + text.substring(i, delimiter - i + 1)
-                i = delimiter + 1
+    mut resume = 0
+    # Iterators own progress: neither cursor arithmetic nor predicates can
+    # restart the outer traversal or its input-length-bounded lookahead.
+    for i in range(len(chars)):
+        if i < resume:
+            continue
+        before = i == 0 or not chars[i - 1].isalnum()
+        if not redact and before and "".join(chars[i:i + label_size]).lower() == folded_label:
+            mut delimiter = len(chars)
+            for candidate in range(i + label_size, len(chars)):
+                gap = chars[candidate]
+                if gap.isspace() and gap != "\n":
+                    continue
+                delimiter = candidate
+                break
+            if delimiter < len(chars) and chars[delimiter] in [":", "=", "#"]:
+                out.append("".join(chars[i:delimiter + 1]))
+                resume = delimiter + 1
                 redact = true
                 continue
-        ch = text.substring(i, 1)
+        ch = chars[i]
         if ch in ["\n", ",", ";", "|"]:
             redact = false
         if redact and ch.isalnum():
-            out = out + "*"
+            out.append("*")
         else:
-            out = out + ch
-        i = i + 1
-    return out
+            out.append(ch)
+    return "".join(out)
 
 def remove_patient_identifiers(text: str) !{}:
     mut safe = text
@@ -89,11 +102,11 @@ test "PHI redaction masks labeled direct identifiers and preserves clinical fact
     raw = "Patient name: Alice Smith; MRN=AB-123, DOB: 1980-04-09 | event: fever"
     ensure redact_phi(raw) == "Patient name: ***** *****; MRN=**-***, DOB: ****-**-** | event: fever"
 
-test "PHI redaction is case-insensitive, boundary-aware, and line-scoped":
+test "PHI redaction is case-insensitive boundary-aware and line-scoped":
     ensure redact_phi("EMAIL: Ada@Example.org\noutpatient status stable") == "EMAIL: ***@*******.***\noutpatient status stable"
     ensure redact_phi("No labeled direct identifiers are present") == "No labeled direct identifiers are present"
 
-test "labeled masking handles delimiters, whitespace, separators, and false prefixes":
+test "labeled masking handles delimiters whitespace separators and false prefixes":
     ensure mask_labeled_identifier("", "id") == ""
     ensure mask_labeled_identifier("xid: abc", "id") == "xid: abc"
     ensure mask_labeled_identifier("ID \t= A1-2, stable", "id") == "ID \t= **-*, stable"
@@ -101,3 +114,23 @@ test "labeled masking handles delimiters, whitespace, separators, and false pref
     ensure mask_labeled_identifier("id value", "id") == "id value"
     ensure mask_labeled_identifier("id:\nnext42", "id") == "id:\nnext42"
     ensure mask_labeled_identifier("id:A; unmasked9", "id") == "id:*; unmasked9"
+
+test "PHI scanning preserves long whitespace without truncating identifiers or clinical text":
+    gap = " \t".repeat(2048)
+    raw = "Patient name" + gap + ": Élise 王7; event: fever, ALT=17.125"
+    masked = redact_phi(raw)
+    ensure masked == "Patient name" + gap + ": ***** **; event: fever, ALT=17.125"
+    ensure len(masked) == len(raw)
+    no_delimiter = "id" + gap
+    ensure mask_labeled_identifier(no_delimiter, "id") == no_delimiter
+    across_line = "id" + gap + "\n= Élise9"
+    ensure mask_labeled_identifier(across_line, "id") == across_line
+
+test "PHI scanning uses Unicode character boundaries and preserves nonidentifying text":
+    raw = "épatient: intact; ９MRN=keep; 🧪PATIENT=Zoë 李7|fever 38°C"
+    masked = redact_phi(raw)
+    ensure masked == "épatient: intact; ９MRN=keep; 🧪PATIENT=*** **|fever 38°C"
+    ensure len(masked) == len(raw)
+    ensure mask_labeled_identifier("名: 李四９; 温度37°C", "名") == "名: ***; 温度37°C"
+    ensure mask_labeled_identifier("姓名: 李四９", "名") == "姓名: 李四９"
+    ensure mask_labeled_identifier("id　=Å２\rB\nclinical 7", "id") == "id　=**\r*\nclinical 7"

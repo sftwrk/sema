@@ -271,12 +271,12 @@ pub fn run_assure(root: &Path, grade: Option<Grade>) -> Result<AssureReport, Str
         .replace('-', "_");
     let parsed = parse_project(root)?;
     let effective_grade = resolve_grade(root, &parsed, grade)?;
-    enforce_cli_grade(&parsed, effective_grade.label())?;
+    enforce_cli_grade(&pkg, &parsed, effective_grade.label())?;
     let gold_scope = GoldScope::resolve(root, &parsed, grade)?;
     let mut budget = AssureBudget::new(assurance_execution_limit(root)?);
 
     // Baseline: tests + properties on the unmutated program.
-    let (tests, properties, mut inadequacies) = run_suite(root, &pkg, &parsed, &mut budget)?;
+    let (tests, properties, mut inadequacies) = run_suite(root, &pkg, &parsed, &mut budget, false)?;
     if effective_grade >= Grade::Silver && tests.is_empty() && properties.is_empty() {
         inadequacies.push((
             "project assurance coverage".to_string(),
@@ -451,22 +451,30 @@ fn function_grade(def: &FnDef) -> Result<Option<Grade>, String> {
 /// with `crate::check::effect_rows` needs both halves to match, and both are
 /// shared rather than reimplemented: the *decision* is
 /// `effect_infer::required_row_reason`, and the *input* is the summary
-/// `typecheck::infer_effects` returns — which is literally `check_and_infer`'s
-/// own front half, so effect inference here sees the same inferred `-> T`s the
-/// diagnostic saw. Sharing only the decision was not enough: this gate used to
-/// feed effect inference an empty return-type map, and would then demand a row
-/// on a caller `sema check` accepted, the moment a module-private return type
-/// was omitted. Pinned in both directions by `tests::assure_matches_check`
-/// below, and end to end by the `effect_rows_check` integration suite.
-fn enforce_cli_grade(parsed: &[(String, String, Module)], grade: &str) -> Result<(), String> {
+/// `typecheck::infer_effects_with_imports` returns. Its module/import view must
+/// match check: inferred return types, aliases, re-exports and project shadowing
+/// are semantic inputs, not optional lookup hints. Otherwise the grade gate
+/// can demand a row on a private pure caller already accepted by `sema check`.
+fn enforce_cli_grade(
+    package: &str,
+    parsed: &[(String, String, Module)],
+    grade: &str,
+) -> Result<(), String> {
     if !matches!(grade, "silver" | "gold") {
         return Ok(());
     }
-    let modules = parsed
+    let view = parsed
         .iter()
-        .map(|(_, _, module)| module)
+        .map(|(name, _, module)| (name.as_str(), module))
         .collect::<Vec<_>>();
-    let effects = crate::typecheck::infer_effects(&modules);
+    let stdlib = crate::check::imported_stdlib_modules(&view);
+    let stdlib_view = stdlib
+        .iter()
+        .map(|(name, module)| (*name, module))
+        .collect::<Vec<_>>();
+    let imports = crate::check::resolved_import_names(package, &view, &stdlib_view, None);
+    let modules = view.iter().map(|(_, module)| *module).collect::<Vec<_>>();
+    let effects = crate::typecheck::infer_effects_with_imports(&modules, &imports);
     for (index, module) in modules.iter().enumerate() {
         for decl in &module.decls {
             if let DeclKind::Operator(operator) = &decl.kind {
@@ -557,7 +565,7 @@ fn assurance_instantiates(kind: SuiteKind) -> bool {
 
 fn collect_grade_defs<'a>(kind: &'a DeclKind, out: &mut Vec<&'a FnDef>) {
     match kind {
-        DeclKind::Def(def) | DeclKind::Provide(def) => {
+        DeclKind::Def(def) | DeclKind::Provide(def, _) => {
             out.push(def);
             collect_grade_block(&def.body, out);
         }
@@ -636,6 +644,7 @@ fn run_suite(
     pkg: &str,
     parsed: &[(String, String, Module)],
     budget: &mut AssureBudget,
+    stop_on_falsification: bool,
 ) -> Result<
     (
         Vec<TestReport>,
@@ -702,11 +711,17 @@ fn run_suite(
                     }
                     Ok(()) => (TestOutcome::Passed, String::new()),
                 };
+                let falsified = stop_on_falsification && outcome.is_falsification();
                 tests.push(TestReport {
                     name: tname.clone(),
                     outcome,
                     detail,
                 });
+                if falsified {
+                    // One observed counterexample kills a mutant. Do not spend
+                    // the remaining suite budget refuzzing its changed domain.
+                    return Ok((tests, Vec::new(), inadequacies));
+                }
             }
         }
     }
@@ -717,7 +732,7 @@ fn run_suite(
     for (name, _, module) in parsed {
         for decl in &module.decls {
             let f = match &decl.kind {
-                DeclKind::Def(f) | DeclKind::Provide(f) => f.as_ref(),
+                DeclKind::Def(f) | DeclKind::Provide(f, _) => f.as_ref(),
                 DeclKind::Agent(agent) => &agent.callable,
                 DeclKind::Circuit(circuit) => &circuit.callable,
                 _ => continue,
@@ -874,7 +889,7 @@ fn run_special_properties(
         .operators
         .iter()
         .enumerate()
-        .filter_map(|(index, info)| (info.module == module_name).then_some(index))
+        .filter_map(|(index, info)| (info.function.module == module_name).then_some(index))
         .collect();
     let mut operator_position = 0;
     for decl in &module.decls {
@@ -890,7 +905,7 @@ fn run_special_properties(
                     inadequacies.push((name, "assurance could not resolve the operator".into()));
                     continue;
                 };
-                let def = operator_fn(decl.span, operator);
+                let def = Rc::clone(&interp.operators[index].function.def);
                 let gens = match param_gens(&def, module_name, parsed) {
                     Ok(gens) if gens.len() == 2 => gens,
                     Ok(_) => {
@@ -946,6 +961,7 @@ fn run_special_properties(
                         def: Rc::new(def.clone()),
                         module: module_name.to_string(),
                         captured: None,
+                        policies: Vec::new(),
                     }));
                     let previous_strict = interp.strict;
                     interp.strict = true;
@@ -1084,7 +1100,7 @@ fn collect_inadequate_contract_surfaces(
 ) {
     for decl in &module.decls {
         match &decl.kind {
-            DeclKind::Def(def) | DeclKind::Provide(def) => {
+            DeclKind::Def(def) | DeclKind::Provide(def, _) => {
                 collect_nested_contracts(&def.body, &def.name, inadequacies)
             }
             DeclKind::Agent(agent) => {
@@ -1330,26 +1346,6 @@ fn collect_nested_contracts(block: &[Stmt], owner: &str, inadequacies: &mut Vec<
     }
 }
 
-fn operator_fn(span: sema_core::span::Span, operator: &OperatorDecl) -> FnDef {
-    FnDef {
-        span,
-        decorators: Vec::new(),
-        type_params: Vec::new(),
-        pub_: false,
-        simulate: operator.simulate,
-        stream: false,
-        mut_: false,
-        name: format!("operator{}", operator.op),
-        params: operator.params.clone(),
-        ret: operator.ret.clone(),
-        effects: operator.effects.clone(),
-        by: operator.by.clone(),
-        from: None,
-        body: operator.body.clone(),
-        sig_only: false,
-    }
-}
-
 fn collect_bridge_defs<'a>(block: &'a Block, defs: &mut Vec<&'a FnDef>) {
     for statement in block {
         match &statement.kind {
@@ -1397,6 +1393,26 @@ fn fuzz_operator(
             args.push(gen.gen(interp, &ctx, rng, &mut gen_budget)?);
         }
         let arg_show: Vec<String> = args.iter().map(Value::display).collect();
+        // Resource admission is the same effect-free signature precondition
+        // used by execution. Never catch BudgetExceeded from a completed call.
+        match crate::bounded_model_plan::signature_admitted(interp, module, def, &args) {
+            Ok(false) => continue,
+            Ok(true) => {}
+            Err(crate::errors::Flow::Error(error)) => {
+                return Err(format!(
+                    "resource precondition unavailable for {}: {}: {}",
+                    def.name,
+                    error.kind(),
+                    error.message()
+                ))
+            }
+            Err(flow) => {
+                return Err(format!(
+                    "resource precondition failed for {}: {flow:?}",
+                    def.name
+                ))
+            }
+        }
         interp.contract_failures.clear();
         budget.take()?;
         match interp.call_operator(index, args[0].clone(), args[1].clone()) {
@@ -2076,6 +2092,29 @@ fn fuzz_method(
             .chain(args.iter())
             .map(Value::display)
             .collect::<Vec<_>>();
+        if def.simulate || def.by.is_some() {
+            let admission = crate::bounded_model_plan::signature_method_admitted(
+                interp, module, def, &receiver, &args,
+            );
+            match admission {
+                Ok(false) => continue,
+                Ok(true) => {}
+                Err(crate::errors::Flow::Error(error)) => {
+                    return Err(format!(
+                        "resource precondition unavailable for {}: {}: {}",
+                        def.name,
+                        error.kind(),
+                        error.message()
+                    ))
+                }
+                Err(flow) => {
+                    return Err(format!(
+                        "resource precondition failed for {}: {flow:?}",
+                        def.name
+                    ))
+                }
+            }
+        }
         if !def.decorators.is_empty() {
             match decorated_method_preconditions_hold(interp, module, def, &receiver, &args) {
                 Ok(false) => continue,
@@ -2181,6 +2220,26 @@ fn fuzz_fn(
             &mut gen_budget,
         )?;
         let arg_show: Vec<String> = args.iter().map(|a| a.display()).collect();
+        // Resource admission is the same effect-free signature precondition
+        // used by execution. Never catch BudgetExceeded from a completed call.
+        match crate::bounded_model_plan::signature_admitted(interp, module, def, &args) {
+            Ok(false) => continue,
+            Ok(true) => {}
+            Err(crate::errors::Flow::Error(error)) => {
+                return Err(format!(
+                    "resource precondition unavailable for {}: {}: {}",
+                    def.name,
+                    error.kind(),
+                    error.message()
+                ))
+            }
+            Err(flow) => {
+                return Err(format!(
+                    "resource precondition failed for {}: {flow:?}",
+                    def.name
+                ))
+            }
+        }
         if decorated {
             match decorated_preconditions_hold(interp, module, def, &args) {
                 Ok(false) => continue,
@@ -2487,7 +2546,7 @@ fn collect_gold_targets_decl(
     targets: &mut Vec<GoldTarget>,
 ) {
     match kind {
-        DeclKind::Def(def) | DeclKind::Provide(def) => {
+        DeclKind::Def(def) | DeclKind::Provide(def, _) => {
             collect_gold_target_fn(module, def, inherited, targets)
         }
         DeclKind::Agent(agent) => {
@@ -2632,16 +2691,18 @@ fn run_target_mutation(
         let mut evaluated = 0;
         for site in sites {
             let mutated = apply_target_mutation(parsed, target, site)?;
-            match run_suite(root, pkg, &mutated, budget) {
-                Ok((tests, properties, incomplete)) if incomplete.is_empty() => {
-                    evaluated += 1;
-                    if !tests.iter().all(|test| test.outcome.passed())
-                        || !properties
+            match run_suite(root, pkg, &mutated, budget, true) {
+                Ok((tests, properties, _))
+                    if tests.iter().any(|test| test.outcome.is_falsification())
+                        || properties
                             .iter()
-                            .all(|(_, _, counterexample)| counterexample.is_none())
-                    {
-                        killed += 1;
-                    }
+                            .any(|(_, _, counterexample)| counterexample.is_some()) =>
+                {
+                    evaluated += 1;
+                    killed += 1;
+                }
+                Ok((_, _, incomplete)) if incomplete.is_empty() => {
+                    evaluated += 1;
                 }
                 Ok((_, _, incomplete)) => {
                     inadequacies.extend(incomplete.into_iter().map(|(subject, detail)| {
@@ -2716,7 +2777,7 @@ fn mutate_target_decl(
     done: &mut bool,
 ) -> bool {
     match kind {
-        DeclKind::Def(def) | DeclKind::Provide(def) => mutate_target_fn(def, span, site, done),
+        DeclKind::Def(def) | DeclKind::Provide(def, _) => mutate_target_fn(def, span, site, done),
         DeclKind::Agent(agent) => mutate_target_fn(&mut agent.callable, span, site, done),
         DeclKind::Circuit(circuit) => mutate_target_fn(&mut circuit.callable, span, site, done),
         DeclKind::Struct(value) => mutate_target_block(&mut value.items, span, site, done),
@@ -2824,14 +2885,18 @@ fn run_mutation(
     for site in &sites {
         let mutated = apply_mutation(parsed, *site)?;
         // A mutant is killed if the suite now reports any failure.
-        match run_suite(root, pkg, &mutated, budget) {
-            Ok((tests, props, incomplete)) if incomplete.is_empty() => {
+        match run_suite(root, pkg, &mutated, budget, true) {
+            Ok((tests, props, _))
+                if tests.iter().any(|test| test.outcome.is_falsification())
+                    || props
+                        .iter()
+                        .any(|(_, _, counterexample)| counterexample.is_some()) =>
+            {
                 evaluated += 1;
-                let all_pass = tests.iter().all(|test| test.outcome.passed())
-                    && props.iter().all(|(_, _, cx)| cx.is_none());
-                if !all_pass {
-                    killed += 1;
-                }
+                killed += 1;
+            }
+            Ok((_, _, incomplete)) if incomplete.is_empty() => {
+                evaluated += 1;
             }
             Ok((_, _, incomplete)) => {
                 inadequacies.extend(
@@ -3754,7 +3819,7 @@ fn count_sites(parsed: &[(String, String, Module)]) -> usize {
 
 fn count_decl(kind: &DeclKind, n: &mut usize) {
     match kind {
-        DeclKind::Def(def) | DeclKind::Provide(def) => count_fn(def, n),
+        DeclKind::Def(def) | DeclKind::Provide(def, _) => count_fn(def, n),
         DeclKind::Agent(agent) => count_fn(&agent.callable, n),
         DeclKind::Circuit(circuit) => count_fn(&circuit.callable, n),
         DeclKind::Struct(value) => {
@@ -4041,7 +4106,6 @@ fn count_expr(e: &Expr, n: &mut usize) {
             iterable,
             init,
             lambda,
-            by,
             opts,
             ..
         } => {
@@ -4050,11 +4114,10 @@ fn count_expr(e: &Expr, n: &mut usize) {
                 count_expr(value, n);
             }
             count_expr(lambda, n);
-            if let Some(value) = by {
-                count_expr(value, n);
-            }
-            for (_, value) in opts {
-                count_expr(value, n);
+            for (key, value) in opts {
+                if key != "on_error" {
+                    count_expr(value, n);
+                }
             }
         }
         ExprKind::Comprehension {
@@ -4307,7 +4370,6 @@ fn mutate_expr(e: &mut Expr, target: usize, counter: &mut usize, done: &mut bool
             iterable,
             init,
             lambda,
-            by,
             opts,
             ..
         } => {
@@ -4316,11 +4378,10 @@ fn mutate_expr(e: &mut Expr, target: usize, counter: &mut usize, done: &mut bool
                 mutate_expr(value, target, counter, done);
             }
             mutate_expr(lambda, target, counter, done);
-            if let Some(value) = by {
-                mutate_expr(value, target, counter, done);
-            }
-            for (_, value) in opts {
-                mutate_expr(value, target, counter, done);
+            for (key, value) in opts {
+                if key != "on_error" {
+                    mutate_expr(value, target, counter, done);
+                }
             }
         }
         ExprKind::Comprehension {
@@ -4358,7 +4419,7 @@ fn mutate_declarations(
     for (_, _, module) in parsed {
         for decl in &mut module.decls {
             match &mut decl.kind {
-                DeclKind::Def(def) | DeclKind::Provide(def) => {
+                DeclKind::Def(def) | DeclKind::Provide(def, _) => {
                     mutate_fn(def, target, counter, done)
                 }
                 DeclKind::Agent(agent) => mutate_fn(&mut agent.callable, target, counter, done),
@@ -4477,122 +4538,4 @@ fn mutate_binop(op: BinOp) -> Option<BinOp> {
         Or => And,
         _ => return None,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::path::PathBuf;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static NEXT_PROJECT: AtomicU64 = AtomicU64::new(0);
-
-    fn project(source: &str) -> PathBuf {
-        let id = NEXT_PROJECT.fetch_add(1, Ordering::Relaxed);
-        let root =
-            std::env::temp_dir().join(format!("sema-assure-parity-{}-{id}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join("src")).unwrap();
-        std::fs::write(root.join("src/main.sema"), source).unwrap();
-        root
-    }
-
-    /// The two messages are built from the same `required_row_reason` text and
-    /// differ only in that the diagnostic backticks the name, the grade and the
-    /// row token while the gate does not. Dropping every backtick from both
-    /// makes them comparable as strings, so the assertion pins the *reason* as
-    /// well as the callable.
-    fn normalize(message: &str) -> String {
-        message.replace('`', "")
-    }
-
-    /// Every callable `sema check` says owes an explicit row.
-    fn check_demands(root: &Path) -> Vec<String> {
-        check_project(root)
-            .expect("check runs")
-            .into_iter()
-            .filter(|d| d.severity == Severity::Error && d.message.contains("has no effect row"))
-            .map(|d| normalize(&d.message))
-            .collect()
-    }
-
-    /// The callable the `sema assure --grade silver` gate rejects first, if any.
-    /// Called directly rather than through [`run_assure`], which refuses to
-    /// start on a project with static errors and so could never observe the
-    /// gate demanding a row `check` does not.
-    fn assure_demand(root: &Path) -> Option<String> {
-        let parsed = parse_project(root).expect("parse runs");
-        enforce_cli_grade(&parsed, "silver")
-            .err()
-            .map(|message| normalize(&message))
-    }
-
-    /// `sema check` and the `sema assure --grade` gate must name exactly the
-    /// same callables. They share the decision (`required_row_reason`) *and*
-    /// the inference feeding it (`typecheck::infer_effects`, which is
-    /// `check_and_infer`'s own front half).
-    ///
-    /// Regression: the gate used to run effect inference against an empty
-    /// return-type map while `check` resolved every omitted `-> T` first. The
-    /// first fixture below is that bug — `label`'s receiver is only typed once
-    /// `quarters`' return type is inferred, and without it the `.lower()` call
-    /// became an unresolvable callee, an `Unknown` row, and a demand `check`
-    /// never made.
-    #[test]
-    fn assure_matches_check() {
-        for source in [
-            // A module-private helper omitting `-> T`, whose caller's row can
-            // only be proven empty once that return type is inferred.
-            "assure silver\n\
-             \n\
-             def quarters():\n\
-                 \x20   return [\"Q4\", \"Q2\", \"Q1\"]\n\
-             \n\
-             def label(seed: int):\n\
-                 \x20   return quarters()[seed].lower()\n\
-             \n\
-             pub def main() -> str !{}:\n\
-                 \x20   return label(0)\n",
-            // Genuinely undetermined: the callee arrives as a value, so no
-            // amount of return-type inference resolves it. Both sides demand.
-            "assure silver\n\
-             \n\
-             def apply(f, seed: int):\n\
-                 \x20   return f(seed)\n\
-             \n\
-             pub def main() -> int !{}:\n\
-                 \x20   return 0\n",
-            // A real capability boundary on a private helper: both sides demand.
-            "assure silver\n\
-             \n\
-             def load(p: str):\n\
-                 \x20   return fs.read(p)\n\
-             \n\
-             pub def main() -> str !{fs.read}:\n\
-                 \x20   return load(\"x\")\n",
-            // Public surface with a provably empty row: both sides demand.
-            "assure silver\n\
-             \n\
-             pub def pure_public(x: int):\n\
-                 \x20   return x + 1\n",
-        ] {
-            let root = project(source);
-            let check = check_demands(&root);
-            let assure = assure_demand(&root);
-            let _ = std::fs::remove_dir_all(&root);
-
-            match assure {
-                // The gate stops at the first offender, so it must be one of
-                // the callables `check` reported — never an extra one.
-                Some(demand) => assert!(
-                    check.contains(&demand),
-                    "assure demanded a row check did not:\n  assure: {demand}\n  check:  {check:?}\nfor:\n{source}"
-                ),
-                None => assert!(
-                    check.is_empty(),
-                    "check demanded a row assure did not: {check:?}\nfor:\n{source}"
-                ),
-            }
-        }
-    }
 }

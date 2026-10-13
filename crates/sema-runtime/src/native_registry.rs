@@ -18,7 +18,7 @@
 //! dispatch surface, so the registry can never drift from it silently.
 
 /// Namespace a native signature lives in.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum NativeModule {
     /// The `import math` stdlib namespace: `math.<name>`.
     Math,
@@ -37,6 +37,10 @@ pub enum NativeModule {
     /// Equation-block construct (`equation:` items): `<name>(...)` inside the
     /// math sublanguage only — never ordinary runtime call dispatch.
     Equation,
+    /// Effect/stdlib namespace, including its trailing dot (for example `fs.`).
+    Namespace(&'static str),
+    /// Native receiver family, including its trailing dot.
+    Receiver(&'static str),
 }
 
 impl NativeModule {
@@ -49,6 +53,7 @@ impl NativeModule {
             NativeModule::Cas => "cas.",
             NativeModule::Latex => "latex.",
             NativeModule::Python => "python.",
+            NativeModule::Namespace(prefix) | NativeModule::Receiver(prefix) => prefix,
             NativeModule::Builtin | NativeModule::Equation => "",
         }
     }
@@ -62,6 +67,9 @@ impl NativeModule {
             NativeModule::Cas => "cas",
             NativeModule::Latex => "latex",
             NativeModule::Python => "python",
+            NativeModule::Namespace(prefix) | NativeModule::Receiver(prefix) => {
+                prefix.trim_end_matches('.')
+            }
             NativeModule::Builtin => "builtins",
             NativeModule::Equation => "equation",
         }
@@ -100,6 +108,20 @@ pub enum KeywordPolicy {
     Rejected,
     /// Only the listed keywords are accepted.
     Only(&'static [&'static str]),
+    /// Explicit aliases for logical slots. Slots below the positional maximum
+    /// bind positional parameters; higher slots group keyword-only synonyms.
+    Bound {
+        allowed: &'static [&'static str],
+        slots: &'static [(&'static str, usize)],
+        required: &'static [&'static str],
+    },
+    /// Physics accepted names are delegated to the existing engine boundary,
+    /// avoiding a copied keyword table or unstable const string matching.
+    Physics {
+        engine: Option<&'static str>,
+        operation: &'static str,
+        required: &'static [&'static str],
+    },
     /// Arbitrary keyword names are forwarded to the foreign callable.
     Any,
 }
@@ -362,6 +384,8 @@ pub enum ReturnKind {
     NumberPair,
     /// Two exact integers, such as `(solution, combined_modulus)`.
     ExactIntPair,
+    /// Closed lower and upper quantity bounds, preserving the center dimension.
+    QuantityPair,
     /// Structured checked proof result with replayable evidence or `Unknown`.
     Proof,
     /// Bounded external Lean kernel-check result.
@@ -434,6 +458,7 @@ impl ReturnKind {
             ReturnKind::GraphPath => "tuple[float, list[int]]",
             ReturnKind::NumberPair => "tuple[int | rational | float, int | rational | float]",
             ReturnKind::ExactIntPair => "tuple[int, int]",
+            ReturnKind::QuantityPair => "tuple[quantity, quantity]",
             ReturnKind::Proof => "ProofResult",
             ReturnKind::LeanCheck => "LeanCheckResult",
             ReturnKind::Domain(name) => name,
@@ -512,7 +537,7 @@ impl ShapeBehavior {
 /// One native signature row. `example` is the canonical dispatch-proving call:
 /// the consistency test executes it in a scratch session, so it must evaluate
 /// successfully with `import math` and the row's `effects` granted.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct NativeSignature {
     pub module: NativeModule,
     pub name: &'static str,
@@ -535,6 +560,13 @@ pub struct NativeSignature {
     pub example: &'static str,
     /// One-line doc.
     pub doc: &'static str,
+}
+
+/// A function value actually invoked by a native operation, rather than stored.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CallbackParameter {
+    Positional(usize),
+    Keyword(&'static str),
 }
 
 impl NativeSignature {
@@ -561,6 +593,18 @@ impl NativeSignature {
                     } else {
                         (*param).to_string()
                     });
+                }
+                if let KeywordPolicy::Bound { required, .. }
+                | KeywordPolicy::Physics { required, .. } = self.keywords
+                {
+                    let mut keyword_only = required
+                        .iter()
+                        .filter(|name| !self.params.iter().any(|(param, _)| param == *name))
+                        .peekable();
+                    if keyword_only.peek().is_some() {
+                        rendered.push("*".to_string());
+                        rendered.extend(keyword_only.map(|name| (*name).to_string()));
+                    }
                 }
                 format!(
                     "{qualified}({}) -> {}",
@@ -596,9 +640,124 @@ impl NativeSignature {
     pub fn accepts_keyword(&self, name: &str) -> bool {
         match self.keywords {
             KeywordPolicy::Rejected => false,
-            KeywordPolicy::Only(allowed) => allowed.contains(&name),
+            KeywordPolicy::Only(allowed) | KeywordPolicy::Bound { allowed, .. } => {
+                allowed.contains(&name)
+            }
             KeywordPolicy::Any => true,
+            KeywordPolicy::Physics { .. } => self
+                .keyword_names()
+                .is_some_and(|allowed| allowed.contains(&name)),
         }
+    }
+
+    pub fn keyword_names(&self) -> Option<&'static [&'static str]> {
+        match self.keywords {
+            KeywordPolicy::Rejected => Some(&[]),
+            KeywordPolicy::Only(allowed) | KeywordPolicy::Bound { allowed, .. } => Some(allowed),
+            KeywordPolicy::Physics {
+                engine, operation, ..
+            } => Some(match engine {
+                Some(engine) => crate::physics::method_keywords(engine, operation),
+                None => crate::physics::module_keywords(operation),
+            }),
+            KeywordPolicy::Any => None,
+        }
+    }
+
+    pub fn keyword_slot(&self, keyword: &str) -> Option<usize> {
+        match self.keywords {
+            KeywordPolicy::Only(_) | KeywordPolicy::Physics { .. } => {
+                self.params.iter().position(|(name, _)| *name == keyword)
+            }
+            KeywordPolicy::Bound { slots, .. } => slots
+                .iter()
+                .find(|(name, _)| *name == keyword)
+                .map(|(_, slot)| *slot)
+                .or_else(|| self.params.iter().position(|(name, _)| *name == keyword)),
+            KeywordPolicy::Rejected | KeywordPolicy::Any => None,
+        }
+    }
+
+    /// Validate the call shape before any native implementation or effect gate.
+    /// Names in `Only` which also name positional parameters bind those slots;
+    /// other accepted names are genuine keyword-only options.
+    pub fn validate_arguments<'a>(
+        &self,
+        positional: usize,
+        keywords: impl Iterator<Item = &'a str> + Clone,
+    ) -> Result<(), String> {
+        for (ordinal, keyword) in keywords.clone().enumerate() {
+            if keywords
+                .clone()
+                .take(ordinal)
+                .any(|earlier| earlier == keyword)
+            {
+                return Err(format!(
+                    "{} received duplicate keyword `{keyword}`",
+                    self.qualified_name()
+                ));
+            }
+            if !self.accepts_keyword(keyword) {
+                return Err(format!(
+                    "{} does not accept keyword `{keyword}`",
+                    self.qualified_name()
+                ));
+            }
+            if let Some(index) = self.keyword_slot(keyword) {
+                if index < positional {
+                    return Err(format!(
+                        "{} received `{keyword}` both positionally and by keyword",
+                        self.qualified_name()
+                    ));
+                }
+                if keywords
+                    .clone()
+                    .take(ordinal)
+                    .any(|earlier| self.keyword_slot(earlier) == Some(index))
+                {
+                    return Err(format!(
+                        "{} received multiple keywords for the `{keyword}` slot",
+                        self.qualified_name()
+                    ));
+                }
+            }
+        }
+        if self.arity.max.is_some_and(|max| positional > max) {
+            return Err(format!(
+                "{} expects {}, got {positional} positional arguments",
+                self.qualified_name(),
+                self.arity_phrase()
+            ));
+        }
+        for index in positional..self.arity.min {
+            let bound = keywords
+                .clone()
+                .any(|keyword| self.keyword_slot(keyword) == Some(index));
+            if !bound {
+                return Err(format!(
+                    "{} expects {}, got {positional} positional arguments",
+                    self.qualified_name(),
+                    self.arity_phrase()
+                ));
+            }
+        }
+        if let KeywordPolicy::Bound { required, .. } | KeywordPolicy::Physics { required, .. } =
+            self.keywords
+        {
+            for name in required {
+                if !keywords.clone().any(|keyword| keyword == *name)
+                    && !self
+                        .keyword_slot(name)
+                        .is_some_and(|slot| slot < positional)
+                {
+                    return Err(format!(
+                        "{} requires keyword `{name}`",
+                        self.qualified_name()
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The declared domain for positional slot `index` (variadic tail slots
@@ -614,14 +773,580 @@ impl NativeSignature {
             None => ArgDomain::Any,
         }
     }
+
+    /// Rational constructors accept one numeric value, or two exact integers;
+    /// the numerator domain therefore depends on the admitted call arity.
+    pub fn call_param_domain(&self, index: usize, positional: usize) -> ArgDomain {
+        if self.family == "rational" && positional == 2 && index == 0 {
+            ArgDomain::Int
+        } else {
+            self.param_domain(index)
+        }
+    }
+
+    /// Callback authority follows the same schema as argument admission. The
+    /// callable slots in sequence/stream/Tensor operations execute their input;
+    /// sorted's optional key is keyword-only.
+    pub fn callback_parameter(&self) -> Option<CallbackParameter> {
+        if self.module == NativeModule::Builtin && self.name == "sorted" {
+            return Some(CallbackParameter::Keyword("key"));
+        }
+        if matches!(
+            self.module,
+            NativeModule::Builtin
+                | NativeModule::Receiver("Tensor.")
+                | NativeModule::Namespace("stream.")
+        ) {
+            self.params
+                .iter()
+                .position(|(_, domain)| *domain == ArgDomain::Callable)
+                .map(CallbackParameter::Positional)
+        } else {
+            None
+        }
+    }
 }
 
 const NUMBER_OR_TENSOR_X: &[(&str, ArgDomain)] = &[("x", ArgDomain::NumberOrTensor)];
+
+const ANY_VALUE: &[(&str, ArgDomain)] = &[("value", ArgDomain::Any)];
+
+const fn native_call(
+    module: NativeModule,
+    name: &'static str,
+    min: usize,
+    max: Option<usize>,
+    params: &'static [(&'static str, ArgDomain)],
+    keywords: KeywordPolicy,
+    returns: ReturnKind,
+    effects: &'static [&'static str],
+    example: &'static str,
+    doc: &'static str,
+) -> NativeSignature {
+    NativeSignature {
+        module,
+        name,
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "native",
+        arity: Arity { min, max },
+        params,
+        keywords,
+        domain: doc,
+        returns,
+        shape: ShapeBehavior::ScalarOnly,
+        effects,
+        example,
+        doc,
+    }
+}
+
+const fn free(
+    name: &'static str,
+    min: usize,
+    max: Option<usize>,
+    params: &'static [(&'static str, ArgDomain)],
+    keywords: KeywordPolicy,
+    returns: ReturnKind,
+    effects: &'static [&'static str],
+    example: &'static str,
+    doc: &'static str,
+) -> NativeSignature {
+    native_call(
+        NativeModule::Builtin,
+        name,
+        min,
+        max,
+        params,
+        keywords,
+        returns,
+        effects,
+        example,
+        doc,
+    )
+}
 
 /// The authoritative table. Ordering: math unary, `log`, math binary, checked
 /// integer, integer rounding, math tensor forwards, math constants, rational
 /// constructors, free tensor/embedding builtins, Lean adapter, equation operators.
 pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
+    native_call(NativeModule::Namespace("physics."), "network", 0, Some(0), &[], KeywordPolicy::Physics { engine: None, operation: "network", required: &["rhs", "count", "state", "params", "dt"] }, ReturnKind::Domain("physics.network"), &[], "physics.network(rhs=physics_rhs, count=1, state=[1.0], params={}, dt=1ms)", "Native physics network; accepted options are shared with the engine boundary."),
+    native_call(NativeModule::Namespace("physics."), "field", 0, Some(0), &[], KeywordPolicy::Physics { engine: None, operation: "field", required: &["shape", "spacing", "species", "dt"] }, ReturnKind::Domain("physics.field"), &[], "physics.field(shape=[2, 2, 2], spacing=1nm, species={\"A\": Quantity(1e-12, \"m^2/s\")}, dt=1ns)", "Native physics field; accepted options are shared with the engine boundary."),
+    native_call(NativeModule::Namespace("physics."), "particles", 0, Some(0), &[], KeywordPolicy::Physics { engine: None, operation: "particles", required: &["box", "dynamics"] }, ReturnKind::Domain("physics.particles"), &[], "physics.particles(box=physics.periodic(10nm, 10nm, 10nm), dynamics=physics.brownian(310K, 1ns))", "Native physics particles; accepted options are shared with the engine boundary."),
+    native_call(NativeModule::Namespace("physics."), "group", 1, Some(1), &[("members", ArgDomain::Any)], KeywordPolicy::Physics { engine: None, operation: "group", required: &[] }, ReturnKind::Domain("physics.group"), &[], "physics.group({\"particles\": particles_value})", "Native physics group; accepted options are shared with the engine boundary."),
+    native_call(NativeModule::Namespace("physics."), "periodic", 3, Some(3), &[("lx", ArgDomain::Any), ("ly", ArgDomain::Any), ("lz", ArgDomain::Any)], KeywordPolicy::Physics { engine: None, operation: "periodic", required: &[] }, ReturnKind::Any, &[], "physics.periodic(10nm, 10nm, 10nm)", "Native physics periodic; accepted options are shared with the engine boundary."),
+    native_call(NativeModule::Namespace("physics."), "sphere", 1, Some(1), &[("radius", ArgDomain::Any)], KeywordPolicy::Physics { engine: None, operation: "sphere", required: &[] }, ReturnKind::Any, &[], "physics.sphere(10nm)", "Native physics sphere; accepted options are shared with the engine boundary."),
+    native_call(NativeModule::Namespace("physics."), "slab", 3, Some(3), &[("lx", ArgDomain::Any), ("ly", ArgDomain::Any), ("lz", ArgDomain::Any)], KeywordPolicy::Physics { engine: None, operation: "slab", required: &[] }, ReturnKind::Any, &[], "physics.slab(10nm, 10nm, 10nm)", "Native physics slab; accepted options are shared with the engine boundary."),
+    native_call(NativeModule::Namespace("physics."), "brownian", 2, Some(2), &[("temperature", ArgDomain::Any), ("dt", ArgDomain::Any)], KeywordPolicy::Physics { engine: None, operation: "brownian", required: &[] }, ReturnKind::Any, &[], "physics.brownian(310K, 1ns)", "Native physics brownian; accepted options are shared with the engine boundary."),
+    native_call(NativeModule::Namespace("physics."), "langevin", 3, Some(3), &[("temperature", ArgDomain::Any), ("friction", ArgDomain::Any), ("dt", ArgDomain::Any)], KeywordPolicy::Physics { engine: None, operation: "langevin", required: &[] }, ReturnKind::Any, &[], "physics.langevin(310K, 1e9s^-1, 1ps)", "Native physics langevin; accepted options are shared with the engine boundary."),
+    native_call(NativeModule::Namespace("physics."), "verlet", 1, Some(1), &[("dt", ArgDomain::Any)], KeywordPolicy::Physics { engine: None, operation: "verlet", required: &[] }, ReturnKind::Any, &[], "physics.verlet(1ps)", "Native physics verlet; accepted options are shared with the engine boundary."),
+    native_call(NativeModule::Namespace("physics."), "doi_rate", 4, Some(4), &[("k_on", ArgDomain::Any), ("d_a", ArgDomain::Any), ("d_b", ArgDomain::Any), ("radius", ArgDomain::Any)], KeywordPolicy::Physics { engine: None, operation: "doi_rate", required: &[] }, ReturnKind::Any, &[], "physics.doi_rate(Quantity(1e-22, \"m^3/s\"), Quantity(1e-12, \"m^2/s\"), Quantity(1e-12, \"m^2/s\"), 1nm)", "Native physics doi_rate; accepted options are shared with the engine boundary."),
+    native_call(NativeModule::Namespace("physics."), "doi_k_on", 4, Some(4), &[("rate", ArgDomain::Any), ("d_a", ArgDomain::Any), ("d_b", ArgDomain::Any), ("radius", ArgDomain::Any)], KeywordPolicy::Physics { engine: None, operation: "doi_k_on", required: &[] }, ReturnKind::Any, &[], "physics.doi_k_on(Quantity(1e3, \"s^-1\"), Quantity(1e-12, \"m^2/s\"), Quantity(1e-12, \"m^2/s\"), 1nm)", "Native physics doi_k_on; accepted options are shared with the engine boundary."),
+    native_call(NativeModule::Namespace("physics."), "decode", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &[], "physics.decode(frame_value)", "Native physics frame decode operation."),
+    native_call(NativeModule::Namespace("physics."), "bundle", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &[], "physics.bundle([frame_value])", "Native physics frame bundle operation."),
+    native_call(NativeModule::Receiver("physics.network."), "step", 0, Some(1), &[("n", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("network"), operation: "step", required: &[] }, ReturnKind::Any, &[], "network_value.step(n=1)", "Native network step; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.network."), "advance", 1, Some(1), &[("duration", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("network"), operation: "advance", required: &[] }, ReturnKind::Any, &[], "network_value.advance(1ns)", "Native network advance; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.network."), "run", 1, Some(1), &[("rate", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("network"), operation: "run", required: &[] }, ReturnKind::Any, &[], "network_value.run(1.0)", "Native network run; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.network."), "pause", 0, Some(0), &[], KeywordPolicy::Physics { engine: Some("network"), operation: "pause", required: &[] }, ReturnKind::Any, &[], "network_value.pause()", "Native network pause; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.network."), "stop", 0, Some(0), &[], KeywordPolicy::Physics { engine: Some("network"), operation: "stop", required: &[] }, ReturnKind::Any, &[], "network_value.stop()", "Native network stop; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.network."), "status", 0, Some(0), &[], KeywordPolicy::Physics { engine: Some("network"), operation: "status", required: &[] }, ReturnKind::Any, &[], "network_value.status()", "Native network status; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.network."), "observe", 0, Some(0), &[], KeywordPolicy::Physics { engine: Some("network"), operation: "observe", required: &[] }, ReturnKind::Any, &[], "network_value.observe()", "Native network observe; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.network."), "snapshot", 0, Some(1), &[("channels", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("network"), operation: "snapshot", required: &[] }, ReturnKind::Any, &[], "network_value.snapshot(stream_id=1, entity_id=2, generation=0)", "Native network snapshot; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.network."), "journal", 0, Some(0), &[], KeywordPolicy::Physics { engine: Some("network"), operation: "journal", required: &[] }, ReturnKind::Any, &[], "network_value.journal()", "Native network journal; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.field."), "step", 0, Some(1), &[("n", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("field"), operation: "step", required: &[] }, ReturnKind::Any, &[], "field_value.step(n=1)", "Native field step; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.field."), "advance", 1, Some(1), &[("duration", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("field"), operation: "advance", required: &[] }, ReturnKind::Any, &[], "field_value.advance(1ns)", "Native field advance; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.field."), "run", 1, Some(1), &[("rate", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("field"), operation: "run", required: &[] }, ReturnKind::Any, &[], "field_value.run(1.0)", "Native field run; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.field."), "pause", 0, Some(0), &[], KeywordPolicy::Physics { engine: Some("field"), operation: "pause", required: &[] }, ReturnKind::Any, &[], "field_value.pause()", "Native field pause; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.field."), "stop", 0, Some(0), &[], KeywordPolicy::Physics { engine: Some("field"), operation: "stop", required: &[] }, ReturnKind::Any, &[], "field_value.stop()", "Native field stop; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.field."), "status", 0, Some(0), &[], KeywordPolicy::Physics { engine: Some("field"), operation: "status", required: &[] }, ReturnKind::Any, &[], "field_value.status()", "Native field status; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.field."), "observe", 0, Some(0), &[], KeywordPolicy::Physics { engine: Some("field"), operation: "observe", required: &[] }, ReturnKind::Any, &[], "field_value.observe()", "Native field observe; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.field."), "snapshot", 0, Some(1), &[("channels", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("field"), operation: "snapshot", required: &[] }, ReturnKind::Any, &[], "field_value.snapshot(stream_id=1, entity_id=2, generation=0)", "Native field snapshot; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.field."), "journal", 0, Some(0), &[], KeywordPolicy::Physics { engine: Some("field"), operation: "journal", required: &[] }, ReturnKind::Any, &[], "field_value.journal()", "Native field journal; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.particles."), "step", 0, Some(1), &[("n", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("particles"), operation: "step", required: &[] }, ReturnKind::Any, &[], "particles_value.step(n=1)", "Native particles step; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.particles."), "advance", 1, Some(1), &[("duration", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("particles"), operation: "advance", required: &[] }, ReturnKind::Any, &[], "particles_value.advance(1ns)", "Native particles advance; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.particles."), "run", 1, Some(1), &[("rate", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("particles"), operation: "run", required: &[] }, ReturnKind::Any, &[], "particles_value.run(1.0)", "Native particles run; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.particles."), "pause", 0, Some(0), &[], KeywordPolicy::Physics { engine: Some("particles"), operation: "pause", required: &[] }, ReturnKind::Any, &[], "particles_value.pause()", "Native particles pause; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.particles."), "stop", 0, Some(0), &[], KeywordPolicy::Physics { engine: Some("particles"), operation: "stop", required: &[] }, ReturnKind::Any, &[], "particles_value.stop()", "Native particles stop; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.particles."), "status", 0, Some(0), &[], KeywordPolicy::Physics { engine: Some("particles"), operation: "status", required: &[] }, ReturnKind::Any, &[], "particles_value.status()", "Native particles status; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.particles."), "observe", 0, Some(0), &[], KeywordPolicy::Physics { engine: Some("particles"), operation: "observe", required: &[] }, ReturnKind::Any, &[], "particles_value.observe()", "Native particles observe; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.particles."), "snapshot", 0, Some(1), &[("channels", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("particles"), operation: "snapshot", required: &[] }, ReturnKind::Any, &[], "particles_value.snapshot(stream_id=1, entity_id=2, generation=0)", "Native particles snapshot; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.particles."), "journal", 0, Some(0), &[], KeywordPolicy::Physics { engine: Some("particles"), operation: "journal", required: &[] }, ReturnKind::Any, &[], "particles_value.journal()", "Native particles journal; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.group."), "step", 0, Some(1), &[("n", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("group"), operation: "step", required: &[] }, ReturnKind::Any, &[], "group_value.step(n=1)", "Native group step; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.group."), "advance", 1, Some(1), &[("duration", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("group"), operation: "advance", required: &[] }, ReturnKind::Any, &[], "group_value.advance(1ns)", "Native group advance; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.group."), "run", 1, Some(1), &[("rate", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("group"), operation: "run", required: &[] }, ReturnKind::Any, &[], "group_value.run(1.0)", "Native group run; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.group."), "pause", 0, Some(0), &[], KeywordPolicy::Physics { engine: Some("group"), operation: "pause", required: &[] }, ReturnKind::Any, &[], "group_value.pause()", "Native group pause; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.group."), "stop", 0, Some(0), &[], KeywordPolicy::Physics { engine: Some("group"), operation: "stop", required: &[] }, ReturnKind::Any, &[], "group_value.stop()", "Native group stop; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.group."), "status", 0, Some(0), &[], KeywordPolicy::Physics { engine: Some("group"), operation: "status", required: &[] }, ReturnKind::Any, &[], "group_value.status()", "Native group status; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.group."), "observe", 0, Some(0), &[], KeywordPolicy::Physics { engine: Some("group"), operation: "observe", required: &[] }, ReturnKind::Any, &[], "group_value.observe()", "Native group observe; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.group."), "members", 0, Some(0), &[], KeywordPolicy::Physics { engine: Some("group"), operation: "members", required: &[] }, ReturnKind::Any, &[], "group_value.members()", "Native group members; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.network."), "couple", 4, Some(4), &[("state", ArgDomain::Any), ("edges", ArgDomain::Any), ("conductance", ArgDomain::Any), ("capacitance", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("network"), operation: "couple", required: &[] }, ReturnKind::Any, &[], "network_value.couple(\"v\", [[0, 1]], 1pS, 1pF)", "Native network couple; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.network."), "set_coupling", 2, Some(2), &[("id", ArgDomain::Any), ("scale", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("network"), operation: "set_coupling", required: &[] }, ReturnKind::Any, &[], "network_value.set_coupling(0, 0.5)", "Native network set_coupling; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.network."), "set_input", 2, Some(2), &[("name", ArgDomain::Any), ("value", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("network"), operation: "set_input", required: &[] }, ReturnKind::Any, &[], "network_value.set_input(\"drive\", 0.5)", "Native network set_input; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.network."), "set_state", 2, Some(2), &[("name", ArgDomain::Any), ("value", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("network"), operation: "set_state", required: &[] }, ReturnKind::Any, &[], "network_value.set_state(\"v\", 0.5)", "Native network set_state; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.network."), "read", 1, Some(1), &[("channel", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("network"), operation: "read", required: &[] }, ReturnKind::Any, &[], "network_value.read(\"v\")", "Native network read; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.field."), "dirichlet", 2, Some(2), &[("species", ArgDomain::Any), ("value", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("field"), operation: "dirichlet", required: &[] }, ReturnKind::Any, &[], "field_value.dirichlet(\"A\", 1mM, voxels=[[0, 0, 0]])", "Native field dirichlet; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.field."), "set_dirichlet", 2, Some(2), &[("id", ArgDomain::Any), ("value", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("field"), operation: "set_dirichlet", required: &[] }, ReturnKind::Any, &[], "field_value.set_dirichlet(0, 2mM)", "Native field set_dirichlet; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.field."), "source", 2, Some(2), &[("species", ArgDomain::Any), ("rate", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("field"), operation: "source", required: &[] }, ReturnKind::Any, &[], "field_value.source(\"A\", Quantity(0.0, \"mol/s\"), voxels=[[0, 0, 0]])", "Native field source; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.field."), "set_source", 2, Some(2), &[("id", ArgDomain::Any), ("rate", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("field"), operation: "set_source", required: &[] }, ReturnKind::Any, &[], "field_value.set_source(0, Quantity(0.0, \"mol/s\"))", "Native field set_source; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.field."), "add_source_amount", 2, Some(2), &[("id", ArgDomain::Any), ("amount", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("field"), operation: "add_source_amount", required: &[] }, ReturnKind::Any, &[], "field_value.add_source_amount(0, 1amol)", "Native field add_source_amount; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.field."), "sample", 2, Some(2), &[("species", ArgDomain::Any), ("points", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("field"), operation: "sample", required: &[] }, ReturnKind::Any, &[], "field_value.sample(\"A\", [[0nm, 0nm, 0nm]])", "Native field sample; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.field."), "slice", 3, Some(3), &[("species", ArgDomain::Any), ("axis", ArgDomain::Any), ("index", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("field"), operation: "slice", required: &[] }, ReturnKind::Any, &[], "field_value.slice(\"A\", 0, 0)", "Native field slice; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.particles."), "species", 2, Some(2), &[("name", ArgDomain::Any), ("radius", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("particles"), operation: "species", required: &[] }, ReturnKind::Any, &[], "particles_value.species(\"D\", 1nm, diffusion=Quantity(1e-12, \"m^2/s\"))", "Native particles species; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.particles."), "exclude_sphere", 3, Some(3), &[("species", ArgDomain::Any), ("center", ArgDomain::Any), ("radius", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("particles"), operation: "exclude_sphere", required: &[] }, ReturnKind::Any, &[], "particles_value.exclude_sphere(\"A\", [0nm, 0nm, 0nm], 1nm)", "Native particles exclude_sphere; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.particles."), "pair", 2, Some(2), &[("a", ArgDomain::Any), ("b", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("particles"), operation: "pair", required: &["energy", "cutoff"] }, ReturnKind::Any, &[], "particles_value.pair(\"A\", \"B\", energy=pair_energy, cutoff=\"contact\")", "Native particles pair; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.particles."), "external", 1, Some(1), &[("species", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("particles"), operation: "external", required: &["energy"] }, ReturnKind::Any, &[], "particles_value.external(\"A\", energy=external_energy)", "Native particles external; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.particles."), "drift", 1, Some(1), &[("species", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("particles"), operation: "drift", required: &["velocity"] }, ReturnKind::Any, &[], "particles_value.drift(\"A\", velocity=drift_velocity)", "Native particles drift; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.particles."), "tracks", 1, Some(1), &[("polylines", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("particles"), operation: "tracks", required: &["speed", "on_rate", "off_rate", "capture", "species"] }, ReturnKind::Any, &[], "particles_value.tracks([[[0nm, 0nm, 0nm], [2nm, 0nm, 0nm]]], speed=Quantity(1.0, \"nm/s\"), on_rate=1s^-1, off_rate=1s^-1, capture=1nm, species=\"A\")", "Native particles tracks; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.particles."), "fuse", 5, Some(5), &[("a", ArgDomain::Any), ("b", ArgDomain::Any), ("product", ArgDomain::Any), ("rate", ArgDomain::Any), ("radius", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("particles"), operation: "fuse", required: &[] }, ReturnKind::Any, &[], "particles_value.fuse(\"A\", \"B\", \"C\", 1s^-1, 2nm)", "Native particles fuse; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.particles."), "split", 4, Some(4), &[("c", ArgDomain::Any), ("products", ArgDomain::Any), ("rate", ArgDomain::Any), ("separation", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("particles"), operation: "split", required: &[] }, ReturnKind::Any, &[], "particles_value.split(\"C\", [\"A\", \"B\"], 1s^-1, 3nm)", "Native particles split; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.particles."), "convert", 3, Some(3), &[("a", ArgDomain::Any), ("b", ArgDomain::Any), ("rate", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("particles"), operation: "convert", required: &[] }, ReturnKind::Any, &[], "particles_value.convert(\"A\", \"B\", 1s^-1)", "Native particles convert; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.particles."), "reaction_placement", 1, Some(1), &[("policy", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("particles"), operation: "reaction_placement", required: &[] }, ReturnKind::Any, &[], "particles_value.reaction_placement(\"nonoverlap\")", "Native particles reaction_placement; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.particles."), "states", 3, Some(3), &[("species", ArgDomain::Any), ("names", ArgDomain::Any), ("transitions", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("particles"), operation: "states", required: &[] }, ReturnKind::Any, &[], "particles_value.states(\"B\", [\"ready\", \"active\"], [(\"ready\", \"active\", 1s^-1)])", "Native particles states; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.particles."), "supply", 3, Some(3), &[("species", ArgDomain::Any), ("state", ArgDomain::Any), ("rate", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("particles"), operation: "supply", required: &[] }, ReturnKind::Any, &[], "particles_value.supply(\"A\", \"active\", 1s^-1)", "Native particles supply; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.particles."), "sites", 2, Some(2), &[("name", ArgDomain::Any), ("points", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("particles"), operation: "sites", required: &[] }, ReturnKind::Any, &[], "particles_value.sites(\"site\", [[0nm, 0nm, 0nm]])", "Native particles sites; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.particles."), "conserve", 2, Some(2), &[("name", ArgDomain::Any), ("weights", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("particles"), operation: "conserve", required: &[] }, ReturnKind::Any, &[], "particles_value.conserve(\"inventory\", {\"A\": 1.0, \"B\": 1.0, \"C\": 2.0})", "Native particles conserve; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.particles."), "place", 1, Some(2), &[("species", ArgDomain::Any), ("count", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("particles"), operation: "place", required: &[] }, ReturnKind::Any, &[], "particles_value.place(\"A\", 1)", "Native particles place; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.particles."), "add", 2, Some(2), &[("species", ArgDomain::Any), ("positions", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("particles"), operation: "add", required: &[] }, ReturnKind::Any, &[], "particles_value.add(\"A\", [[4nm, 0nm, 0nm]])", "Native particles add; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.particles."), "remove", 1, Some(1), &[("ids", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("particles"), operation: "remove", required: &[] }, ReturnKind::Any, &[], "particles_value.remove([])", "Native particles remove; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.particles."), "set_input", 2, Some(2), &[("name", ArgDomain::Any), ("value", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("particles"), operation: "set_input", required: &[] }, ReturnKind::Any, &[], "particles_value.set_input(\"drive\", 0.5)", "Native particles set_input; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("physics.particles."), "read", 1, Some(1), &[("channel", ArgDomain::Any)], KeywordPolicy::Physics { engine: Some("particles"), operation: "read", required: &[] }, ReturnKind::Any, &[], "particles_value.read(\"position\")", "Native particles read; positional slots and engine options share one validated contract."),
+    native_call(NativeModule::Receiver("str."), "replace", 2, Some(2), &[("from", ArgDomain::Any), ("to", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Text, &[], "\"aba\".replace(\"a\", \"x\")", "Native str.replace method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("str."), "split", 0, Some(1), &[("separator", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "\"a b\".split()", "Native str.split method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("str."), "strip", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Text, &[], "str_value.strip()", "Native str.strip method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("str."), "lstrip", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Text, &[], "str_value.lstrip()", "Native str.lstrip method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("str."), "rstrip", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Text, &[], "str_value.rstrip()", "Native str.rstrip method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("str."), "lower", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Text, &[], "str_value.lower()", "Native str.lower method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("str."), "upper", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Text, &[], "str_value.upper()", "Native str.upper method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("str."), "capitalize", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Text, &[], "str_value.capitalize()", "Native str.capitalize method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("str."), "title", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Text, &[], "str_value.title()", "Native str.title method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("str."), "isdigit", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Bool, &[], "str_value.isdigit()", "Native str.isdigit method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("str."), "isalpha", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Bool, &[], "str_value.isalpha()", "Native str.isalpha method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("str."), "isalnum", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Bool, &[], "str_value.isalnum()", "Native str.isalnum method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("str."), "isspace", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Bool, &[], "str_value.isspace()", "Native str.isspace method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("str."), "find", 1, Some(1), &[("text", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::ExactInt, &[], "str_value.find(\"x\")", "Native str.find method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("str."), "rfind", 1, Some(1), &[("text", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::ExactInt, &[], "str_value.rfind(\"x\")", "Native str.rfind method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("str."), "count", 1, Some(1), &[("text", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::ExactInt, &[], "str_value.count(\"x\")", "Native str.count method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("str."), "startswith", 1, Some(1), &[("text", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Bool, &[], "str_value.startswith(\"x\")", "Native str.startswith method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("str."), "endswith", 1, Some(1), &[("text", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Bool, &[], "str_value.endswith(\"x\")", "Native str.endswith method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("str."), "contains", 1, Some(1), &[("text", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Bool, &[], "str_value.contains(\"x\")", "Native str.contains method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("str."), "substring", 0, Some(2), &[("start", ArgDomain::Any), ("length", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Text, &[], "\"abc\".substring(1, 2)", "Native str.substring method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("str."), "slice", 0, Some(2), &[("start", ArgDomain::Any), ("stop", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Text, &[], "\"abc\".slice(1, 2)", "Native str.slice method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("str."), "repeat", 1, Some(1), &[("count", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Text, &[], "\"x\".repeat(2)", "Native str.repeat method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("str."), "len", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::ExactInt, &[], "\"abc\".len()", "Native str.len method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("str."), "join", 1, Some(1), &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Text, &[], "\",\".join([\"a\", \"b\"])", "Native str.join method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("str."), "encode", 0, Some(1), &[("encoding", ArgDomain::Any)], KeywordPolicy::Only(&["encoding"]), ReturnKind::Any, &[], "\"hello\".encode(encoding=\"utf-8\")", "Encode UTF-8 with one optional positional or keyword encoding name."),
+    native_call(NativeModule::Receiver("bytes."), "decode", 0, Some(1), &[("encoding", ArgDomain::Any)], KeywordPolicy::Only(&["encoding"]), ReturnKind::Text, &[], "bytes([65]).decode(encoding=\"utf-8\")", "Decode UTF-8 with one optional positional or keyword encoding name."),
+    native_call(NativeModule::Receiver("list."), "append", 1, Some(1), &[("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "list_value.append(\"x\")", "Native list.append method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("list."), "extend", 1, Some(1), &[("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "list_value.extend([\"y\"])", "Native list.extend method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("list."), "contains", 1, Some(1), &[("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "list_value.contains(\"x\")", "Native list.contains method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("list."), "index", 1, Some(1), &[("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "list_value.index(\"x\")", "Native list.index method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("list."), "count", 1, Some(1), &[("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "list_value.count(\"x\")", "Native list.count method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("list."), "join", 0, Some(1), &[("separator", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Text, &[], "[\"a\", \"b\"].join(\",\")", "Native list.join method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("list."), "pop", 0, Some(1), &[("index", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "list_value.pop()", "Native list.pop method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("list."), "insert", 2, Some(2), &[("index", ArgDomain::Any), ("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "list_value.insert(0, \"y\")", "Native list.insert method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("list."), "reverse", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &[], "list_value.reverse()", "Native list.reverse method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("list."), "sort", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &[], "list_value.sort()", "Native list.sort method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("list."), "first", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &[], "list_value.first()", "Native list.first method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("list."), "last", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &[], "list_value.last()", "Native list.last method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("list."), "slice", 0, Some(2), &[("start", ArgDomain::Any), ("stop", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "list_value.slice()", "Native list.slice method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("dict."), "keys", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &[], "dict_value.keys()", "Native dict.keys method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("dict."), "values", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &[], "dict_value.values()", "Native dict.values method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("dict."), "items", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &[], "dict_value.items()", "Native dict.items method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("dict."), "len", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &[], "dict_value.len()", "Native dict.len method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("dict."), "size", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &[], "dict_value.size()", "Native dict.size method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("dict."), "contains", 1, Some(1), &[("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "dict_value.contains(\"x\")", "Native dict.contains method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("dict."), "has", 1, Some(1), &[("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "dict_value.has(\"x\")", "Native dict.has method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("dict."), "update", 1, Some(1), &[("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "dict_value.update({\"y\": 2})", "Native dict.update method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("dict."), "set", 2, Some(2), &[("key", ArgDomain::Any), ("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "dict_value.set(\"x\", \"x\")", "Native dict.set method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("dict."), "put", 2, Some(2), &[("key", ArgDomain::Any), ("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "dict_value.put(\"x\", \"x\")", "Native dict.put method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("dict."), "get", 1, Some(2), &[("key", ArgDomain::Any), ("default", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "dict_value.get(\"x\")", "Native dict.get method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("dict."), "pop", 1, Some(2), &[("key", ArgDomain::Any), ("default", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "dict_value.pop(\"x\")", "Native dict.pop method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("dict."), "remove", 1, Some(2), &[("key", ArgDomain::Any), ("default", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "dict_value.remove(\"x\")", "Native dict.remove method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("dict."), "setdefault", 1, Some(2), &[("key", ArgDomain::Any), ("default", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "dict_value.setdefault(\"x\")", "Native dict.setdefault method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("Task."), "cancel", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &[], "task_value.cancel()", "Native Task.cancel method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("Task."), "join", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &[], "task_value.join()", "Native Task.join method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("Task."), "status", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &[], "task_value.status()", "Native Task.status method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("Code."), "digest", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Text, &[], "code_value.digest()", "Native Code.digest method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("Code."), "sandbox", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Text, &[], "code_value.sandbox()", "Native Code.sandbox method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("Code."), "trust", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Text, &[], "code_value.trust()", "Native Code.trust method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("Code."), "run", 0, None, &[("arguments", ArgDomain::Any)], KeywordPolicy::Any, ReturnKind::Any, &["code.exec"], "code_value.run()", "Forward unique arguments to the admitted callable; its own parameter schema is enforced before execution."),
+    native_call(NativeModule::Receiver("Model."), "with", 1, Some(1), &[("config", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "model_value.with({\"temperature\": 0.2})", "Native Model.with method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("StructType."), "parse", 1, Some(1), &[("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "structtype_value.parse({\"value\": 1})", "Native StructType.parse method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("Signal."), "wait", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &[], "signal_value.wait()", "Native Signal.wait method; arguments exclude the receiver."),
+    native_call(NativeModule::Receiver("Quantity."), "to", 1, Some(1), &[("unit", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Domain("quantity"), &[], "2s.to(\"ms\")", "Return a quantity with a dimension-compatible display unit."),
+    native_call(NativeModule::Receiver("Quantity."), "value_in", 1, Some(1), &[("unit", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Float, &[], "2s.value_in(\"ms\")", "Return the magnitude in a dimension-compatible unit as a plain float."),
+    native_call(NativeModule::Receiver("Quantity."), "to_celsius", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Float, &[], "310K.to_celsius()", "Return the affine Celsius reading as a plain float; the receiver must be temperature."),
+    native_call(NativeModule::Namespace("log."), "*", 0, Some(1), &[("message", ArgDomain::Any)], KeywordPolicy::Any, ReturnKind::Any, &["observe.record"], "log.info(\"hello\", count=1)", "Write an optional message and unique structured keyword fields at the selected log level."),
+    native_call(NativeModule::Namespace("path."), "join", 0, None, &[("parts", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "path.join(\"a\", \"b\")", "Native path.join operation; positional arguments only."),
+    native_call(NativeModule::Namespace("path."), "basename", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "path.basename(\"x\")", "Native path.basename operation; positional arguments only."),
+    native_call(NativeModule::Namespace("path."), "name", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "path.name(\"x\")", "Native path.name operation; positional arguments only."),
+    native_call(NativeModule::Namespace("path."), "file_name", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "path.file_name(\"x\")", "Native path.file_name operation; positional arguments only."),
+    native_call(NativeModule::Namespace("path."), "dirname", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "path.dirname(\"x\")", "Native path.dirname operation; positional arguments only."),
+    native_call(NativeModule::Namespace("path."), "parent", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "path.parent(\"x\")", "Native path.parent operation; positional arguments only."),
+    native_call(NativeModule::Namespace("path."), "extension", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "path.extension(\"x\")", "Native path.extension operation; positional arguments only."),
+    native_call(NativeModule::Namespace("path."), "ext", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "path.ext(\"x\")", "Native path.ext operation; positional arguments only."),
+    native_call(NativeModule::Namespace("path."), "stem", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "path.stem(\"x\")", "Native path.stem operation; positional arguments only."),
+    native_call(NativeModule::Namespace("path."), "file_stem", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "path.file_stem(\"x\")", "Native path.file_stem operation; positional arguments only."),
+    native_call(NativeModule::Namespace("path."), "is_absolute", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "path.is_absolute(\"x\")", "Native path.is_absolute operation; positional arguments only."),
+    native_call(NativeModule::Namespace("path."), "is_relative", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "path.is_relative(\"x\")", "Native path.is_relative operation; positional arguments only."),
+    native_call(NativeModule::Namespace("path."), "normalize", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "path.normalize(\"x\")", "Native path.normalize operation; positional arguments only."),
+    native_call(NativeModule::Namespace("path."), "components", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "path.components(\"x\")", "Native path.components operation; positional arguments only."),
+    native_call(NativeModule::Namespace("path."), "split", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "path.split(\"x\")", "Native path.split operation; positional arguments only."),
+    native_call(NativeModule::Namespace("path."), "contains_parent_ref", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "path.contains_parent_ref(\"x\")", "Native path.contains_parent_ref operation; positional arguments only."),
+    native_call(NativeModule::Namespace("path."), "exists", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.read"], "path.exists(\"sema.toml\")", "Native path.exists operation; positional arguments only."),
+    native_call(NativeModule::Namespace("path."), "with_extension", 2, Some(2), &[("path", ArgDomain::Any), ("other", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "path.with_extension(\"x\", \"x\")", "Native path.with_extension operation; positional arguments only."),
+    native_call(NativeModule::Namespace("path."), "is_relative_to", 2, Some(2), &[("path", ArgDomain::Any), ("other", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "path.is_relative_to(\"x\", \"x\")", "Native path.is_relative_to operation; positional arguments only."),
+    native_call(NativeModule::Namespace("fs."), "read", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.read"], "fs.read(\"x\")", "Native fs.read operation; positional arguments only."),
+    native_call(NativeModule::Namespace("fs."), "read_text", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.read"], "fs.read_text(\"x\")", "Native fs.read_text operation; positional arguments only."),
+    native_call(NativeModule::Namespace("fs."), "read_bytes", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.read"], "fs.read_bytes(\"x\")", "Native fs.read_bytes operation; positional arguments only."),
+    native_call(NativeModule::Namespace("fs."), "read_json", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.read"], "fs.read_json(\"x\")", "Native fs.read_json operation; positional arguments only."),
+    native_call(NativeModule::Namespace("fs."), "read_csv", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.read"], "fs.read_csv(\"x\")", "Native fs.read_csv operation; positional arguments only."),
+    native_call(NativeModule::Namespace("fs."), "exists", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.read"], "fs.exists(\"x\")", "Native fs.exists operation; positional arguments only."),
+    native_call(NativeModule::Namespace("fs."), "is_dir", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.read"], "fs.is_dir(\"x\")", "Native fs.is_dir operation; positional arguments only."),
+    native_call(NativeModule::Namespace("fs."), "is_file", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.read"], "fs.is_file(\"x\")", "Native fs.is_file operation; positional arguments only."),
+    native_call(NativeModule::Namespace("fs."), "list", 0, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.read"], "fs.list()", "Native fs.list operation; positional arguments only."),
+    native_call(NativeModule::Namespace("fs."), "write", 2, Some(2), &[("path", ArgDomain::Any), ("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.write"], "fs.write(\"x\", \"x\")", "Native fs.write operation; positional arguments only."),
+    native_call(NativeModule::Namespace("fs."), "write_text", 2, Some(2), &[("path", ArgDomain::Any), ("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.write"], "fs.write_text(\"x\", \"x\")", "Native fs.write_text operation; positional arguments only."),
+    native_call(NativeModule::Namespace("fs."), "write_bytes", 2, Some(2), &[("path", ArgDomain::Any), ("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.write"], "fs.write_bytes(\"x\", bytes([65]))", "Native fs.write_bytes operation; positional arguments only."),
+    native_call(NativeModule::Namespace("fs."), "append", 2, Some(2), &[("path", ArgDomain::Any), ("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.write"], "fs.append(\"x\", \"x\")", "Native fs.append operation; positional arguments only."),
+    native_call(NativeModule::Namespace("fs."), "copy", 2, Some(2), &[("path", ArgDomain::Any), ("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.read", "fs.write"], "fs.copy(\"x\", \"copy-x\")", "Native fs.copy operation; positional arguments only."),
+    native_call(NativeModule::Namespace("fs."), "move", 2, Some(2), &[("path", ArgDomain::Any), ("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.write"], "fs.move(\"x\", \"moved-x\")", "Native fs.move operation; positional arguments only."),
+    native_call(NativeModule::Namespace("fs."), "rename", 2, Some(2), &[("path", ArgDomain::Any), ("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.write"], "fs.rename(\"x\", \"moved-x\")", "Native fs.rename operation; positional arguments only."),
+    native_call(NativeModule::Namespace("fs."), "remove", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.write"], "fs.remove(\"x\")", "Native fs.remove operation; positional arguments only."),
+    native_call(NativeModule::Namespace("fs."), "delete", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.write"], "fs.delete(\"x\")", "Native fs.delete operation; positional arguments only."),
+    native_call(NativeModule::Namespace("fs."), "mkdir", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.write"], "fs.mkdir(\"created-dir\")", "Native fs.mkdir operation; positional arguments only."),
+    native_call(NativeModule::Namespace("fs."), "touch", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.write"], "fs.touch(\"x\")", "Native fs.touch operation; positional arguments only."),
+    native_call(NativeModule::Namespace("env."), "var", 1, Some(1), &[("name", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["env.read"], "env.var(\"x\")", "Native env.var operation; positional arguments only."),
+    native_call(NativeModule::Namespace("env."), "get", 1, Some(1), &[("name", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["env.read"], "env.get(\"x\")", "Native env.get operation; positional arguments only."),
+    native_call(NativeModule::Namespace("env."), "read", 1, Some(1), &[("name", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["env.read"], "env.read(\"x\")", "Native env.read operation; positional arguments only."),
+    native_call(NativeModule::Namespace("env."), "has", 1, Some(1), &[("name", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["env.read"], "env.has(\"x\")", "Native env.has operation; positional arguments only."),
+    native_call(NativeModule::Namespace("env."), "all", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &["env.read"], "env.all()", "Native env.all operation; positional arguments only."),
+    native_call(NativeModule::Namespace("env."), "set", 2, Some(2), &[("name", ArgDomain::Any), ("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["env.write"], "env.set(\"x\", \"x\")", "Native env.set operation; positional arguments only."),
+    native_call(NativeModule::Namespace("env."), "unset", 1, Some(1), &[("name", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["env.write"], "env.unset(\"x\")", "Native env.unset operation; positional arguments only."),
+    native_call(NativeModule::Namespace("memory."), "set", 2, Some(2), &[("key", ArgDomain::Any), ("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["memory.write"], "memory.set(\"x\", \"x\")", "Native memory.set operation; positional arguments only."),
+    native_call(NativeModule::Namespace("memory."), "put", 2, Some(2), &[("key", ArgDomain::Any), ("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["memory.write"], "memory.put(\"x\", \"x\")", "Native memory.put operation; positional arguments only."),
+    native_call(NativeModule::Namespace("memory."), "store", 2, Some(2), &[("key", ArgDomain::Any), ("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["memory.write"], "memory.store(\"x\", \"x\")", "Native memory.store operation; positional arguments only."),
+    native_call(NativeModule::Namespace("memory."), "retain", 2, Some(2), &[("key", ArgDomain::Any), ("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["memory.write"], "memory.retain(\"x\", \"x\")", "Native memory.retain operation; positional arguments only."),
+    native_call(NativeModule::Namespace("memory."), "get", 1, Some(1), &[("key", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["memory.read"], "memory.get(\"x\")", "Native memory.get operation; positional arguments only."),
+    native_call(NativeModule::Namespace("memory."), "recall", 1, Some(1), &[("key", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["memory.read"], "memory.recall(\"x\")", "Native memory.recall operation; positional arguments only."),
+    native_call(NativeModule::Namespace("memory."), "query", 1, Some(1), &[("key", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["memory.read"], "memory.query(\"x\")", "Native memory.query operation; positional arguments only."),
+    native_call(NativeModule::Namespace("memory."), "has", 1, Some(1), &[("key", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["memory.read"], "memory.has(\"x\")", "Native memory.has operation; positional arguments only."),
+    native_call(NativeModule::Namespace("memory."), "search", 1, Some(1), &[("key", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["memory.read"], "memory.search(\"x\")", "Native memory.search operation; positional arguments only."),
+    native_call(NativeModule::Namespace("memory."), "delete", 1, Some(1), &[("key", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["memory.write"], "memory.delete(\"x\")", "Native memory.delete operation; positional arguments only."),
+    native_call(NativeModule::Namespace("memory."), "remove", 1, Some(1), &[("key", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["memory.write"], "memory.remove(\"x\")", "Native memory.remove operation; positional arguments only."),
+    native_call(NativeModule::Namespace("memory."), "forget", 1, Some(1), &[("key", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["memory.write"], "memory.forget(\"x\")", "Native memory.forget operation; positional arguments only."),
+    native_call(NativeModule::Namespace("memory."), "keys", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &["memory.read"], "memory.keys()", "Native memory.keys operation; positional arguments only."),
+    native_call(NativeModule::Namespace("memory."), "list", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &["memory.read"], "memory.list()", "Native memory.list operation; positional arguments only."),
+    native_call(NativeModule::Namespace("memory."), "clear", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &["memory.write"], "memory.clear()", "Native memory.clear operation; positional arguments only."),
+    native_call(NativeModule::Namespace("proc."), "run", 1, Some(2), &[("program", ArgDomain::Any), ("arguments", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["proc.run"], "proc.run(\"true\")", "Execute a program and optional positional argv; no timeout keyword is supported."),
+    native_call(NativeModule::Namespace("proc."), "spawn", 1, Some(2), &[("program", ArgDomain::Any), ("arguments", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["proc.run"], "proc.spawn(\"true\")", "Execute a program and optional positional argv; no timeout keyword is supported."),
+    native_call(NativeModule::Namespace("proc."), "exec", 1, Some(2), &[("program", ArgDomain::Any), ("arguments", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["proc.run"], "proc.exec(\"true\")", "Execute a program and optional positional argv; no timeout keyword is supported."),
+    native_call(NativeModule::Namespace("proc."), "shell", 1, Some(1), &[("command", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["proc.run"], "proc.shell(\"true\")", "Native proc.shell operation; positional arguments only."),
+    native_call(NativeModule::Namespace("net."), "connect", 1, Some(1), &[("target", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["net.connect"], "net.connect(net_target)", "Native net.connect operation; positional arguments only."),
+    native_call(NativeModule::Namespace("net."), "get", 1, Some(2), &[("url", ArgDomain::Any), ("options", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["net.connect"], "net.get(net_url, {\"timeout_ms\": 1000})", "HTTP operation with an optional positional options dictionary (headers, query, authentication, timeout_ms); keywords are rejected."),
+    native_call(NativeModule::Namespace("net."), "delete", 1, Some(2), &[("url", ArgDomain::Any), ("options", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["net.connect"], "net.delete(net_url, {\"timeout_ms\": 1000})", "HTTP operation with an optional positional options dictionary (headers, query, authentication, timeout_ms); keywords are rejected."),
+    native_call(NativeModule::Namespace("net."), "head", 1, Some(2), &[("url", ArgDomain::Any), ("options", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["net.connect"], "net.head(net_url, {\"timeout_ms\": 1000})", "HTTP operation with an optional positional options dictionary (headers, query, authentication, timeout_ms); keywords are rejected."),
+    native_call(NativeModule::Namespace("net."), "post", 1, Some(3), &[("url", ArgDomain::Any), ("body", ArgDomain::Any), ("options", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["net.connect"], "net.post(net_url, \"{}\", {\"timeout_ms\": 1000})", "HTTP operation with optional positional body and options dictionary; keywords are rejected."),
+    native_call(NativeModule::Namespace("net."), "put", 1, Some(3), &[("url", ArgDomain::Any), ("body", ArgDomain::Any), ("options", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["net.connect"], "net.put(net_url, \"{}\", {\"timeout_ms\": 1000})", "HTTP operation with optional positional body and options dictionary; keywords are rejected."),
+    native_call(NativeModule::Namespace("net."), "patch", 1, Some(3), &[("url", ArgDomain::Any), ("body", ArgDomain::Any), ("options", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["net.connect"], "net.patch(net_url, \"{}\", {\"timeout_ms\": 1000})", "HTTP operation with optional positional body and options dictionary; keywords are rejected."),
+    native_call(NativeModule::Namespace("net."), "fetch", 1, Some(2), &[("url", ArgDomain::Any), ("options", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["net.connect"], "net.fetch(net_url, {\"timeout_ms\": 1000})", "Native net.fetch operation; positional arguments only."),
+    native_call(NativeModule::Namespace("code."), "exec", 1, Some(1), &[("command", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["code.exec"], "code.exec(\"true\")", "Native code.exec operation; positional arguments only."),
+    native_call(NativeModule::Namespace("code."), "patch", 3, Some(3), &[("path", ArgDomain::Any), ("find", ArgDomain::Any), ("replacement", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["code.patch"], "code.patch(\"x\", \"x\", \"x\")", "Native code.patch operation; positional arguments only."),
+    native_call(NativeModule::Namespace("code."), "gen", 1, Some(1), &[("prompt", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["model.invoke"], "code.gen(\"x\")", "Native code.gen operation; positional arguments only."),
+    native_call(NativeModule::Namespace("code."), "hotpatch", 1, Some(1), &[("source", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["code.patch"], "code.hotpatch(\"def patch_target() -> int !{}:\\n    return 2\\n\")", "Native code.hotpatch operation; positional arguments only."),
+    native_call(NativeModule::Namespace("code."), "reload", 1, Some(1), &[("source", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["code.patch"], "code.reload(\"def patch_target() -> int !{}:\\n    return 2\\n\")", "Native code.reload operation; positional arguments only."),
+    native_call(NativeModule::Namespace("code."), "revert", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &["code.patch"], "code.revert()", "Native code.revert operation; positional arguments only."),
+    native_call(NativeModule::Namespace("code."), "patches", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &[], "code.patches()", "Native code.patches operation; positional arguments only."),
+    native_call(NativeModule::Namespace("db."), "query", 1, Some(2), &[("sql", ArgDomain::Any), ("parameters", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["db.read"], "db.query(\"SELECT 1\")", "Native db.query operation; positional arguments only."),
+    native_call(NativeModule::Namespace("db."), "read", 1, Some(2), &[("sql", ArgDomain::Any), ("parameters", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["db.read"], "db.read(\"SELECT 1\")", "Native db.read operation; positional arguments only."),
+    native_call(NativeModule::Namespace("db."), "select", 1, Some(2), &[("sql", ArgDomain::Any), ("parameters", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["db.read"], "db.select(\"SELECT 1\")", "Native db.select operation; positional arguments only."),
+    native_call(NativeModule::Namespace("db."), "exec", 1, Some(2), &[("sql", ArgDomain::Any), ("parameters", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["db.write"], "db.exec(\"CREATE TABLE IF NOT EXISTS native_probe(x INTEGER)\")", "Native db.exec operation; positional arguments only."),
+    native_call(NativeModule::Namespace("db."), "write", 1, Some(2), &[("sql", ArgDomain::Any), ("parameters", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["db.write"], "db.write(\"CREATE TABLE IF NOT EXISTS native_probe(x INTEGER)\")", "Native db.write operation; positional arguments only."),
+    native_call(NativeModule::Namespace("db."), "run", 1, Some(2), &[("sql", ArgDomain::Any), ("parameters", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["db.write"], "db.run(\"CREATE TABLE IF NOT EXISTS native_probe(x INTEGER)\")", "Native db.run operation; positional arguments only."),
+    native_call(NativeModule::Namespace("db."), "count", 1, Some(1), &[("table", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["db.read"], "db.count(\"x\")", "Native db.count operation; positional arguments only."),
+    native_call(NativeModule::Namespace("db."), "clear", 1, Some(1), &[("table", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["db.write"], "db.clear(\"x\")", "Native db.clear operation; positional arguments only."),
+    native_call(NativeModule::Namespace("db."), "drop", 1, Some(1), &[("table", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["db.write"], "db.drop(\"x\")", "Native db.drop operation; positional arguments only."),
+    native_call(NativeModule::Namespace("db."), "insert", 2, Some(2), &[("table", ArgDomain::Any), ("row", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["db.write"], "db.insert(\"x\", {\"x\": \"value\"})", "Native db.insert operation; positional arguments only."),
+    native_call(NativeModule::Namespace("ui."), "render", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["ui.render"], "ui.render()", "Native ui.render operation; positional arguments only."),
+    native_call(NativeModule::Namespace("ui."), "show", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["ui.render"], "ui.show()", "Native ui.show operation; positional arguments only."),
+    native_call(NativeModule::Namespace("ui."), "print", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["ui.render"], "ui.print()", "Native ui.print operation; positional arguments only."),
+    native_call(NativeModule::Namespace("ui."), "display", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["ui.render"], "ui.display()", "Native ui.display operation; positional arguments only."),
+    native_call(NativeModule::Namespace("ui."), "update", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["ui.render"], "ui.update()", "Native ui.update operation; positional arguments only."),
+    native_call(NativeModule::Namespace("ui."), "notify", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["ui.notify"], "ui.notify()", "Native ui.notify operation; positional arguments only."),
+    native_call(NativeModule::Namespace("ui."), "alert", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["ui.notify"], "ui.alert()", "Native ui.alert operation; positional arguments only."),
+    native_call(NativeModule::Namespace("ui."), "prompt", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["human.approve"], "ui.prompt()", "Native ui.prompt operation; positional arguments only."),
+    native_call(NativeModule::Namespace("ui."), "input", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["human.approve"], "ui.input()", "Native ui.input operation; positional arguments only."),
+    native_call(NativeModule::Namespace("io."), "read_file", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.read"], "io.read_file(\"x\")", "Native io.read_file operation; positional arguments only."),
+    native_call(NativeModule::Namespace("io."), "read", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.read"], "io.read(\"x\")", "Native io.read operation; positional arguments only."),
+    native_call(NativeModule::Namespace("io."), "lines", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.read"], "io.lines(\"x\")", "Native io.lines operation; positional arguments only."),
+    native_call(NativeModule::Namespace("io."), "exists", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.read"], "io.exists(\"x\")", "Native io.exists operation; positional arguments only."),
+    native_call(NativeModule::Namespace("io."), "write_file", 2, Some(2), &[("path", ArgDomain::Any), ("content", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.write"], "io.write_file(\"x\", \"x\")", "Native io.write_file operation; positional arguments only."),
+    native_call(NativeModule::Namespace("io."), "write", 2, Some(2), &[("path", ArgDomain::Any), ("content", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.write"], "io.write(\"x\", \"x\")", "Native io.write operation; positional arguments only."),
+    native_call(NativeModule::Namespace("io."), "print", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["ui.render"], "io.print()", "Native io.print operation; positional arguments only."),
+    native_call(NativeModule::Namespace("io."), "println", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["ui.render"], "io.println()", "Native io.println operation; positional arguments only."),
+    native_call(NativeModule::Namespace("io."), "print_line", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["ui.render"], "io.print_line()", "Native io.print_line operation; positional arguments only."),
+    native_call(NativeModule::Namespace("io."), "eprint", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["ui.notify"], "io.eprint()", "Native io.eprint operation; positional arguments only."),
+    native_call(NativeModule::Namespace("io."), "error", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["ui.notify"], "io.error()", "Native io.error operation; positional arguments only."),
+    native_call(NativeModule::Namespace("http."), "serve", 2, Some(3), &[("port", ArgDomain::Any), ("handler", ArgDomain::Any), ("host", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["net.listen"], "http.serve(0, req => {\"status\": 200, \"body\": \"ok\"}, \"127.0.0.1\")", "Serve a callback on a positional port with an optional positional bind host."),
+    native_call(NativeModule::Namespace("clock."), "now", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &[], "clock.now()", "Native clock.now operation; positional arguments only."),
+    native_call(NativeModule::Namespace("clock."), "now_epoch_s", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &[], "clock.now_epoch_s()", "Native clock.now_epoch_s operation; positional arguments only."),
+    native_call(NativeModule::Namespace("clock."), "epoch_s", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &[], "clock.epoch_s()", "Native clock.epoch_s operation; positional arguments only."),
+    native_call(NativeModule::Namespace("clock."), "epoch", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &[], "clock.epoch()", "Native clock.epoch operation; positional arguments only."),
+    native_call(NativeModule::Namespace("clock."), "now_ms", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &[], "clock.now_ms()", "Native clock.now_ms operation; positional arguments only."),
+    native_call(NativeModule::Namespace("clock."), "epoch_ms", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &[], "clock.epoch_ms()", "Native clock.epoch_ms operation; positional arguments only."),
+    native_call(NativeModule::Namespace("clock."), "wall_s", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &["clock.read"], "clock.wall_s()", "Native clock.wall_s operation; positional arguments only."),
+    native_call(NativeModule::Namespace("clock."), "wall_now", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &["clock.read"], "clock.wall_now()", "Native clock.wall_now operation; positional arguments only."),
+    native_call(NativeModule::Namespace("clock."), "wall_ms", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &["clock.read"], "clock.wall_ms()", "Native clock.wall_ms operation; positional arguments only."),
+    native_call(NativeModule::Namespace("clock."), "mono_ms", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &["clock.read"], "clock.mono_ms()", "Native clock.mono_ms operation; positional arguments only."),
+    native_call(NativeModule::Namespace("clock."), "sleep", 1, Some(1), &[("duration", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["clock.sleep"], "clock.sleep(0s)", "Native clock.sleep operation; positional arguments only."),
+    native_call(NativeModule::Namespace("csv."), "read_rows", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.read"], "csv.read_rows(\"x\")", "Native csv.read_rows operation; positional arguments only."),
+    native_call(NativeModule::Namespace("json."), "parse", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.read"], "json.parse(\"x\")", "Read a confined project file and decode public JSON; requires fs.read. The argument is a path, not JSON text; positional arguments only."),
+    native_call(NativeModule::Namespace("json."), "read", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.read"], "json.read(\"x\")", "Read a confined project file and decode public JSON; requires fs.read. The argument is a path, not JSON text; positional arguments only."),
+    native_call(NativeModule::Namespace("json."), "items", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.read"], "json.items(\"x\")", "Read a confined project file and decode public JSON; requires fs.read. The argument is a path, not JSON text; positional arguments only."),
+    native_call(NativeModule::Namespace("json."), "stringify", 1, Some(1), &[("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Text, &[], "json.stringify({})", "Native json.stringify operation; positional arguments only."),
+    native_call(NativeModule::Namespace("json."), "dumps", 1, Some(1), &[("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Text, &[], "json.dumps({})", "Native json.dumps operation; positional arguments only."),
+    native_call(NativeModule::Namespace("json."), "encode", 1, Some(1), &[("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Text, &[], "json.encode({})", "Native json.encode operation; positional arguments only."),
+    native_call(NativeModule::Namespace("json."), "decode", 1, Some(1), &[("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "json.decode(\"{}\")", "Decode public JSON text without filesystem access; positional arguments only."),
+    native_call(NativeModule::Namespace("json."), "loads", 1, Some(1), &[("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "json.loads(\"{}\")", "Decode public JSON text without filesystem access; positional arguments only."),
+    native_call(NativeModule::Namespace("toml."), "parse", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.read"], "toml.parse(\"x\")", "Native toml.parse operation; positional arguments only."),
+    native_call(NativeModule::Namespace("toml."), "read", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.read"], "toml.read(\"x\")", "Native toml.read operation; positional arguments only."),
+    native_call(NativeModule::Namespace("toml."), "decode", 1, Some(1), &[("text", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "toml.decode(\"x = 1\")", "Native toml.decode operation; positional arguments only."),
+    native_call(NativeModule::Namespace("toml."), "loads", 1, Some(1), &[("text", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "toml.loads(\"x = 1\")", "Native toml.loads operation; positional arguments only."),
+    native_call(NativeModule::Namespace("yaml."), "parse", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.read"], "yaml.parse(\"x\")", "Native yaml.parse operation; positional arguments only."),
+    native_call(NativeModule::Namespace("yaml."), "read", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.read"], "yaml.read(\"x\")", "Native yaml.read operation; positional arguments only."),
+    native_call(NativeModule::Namespace("yaml."), "decode", 1, Some(1), &[("text", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "yaml.decode(\"x: 1\" )", "Native yaml.decode operation; positional arguments only."),
+    native_call(NativeModule::Namespace("yaml."), "loads", 1, Some(1), &[("text", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "yaml.loads(\"x: 1\")", "Native yaml.loads operation; positional arguments only."),
+    native_call(NativeModule::Namespace("crypto."), "sha256", 1, Some(1), &[("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "crypto.sha256(\"hello\")", "Native crypto.sha256 operation; positional arguments only."),
+    native_call(NativeModule::Namespace("crypto."), "sha256_json", 1, Some(1), &[("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "crypto.sha256_json({})", "Native crypto.sha256_json operation; positional arguments only."),
+    native_call(NativeModule::Namespace("crypto."), "file_sha256", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.read"], "crypto.file_sha256(\"x\")", "Native crypto.file_sha256 operation; positional arguments only."),
+    native_call(NativeModule::Namespace("binary."), "decode_bytes", 3, Some(3), &[("payload", ArgDomain::Any), ("expected_sha256", ArgDomain::Any), ("max_items", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "binary.decode_bytes(\"\", \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\", 0)", "Native binary.decode_bytes operation; positional arguments only."),
+    native_call(NativeModule::Namespace("binary."), "decode_u16_le", 3, Some(3), &[("payload", ArgDomain::Any), ("expected_sha256", ArgDomain::Any), ("max_items", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "binary.decode_u16_le(\"\", \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\", 0)", "Native binary.decode_u16_le operation; positional arguments only."),
+    native_call(NativeModule::Namespace("binary."), "decode_f32_le", 3, Some(3), &[("payload", ArgDomain::Any), ("expected_sha256", ArgDomain::Any), ("max_items", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "binary.decode_f32_le(\"\", \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\", 0)", "Native binary.decode_f32_le operation; positional arguments only."),
+    native_call(NativeModule::Namespace("sql."), "read_only", 1, Some(1), &[("sql", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "sql.read_only(\"SELECT 1\")", "Native sql.read_only operation; positional arguments only."),
+    native_call(NativeModule::Namespace("sql."), "has_parameter", 2, Some(2), &[("sql", ArgDomain::Any), ("parameter", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "sql.has_parameter(\"SELECT {x}\", \"x\")", "Native sql.has_parameter operation; positional arguments only."),
+    native_call(NativeModule::Namespace("protocol."), "open", 1, Some(1), &[("protocol_or_session", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "protocol.open(\"RegistryProtocol\")", "Native protocol.open operation; positional arguments only."),
+    native_call(NativeModule::Namespace("protocol."), "state", 1, Some(1), &[("protocol_or_session", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "protocol.state(protocol.open(\"RegistryProtocol\"))", "Native protocol.state operation; positional arguments only."),
+    native_call(NativeModule::Namespace("protocol."), "step", 2, Some(2), &[("session", ArgDomain::Any), ("state", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "protocol.step(protocol.open(\"RegistryProtocol\"), \"done\")", "Native protocol.step operation; positional arguments only."),
+    native_call(NativeModule::Namespace("protocol."), "can", 2, Some(2), &[("session", ArgDomain::Any), ("state", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "protocol.can(protocol.open(\"RegistryProtocol\"), \"done\")", "Native protocol.can operation; positional arguments only."),
+    native_call(NativeModule::Namespace("skills."), "load", 1, Some(1), &[("path_or_skills", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.read"], "skills.load(\"skills/probe.md\")", "Native skills.load operation; positional arguments only."),
+    native_call(NativeModule::Namespace("skills."), "dir", 1, Some(1), &[("path_or_skills", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["fs.read"], "skills.dir(\"skills\")", "Native skills.dir operation; positional arguments only."),
+    native_call(NativeModule::Namespace("skills."), "context", 1, Some(1), &[("path_or_skills", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "skills.context([{\"name\": \"probe\", \"instructions\": \"Keep exact evidence.\"}])", "Native skills.context operation; positional arguments only."),
+    native_call(NativeModule::Namespace("skills."), "register", 2, Some(2), &[("model", ArgDomain::Any), ("skills", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "skills.register(model_value, [{\"name\": \"probe\", \"instructions\": \"Keep exact evidence.\"}])", "Native skills.register operation; positional arguments only."),
+    native_call(NativeModule::Namespace("mcp."), "tools", 1, Some(1), &[("server_or_session", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["ffi.call"], "mcp.tools(\"/bin/sh one-shot.sh\")", "Native mcp.tools operation; positional arguments only."),
+    native_call(NativeModule::Namespace("mcp."), "connect", 1, Some(1), &[("server_or_session", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["ffi.call"], "mcp.connect(\"/bin/sh one-shot.sh\")", "Native mcp.connect operation; positional arguments only."),
+    native_call(NativeModule::Namespace("mcp."), "close", 1, Some(1), &[("server_or_session", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["ffi.call"], "mcp.close(mcp_session)", "Native mcp.close operation; positional arguments only."),
+    native_call(NativeModule::Namespace("mcp."), "as_skills", 1, Some(1), &[("server_or_session", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["ffi.call"], "mcp.as_skills(\"/bin/sh one-shot.sh\")", "Native mcp.as_skills operation; positional arguments only."),
+    native_call(NativeModule::Namespace("mcp."), "call", 2, Some(3), &[("server_or_session", ArgDomain::Any), ("tool", ArgDomain::Any), ("arguments", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["ffi.call"], "mcp.call(\"/bin/sh one-shot.sh\", \"probe\", {})", "Native mcp.call operation; positional arguments only."),
+    native_call(NativeModule::Namespace("tools."), "schema", 1, Some(1), &[("tools", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["ffi.call"], "tools.schema([])", "Native tools.schema operation; positional arguments only."),
+    native_call(NativeModule::Namespace("tools."), "run", 2, Some(2), &[("request", ArgDomain::Any), ("tools", ArgDomain::Any)], KeywordPolicy::Only(&["max_steps"]), ReturnKind::Any, &["ffi.call"], "tools.run(\"hello\", [], max_steps=1)", "Run a bounded model/tool loop; max_steps is an applied keyword-only cap."),
+    native_call(NativeModule::Namespace("stream."), "fold", 1, Some(1), &[("text", ArgDomain::Any)], KeywordPolicy::Only(&["window", "budget"]), ReturnKind::Any, &[], "stream.fold(\"hello\", window=20, budget=10)", "Fold text with applied window and token-budget options."),
+    native_call(NativeModule::Namespace("stream."), "fold_file", 1, Some(1), &[("path", ArgDomain::Any)], KeywordPolicy::Only(&["window", "budget"]), ReturnKind::Any, &["fs.read"], "stream.fold_file(\"sema.toml\", window=20, budget=10)", "Fold a file with applied window and token-budget options."),
+    native_call(NativeModule::Namespace("stream."), "map", 2, Some(2), &[("text", ArgDomain::Any), ("callback", ArgDomain::Callable)], KeywordPolicy::Only(&["window"]), ReturnKind::Any, &[], "stream.map(\"hello\", lambda x: x, window=20)", "Apply a callback to each window of text."),
+    native_call(NativeModule::Namespace("stream."), "windows", 1, Some(1), &[("text", ArgDomain::Any)], KeywordPolicy::Only(&["window"]), ReturnKind::Any, &[], "stream.windows(\"hello\", window=20)", "Split text into applied-size windows."),
+    native_call(NativeModule::Namespace("stream."), "search", 1, Some(2), &[("text", ArgDomain::Any), ("query", ArgDomain::Any)], KeywordPolicy::Bound { allowed: &["query", "window", "k", "top_k"], slots: &[("query", 1), ("k", 2), ("top_k", 2)], required: &[] }, ReturnKind::Any, &["model.embed"], "stream.search(\"hello\", query=\"hello\", k=1)", "Rank text windows with a query and one k/top_k result cap."),
+    native_call(NativeModule::Namespace("semantic."), "filter", 1, Some(2), &[("subject", ArgDomain::Any), ("query", ArgDomain::Any)], KeywordPolicy::Bound { allowed: &["by", "criteria", "instruction", "pattern", "question"], slots: &[("by", 1), ("criteria", 1), ("instruction", 1), ("pattern", 1), ("question", 1)], required: &[] }, ReturnKind::Any, &["model.invoke"], "semantic.filter(\"x\")", "Apply one semantic instruction; descriptive keyword aliases bind the second positional slot and may not be combined."),
+    native_call(NativeModule::Namespace("semantic."), "rank", 1, Some(2), &[("subject", ArgDomain::Any), ("query", ArgDomain::Any)], KeywordPolicy::Bound { allowed: &["by", "criteria", "instruction", "pattern", "question"], slots: &[("by", 1), ("criteria", 1), ("instruction", 1), ("pattern", 1), ("question", 1)], required: &[] }, ReturnKind::Any, &["model.invoke"], "semantic.rank(\"x\")", "Apply one semantic instruction; descriptive keyword aliases bind the second positional slot and may not be combined."),
+    native_call(NativeModule::Namespace("semantic."), "map", 1, Some(2), &[("subject", ArgDomain::Any), ("query", ArgDomain::Any)], KeywordPolicy::Bound { allowed: &["by", "criteria", "instruction", "pattern", "question"], slots: &[("by", 1), ("criteria", 1), ("instruction", 1), ("pattern", 1), ("question", 1)], required: &[] }, ReturnKind::Any, &["model.invoke"], "semantic.map(\"x\")", "Apply one semantic instruction; descriptive keyword aliases bind the second positional slot and may not be combined."),
+    native_call(NativeModule::Namespace("semantic."), "extract", 1, Some(2), &[("subject", ArgDomain::Any), ("query", ArgDomain::Any)], KeywordPolicy::Bound { allowed: &["by", "criteria", "instruction", "pattern", "question"], slots: &[("by", 1), ("criteria", 1), ("instruction", 1), ("pattern", 1), ("question", 1)], required: &[] }, ReturnKind::Any, &["model.invoke"], "semantic.extract(\"x\")", "Apply one semantic instruction; descriptive keyword aliases bind the second positional slot and may not be combined."),
+    native_call(NativeModule::Namespace("semantic."), "summarize", 1, Some(2), &[("subject", ArgDomain::Any), ("query", ArgDomain::Any)], KeywordPolicy::Bound { allowed: &["by", "criteria", "instruction", "pattern", "question"], slots: &[("by", 1), ("criteria", 1), ("instruction", 1), ("pattern", 1), ("question", 1)], required: &[] }, ReturnKind::Any, &["model.invoke"], "semantic.summarize(\"x\")", "Apply one semantic instruction; descriptive keyword aliases bind the second positional slot and may not be combined."),
+    native_call(NativeModule::Namespace("semantic."), "unique", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &["model.invoke"], "semantic.unique(\"x\")", "Exact first-occurrence uniqueness; no instruction or ignored option is accepted."),
+    native_call(NativeModule::Namespace("semantic."), "correct", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &["model.invoke"], "semantic.correct(\"x\")", "The reference executor returns the subject unchanged; no ignored correction instruction is accepted."),
+    native_call(NativeModule::Namespace("semantic."), "query", 1, Some(2), &[("subject", ArgDomain::Any), ("query", ArgDomain::Any)], KeywordPolicy::Bound { allowed: &["by", "criteria", "instruction", "pattern", "question"], slots: &[("by", 1), ("criteria", 1), ("instruction", 1), ("pattern", 1), ("question", 1)], required: &[] }, ReturnKind::Any, &["model.invoke"], "semantic.query(\"x\")", "Apply one semantic instruction; descriptive keyword aliases bind the second positional slot and may not be combined."),
+    native_call(NativeModule::Namespace("semantic."), "select", 1, Some(2), &[("subject", ArgDomain::Any), ("query", ArgDomain::Any)], KeywordPolicy::Bound { allowed: &["by", "criteria", "instruction", "pattern", "question"], slots: &[("by", 1), ("criteria", 1), ("instruction", 1), ("pattern", 1), ("question", 1)], required: &[] }, ReturnKind::Any, &["model.invoke"], "semantic.select(\"x\")", "Apply one semantic instruction; descriptive keyword aliases bind the second positional slot and may not be combined."),
+    native_call(NativeModule::Namespace("semantic."), "cluster", 1, Some(2), &[("subject", ArgDomain::Any), ("threshold", ArgDomain::Any)], KeywordPolicy::Only(&["threshold"]), ReturnKind::Any, &["model.embed"], "semantic.cluster(\"x\")", "Apply semantic cluster with an optional positional or threshold= option."),
+    native_call(NativeModule::Namespace("semantic."), "dedup", 1, Some(2), &[("subject", ArgDomain::Any), ("threshold", ArgDomain::Any)], KeywordPolicy::Only(&["threshold"]), ReturnKind::Any, &["model.embed"], "semantic.dedup(\"x\")", "Apply semantic dedup with an optional positional or threshold= option."),
+    native_call(NativeModule::Namespace("semantic."), "translate", 1, Some(2), &[("subject", ArgDomain::Any), ("to", ArgDomain::Any)], KeywordPolicy::Only(&["to"]), ReturnKind::Any, &["model.invoke"], "semantic.translate(\"x\")", "Apply semantic translate with an optional positional or to= option."),
+    native_call(NativeModule::Namespace("semantic."), "choose", 1, Some(2), &[("subject", ArgDomain::Any), ("options", ArgDomain::Any)], KeywordPolicy::Bound { allowed: &["options", "by", "criteria", "instruction", "pattern", "question"], slots: &[("options", 1), ("by", 2), ("criteria", 2), ("instruction", 2), ("pattern", 2), ("question", 2)], required: &[] }, ReturnKind::Any, &["model.invoke"], "semantic.choose(\"x\")", "Choose from positional or options= candidates using one optional keyword instruction."),
+    native_call(NativeModule::Namespace("semantic."), "classify", 1, Some(2), &[("subject", ArgDomain::Any), ("options", ArgDomain::Any)], KeywordPolicy::Bound { allowed: &["options", "by", "criteria", "instruction", "pattern", "question"], slots: &[("options", 1), ("by", 2), ("criteria", 2), ("instruction", 2), ("pattern", 2), ("question", 2)], required: &[] }, ReturnKind::Any, &["model.invoke"], "semantic.classify(\"x\")", "Classify into positional or options= candidates using one optional keyword instruction."),
+    native_call(NativeModule::Namespace("semantic."), "combine", 2, Some(2), &[("subject", ArgDomain::Any), ("other", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["model.invoke"], "semantic.combine(\"x\", \"x\")", "Compare or combine two positional semantic subjects; no ignored instruction keywords."),
+    native_call(NativeModule::Namespace("semantic."), "similar", 2, Some(2), &[("subject", ArgDomain::Any), ("other", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["model.embed"], "semantic.similar(\"x\", \"x\")", "Compare or combine two positional semantic subjects; no ignored instruction keywords."),
+    native_call(NativeModule::Namespace("config."), "get", 1, Some(1), &[("key", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["config.read"], "config.get(\"x\")", "Native config.get operation; positional arguments only."),
+    native_call(NativeModule::Namespace("config."), "model", 1, Some(1), &[("key", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["config.read"], "config.model(\"x\")", "Native config.model operation; positional arguments only."),
+    native_call(NativeModule::Namespace("config."), "has", 1, Some(1), &[("key", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["config.read"], "config.has(\"x\")", "Native config.has operation; positional arguments only."),
+    native_call(NativeModule::Namespace("config."), "temperature", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &["config.read"], "config.temperature()", "Native config.temperature operation; positional arguments only."),
+    native_call(NativeModule::Namespace("config."), "all", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &["config.read"], "config.all()", "Native config.all operation; positional arguments only."),
+    native_call(NativeModule::Namespace("config."), "set", 2, Some(2), &[("key", ArgDomain::Any), ("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["config.read"], "config.set(\"x\", \"x\")", "Native config.set operation; positional arguments only."),
+    native_call(NativeModule::Namespace("config."), "reload", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &["config.read"], "config.reload()", "Native config.reload operation; positional arguments only."),
+    native_call(NativeModule::Namespace("config."), "watch", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Any, &["config.read"], "config.watch()", "Native config.watch operation; positional arguments only."),
+    native_call(NativeModule::Namespace("observe."), "record", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["observe.record"], "observe.record()", "Journal this operation with all supplied positional detail values; keywords are not supported."),
+    native_call(NativeModule::Namespace("observe."), "export", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["observe.record"], "observe.export()", "Journal this operation with all supplied positional detail values; keywords are not supported."),
+    native_call(NativeModule::Namespace("observe."), "emit", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["observe.record"], "observe.emit()", "Journal this operation with all supplied positional detail values; keywords are not supported."),
+    native_call(NativeModule::Namespace("observe."), "metric", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["observe.record"], "observe.metric()", "Journal this operation with all supplied positional detail values; keywords are not supported."),
+    native_call(NativeModule::Namespace("observe."), "gauge", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["observe.record"], "observe.gauge()", "Journal this operation with all supplied positional detail values; keywords are not supported."),
+    native_call(NativeModule::Namespace("observe."), "counter", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["observe.record"], "observe.counter()", "Journal this operation with all supplied positional detail values; keywords are not supported."),
+    native_call(NativeModule::Namespace("observe."), "histogram", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["observe.record"], "observe.histogram()", "Journal this operation with all supplied positional detail values; keywords are not supported."),
+    native_call(NativeModule::Namespace("observe."), "span", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["observe.record"], "observe.span()", "Journal this operation with all supplied positional detail values; keywords are not supported."),
+    native_call(NativeModule::Namespace("observe."), "trace", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["observe.record"], "observe.trace()", "Journal this operation with all supplied positional detail values; keywords are not supported."),
+    native_call(NativeModule::Namespace("observe."), "log", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["observe.record"], "observe.log()", "Journal this operation with all supplied positional detail values; keywords are not supported."),
+    native_call(NativeModule::Namespace("observe."), "event", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["observe.record"], "observe.event()", "Journal this operation with all supplied positional detail values; keywords are not supported."),
+    native_call(NativeModule::Namespace("observe."), "flush", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["observe.record"], "observe.flush()", "Journal this operation with all supplied positional detail values; keywords are not supported."),
+    native_call(NativeModule::Namespace("simulation."), "transition", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["observe.record"], "simulation.transition()", "Journal this operation with all supplied positional detail values; keywords are not supported."),
+    native_call(NativeModule::Namespace("simulation."), "replay", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["observe.record"], "simulation.replay()", "Journal this operation with all supplied positional detail values; keywords are not supported."),
+    native_call(NativeModule::Namespace("simulation."), "branch", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["observe.record"], "simulation.branch()", "Journal this operation with all supplied positional detail values; keywords are not supported."),
+    native_call(NativeModule::Namespace("simulation."), "shrink", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["observe.record"], "simulation.shrink()", "Journal this operation with all supplied positional detail values; keywords are not supported."),
+    native_call(NativeModule::Namespace("event."), "emit", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["event.emit"], "event.emit()", "Journal this operation with all supplied positional detail values; keywords are not supported."),
+    native_call(NativeModule::Namespace("event."), "subscribe", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["event.emit"], "event.subscribe()", "Journal this operation with all supplied positional detail values; keywords are not supported."),
+    native_call(NativeModule::Namespace("event."), "publish", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["event.emit"], "event.publish()", "Journal this operation with all supplied positional detail values; keywords are not supported."),
+    native_call(NativeModule::Namespace("event."), "dispatch", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["event.emit"], "event.dispatch()", "Journal this operation with all supplied positional detail values; keywords are not supported."),
+    native_call(NativeModule::Namespace("event."), "send", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["event.emit"], "event.send()", "Journal this operation with all supplied positional detail values; keywords are not supported."),
+    native_call(NativeModule::Namespace("package."), "install", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["package.install"], "package.install()", "Journal this operation with all supplied positional detail values; keywords are not supported."),
+    native_call(NativeModule::Namespace("package."), "remove", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["package.install"], "package.remove()", "Journal this operation with all supplied positional detail values; keywords are not supported."),
+    native_call(NativeModule::Namespace("package."), "uninstall", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["package.install"], "package.uninstall()", "Journal this operation with all supplied positional detail values; keywords are not supported."),
+    native_call(NativeModule::Namespace("package."), "list", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["package.install"], "package.list()", "Journal this operation with all supplied positional detail values; keywords are not supported."),
+    native_call(NativeModule::Namespace("package."), "add", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["package.install"], "package.add()", "Journal this operation with all supplied positional detail values; keywords are not supported."),
+    native_call(NativeModule::Namespace("package."), "update", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["package.install"], "package.update()", "Journal this operation with all supplied positional detail values; keywords are not supported."),
+    native_call(NativeModule::Namespace("package."), "upgrade", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["package.install"], "package.upgrade()", "Journal this operation with all supplied positional detail values; keywords are not supported."),
+    native_call(NativeModule::Namespace("package."), "search", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["package.install"], "package.search()", "Journal this operation with all supplied positional detail values; keywords are not supported."),
+    NativeSignature {
+        kind: MemberKind::Constant,
+        ..native_call(NativeModule::Namespace("Truth."), "false", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Truth, &[], "Truth.false", "Explicit false three-valued truth.")
+    },
+    NativeSignature {
+        kind: MemberKind::Constant,
+        ..native_call(NativeModule::Namespace("Truth."), "true", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Truth, &[], "Truth.true", "Explicit true three-valued truth.")
+    },
+    native_call(NativeModule::Namespace("Truth."), "unknown", 0, Some(1), &[("reason", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Truth, &[], "Truth.unknown(\"reason\")", "Native Truth.unknown operation; positional arguments only."),
+    native_call(NativeModule::Namespace("Truth."), "not", 1, Some(1), &[("value", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Truth, &[], "Truth.not(true)", "Native Truth.not operation; positional arguments only."),
+    native_call(NativeModule::Namespace("Truth."), "and", 2, Some(2), &[("left", ArgDomain::Any), ("right", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Truth, &[], "Truth.and(true, false)", "Native Truth.and operation; positional arguments only."),
+    native_call(NativeModule::Namespace("Truth."), "or", 2, Some(2), &[("left", ArgDomain::Any), ("right", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Truth, &[], "Truth.or(true, false)", "Native Truth.or operation; positional arguments only."),
+    native_call(NativeModule::Namespace("Truth."), "xor", 2, Some(2), &[("left", ArgDomain::Any), ("right", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Truth, &[], "Truth.xor(true, false)", "Native Truth.xor operation; positional arguments only."),
+    native_call(NativeModule::Namespace("Truth."), "implies", 2, Some(2), &[("left", ArgDomain::Any), ("right", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Truth, &[], "Truth.implies(true, false)", "Native Truth.implies operation; positional arguments only."),
+    native_call(NativeModule::Namespace("Truth."), "iff", 2, Some(2), &[("left", ArgDomain::Any), ("right", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Truth, &[], "Truth.iff(true, false)", "Native Truth.iff operation; positional arguments only."),
+    native_call(NativeModule::Namespace("net."), "request", 1, Some(1), &[("options", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["net.connect"], "net.request({\"url\": net_url, \"method\": \"GET\", \"timeout_ms\": 1000})", "Request from one positional options dictionary containing url/method/body/headers/timeout_ms; no keywords are forwarded."),
+    native_call(NativeModule::Namespace("Agent."), "build", 2, Some(2), &[("spec", ArgDomain::Any), ("under", ArgDomain::Any)], KeywordPolicy::Only(&["under"]), ReturnKind::Any, &[], "Agent.build(spec, under=envelope)", "Admit an AgentSpec under one positional or keyword AgentEnvelope."),
+    // ---- ambient native calls: positional-only unless options are applied ----
+    free("len", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::ExactInt, &[], "len([1, 2])", "Length of a supported sequence, dictionary, set, or embedding."),
+    free("abs", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::MatchInput, &[], "abs(-2)", "Absolute value of a numeric scalar or tensor."),
+    free("max_abs", 1, None, ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &[], "max_abs(1, -3)", "Largest absolute magnitude over one or more numeric scalars or tensors."),
+    free("clamp", 3, Some(3), &[("value", ArgDomain::Any), ("lower", ArgDomain::Any), ("upper", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::MatchInput, &[], "clamp(3, 0, 2)", "Clamp a value between compatible lower and upper bounds."),
+    free("range", 1, Some(2), &[("start_or_stop", ArgDomain::Int), ("stop", ArgDomain::Int)], KeywordPolicy::Rejected, ReturnKind::IntList, &[], "range(1, 4)", "Materialized unit-step integer range; one stop or two start/stop bounds."),
+    free("round", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::ExactInt, &[], "round(2.5)", "Nearest integer, ties to even."),
+    free("floor", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::ExactInt, &[], "floor(2.5)", "Floor a numeric scalar."),
+    free("ceil", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::ExactInt, &[], "ceil(2.5)", "Ceiling of a numeric scalar."),
+    free("hash", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::ExactInt, &[], "hash(\"sema\")", "Stable nonnegative hash under dictionary-key identity."),
+    free("sorted", 1, Some(1), &[("values", ArgDomain::Any)], KeywordPolicy::Only(&["key", "reverse"]), ReturnKind::Any, &[], "sorted([3, 1, 2], reverse=true)", "Stable sorted copy with an optional callback key and boolean reverse."),
+    free("sort_by_score_desc", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &[], "sort_by_score_desc([])", "Stable descending score order, with ascending id tie breaking."),
+    free("unique", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &[], "unique([1, 1, 2])", "Keep first occurrences by value equality."),
+    free("tokens", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::ExactInt, &[], "tokens(\"hello\")", "Count tokens with the configured tokenizer or the documented byte estimator."),
+    free("words", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &[], "words(\"Hello world\")", "Lowercased maximal word runs."),
+    free("int", 0, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::ExactInt, &[], "int(\"12\")", "Convert a scalar to an exact integer; no input gives zero."),
+    free("Int", 0, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::ExactInt, &[], "Int(12.5)", "Convert a scalar to an exact integer; no input gives zero."),
+    free("i64", 0, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::ExactInt, &[], "i64(12)", "Two's-complement signed 64-bit narrowing."),
+    free("i32", 0, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::ExactInt, &[], "i32(12)", "Two's-complement signed 32-bit narrowing."),
+    free("i16", 0, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::ExactInt, &[], "i16(12)", "Two's-complement signed 16-bit narrowing."),
+    free("i8", 0, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::ExactInt, &[], "i8(200)", "Two's-complement signed 8-bit narrowing."),
+    free("u64", 0, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::ExactInt, &[], "u64(12)", "Unsigned 64-bit narrowing."),
+    free("u32", 0, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::ExactInt, &[], "u32(12)", "Unsigned 32-bit narrowing."),
+    free("u16", 0, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::ExactInt, &[], "u16(12)", "Unsigned 16-bit narrowing."),
+    free("u8", 0, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::ExactInt, &[], "u8(300)", "Unsigned 8-bit narrowing."),
+    free("float", 0, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Float, &[], "float(2)", "Convert to f64; no input gives zero."),
+    free("f64", 0, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Float, &[], "f64(2)", "Convert to f64; no input gives zero."),
+    free("f32", 0, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Float, &[], "f32(0.1)", "Round through the f32 format."),
+    free("f16", 0, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Float, &[], "f16(0.1)", "Round through the f16 format."),
+    free("bf16", 0, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Float, &[], "bf16(0.1)", "Round through the bf16 format."),
+    free("f8", 0, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Float, &[], "f8(0.1)", "Round through the bounded f8 format."),
+    free("str", 0, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Text, &[], "str(12)", "Display-coerce one value; no input gives empty text."),
+    free("bool", 0, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Bool, &[], "bool(1)", "Checked truth conversion; no input gives false."),
+    free("enumerate", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &[], "enumerate([4, 5])", "Pair sequence values with zero-based indices."),
+    free("zip", 0, None, &[("sequences", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "zip([1, 2], [3])", "Zip positional sequences through the shortest length."),
+    free("reversed", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &[], "reversed([1, 2])", "Return a reversed sequence copy."),
+    free("map", 2, Some(2), &[("callback", ArgDomain::Callable), ("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "map(lambda x: x + 1, [1, 2])", "Apply a callback to every sequence element, preserving tensor shape."),
+    free("filter", 2, Some(2), &[("callback", ArgDomain::Callable), ("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "filter(lambda x: x > 0, [-1, 2])", "Keep elements passing a checked callback predicate."),
+    free("print", 0, None, &[("values", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &["observe.record"], "print(\"hello\")", "Print space-separated values followed by a newline; sep/end options are not supported."),
+    free("list", 0, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &[], "list((1, 2))", "Materialize one sequence, or construct an empty list."),
+    free("dict", 0, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &[], "dict([(\"x\", 1)])", "Construct a dictionary from key/value pairs, or an empty dictionary."),
+    free("bytes", 0, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &[], "bytes([65, 66])", "Construct immutable bytes from bytes or exact byte integers."),
+    free("Some", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &[], "Some(1)", "Construct a present Option value."),
+    free("Ok", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &[], "Ok(1)", "Construct a successful Result."),
+    free("Err", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &[], "Err(\"failure\")", "Construct a failed Result."),
+    free("call", 1, Some(2), &[("callable", ArgDomain::Callable), ("arguments", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "call(lambda: 1)", "Invoke a callable with an optional positional argument list."),
+    free("trace", 0, Some(1), &[("error", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "trace()", "Capture the most recent error, optionally replacing it with an explicit error."),
+    free("option", 1, Some(1), &[("name", ArgDomain::StrictText)], KeywordPolicy::Only(&["default"]), ReturnKind::Any, &[], "option(\"--count\", default=2)", "Read a typed program argument with an optional default."),
+    free("flag", 1, Some(1), &[("name", ArgDomain::StrictText)], KeywordPolicy::Rejected, ReturnKind::Bool, &[], "flag(\"--verbose\")", "Read a boolean program flag."),
+    free("generate", 1, Some(2), &[("prompt", ArgDomain::Any), ("max_tokens", ArgDomain::Int)], KeywordPolicy::Rejected, ReturnKind::Text, &["model.invoke"], "generate(\"hello\", 8)", "Generate text with an optional positional output-token cap."),
+    free("generate_stream", 1, Some(2), &[("prompt", ArgDomain::Any), ("max_tokens", ArgDomain::Int)], KeywordPolicy::Rejected, ReturnKind::Any, &["model.invoke"], "generate_stream(\"hello\", 8)", "Stream generation chunks with a positional output-token cap."),
+    free("generate_batch", 1, Some(2), &[("prompts", ArgDomain::Any), ("max_tokens", ArgDomain::Int)], KeywordPolicy::Rejected, ReturnKind::Any, &["model.invoke"], "generate_batch([\"hello\"], 8)", "Generate an ordered batch with a positional output-token cap."),
+    free("transcribe", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Text, &["model.invoke"], "transcribe(\"audio.wav\")", "Transcribe an audio input through the configured provider."),
+    free("transcribe_stream", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &["model.invoke"], "transcribe_stream(\"audio.wav\")", "Stream audio transcript segments."),
+    free("caption", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Text, &["model.invoke"], "caption(\"image.png\")", "Caption one image through the configured provider."),
+    free("ocr", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Text, &["model.invoke"], "ocr(\"image.png\")", "Recognize text in one image."),
+    free("vqa", 2, Some(2), &[("image", ArgDomain::Any), ("question", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Text, &["model.invoke"], "vqa(\"image.png\", \"What is shown?\")", "Answer one question about an image."),
+    free("image", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &[], "image(\"image.png\")", "Construct an image content part."),
+    free("audio", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &[], "audio(\"audio.wav\")", "Construct an audio content part."),
+    free("attachment", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &[], "attachment(\"file.txt\")", "Construct a file content part."),
+    free("attach", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &[], "attach(\"file.txt\")", "Construct a file content part."),
+    free("content_text", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &[], "content_text(\"hello\")", "Construct a text content part."),
+    free("message", 2, Some(2), &[("role", ArgDomain::Any), ("parts", ArgDomain::Any)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "message(\"user\", [\"hello\"])", "Construct a role-tagged message with content parts."),
+    free("compose", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &[], "compose([message(\"user\", [\"hello\"])])", "Compose messages, resolving modalities only after argument validation."),
+    free("compile", 1, Some(2), &[("source", ArgDomain::StrictText), ("under", ArgDomain::Any)], KeywordPolicy::Only(&["sandbox", "under"]), ReturnKind::Any, &[], "compile(\"def f() -> int !{}:\\n    return 1\\n\")", "Admit staged source with sandbox and agent-envelope options."),
+    free("signal", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &[], "signal[int](\"approval\")", "Signal construction requires an explicit payload type."),
+    free("file_sha256", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Text, &["fs.read"], "file_sha256(\"sema.toml\")", "SHA-256 of a confined project file."),
+    free("json_read", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &["fs.read"], "json_read(\"data.json\")", "Read and decode a confined JSON file."),
+    free("json_decode", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &[], "json_decode(\"{}\")", "Decode a JSON string."),
+    free("json_encode", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Text, &[], "json_encode([1])", "Encode a value as JSON."),
+    free("toml_read", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &["fs.read"], "toml_read(\"sema.toml\")", "Read and decode a confined TOML file."),
+    free("toml_decode", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &[], "toml_decode(\"x = 1\")", "Decode a TOML string."),
+    free("sha256_value", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Text, &[], "sha256_value(\"hello\")", "Hash text or bytes."),
+    free("sha256_json_value", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Text, &[], "sha256_json_value([1])", "Hash a JSON encoding."),
+    free("sha256_file", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Text, &["fs.read"], "sha256_file(\"sema.toml\")", "Hash a confined project file."),
+    free("base64_decode_bytes", 3, Some(3), &[("payload", ArgDomain::StrictText), ("expected_sha256", ArgDomain::StrictText), ("max_items", ArgDomain::Int)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "base64_decode_bytes(\"\", \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\", 0)", "Decode bounded base64 byte integers with a checked digest."),
+    free("base64_decode_u16_le", 3, Some(3), &[("payload", ArgDomain::StrictText), ("expected_sha256", ArgDomain::StrictText), ("max_items", ArgDomain::Int)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "base64_decode_u16_le(\"\", \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\", 0)", "Decode bounded little-endian u16 values with a checked digest."),
+    free("base64_decode_f32_le", 3, Some(3), &[("payload", ArgDomain::StrictText), ("expected_sha256", ArgDomain::StrictText), ("max_items", ArgDomain::Int)], KeywordPolicy::Rejected, ReturnKind::Any, &[], "base64_decode_f32_le(\"\", \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\", 0)", "Decode bounded finite little-endian f32 values with a checked digest."),
+    free("hash_text", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Text, &[], "hash_text(\"hello\")", "Short deterministic text digest."),
+    free("hash_int", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::ExactInt, &[], "hash_int(\"hello\")", "Nonnegative FNV-1a text hash."),
+    free("slug", 1, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Text, &[], "slug(\"Hello world\")", "Hyphen-joined lowercase word runs."),
+    free("statistical", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Text, &[], "statistical()", "Verification marker; takes no call arguments."),
+    free("best_effort", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Text, &[], "best_effort()", "Verification marker; takes no call arguments."),
+    free("proved", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Text, &[], "proved()", "Verification marker; takes no call arguments."),
+    free("checked", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Text, &[], "checked()", "Verification marker; takes no call arguments."),
+    free("conformal_martingale", 0, Some(0), &[], KeywordPolicy::Rejected, ReturnKind::Text, &[], "conformal_martingale()", "Monitor marker; takes no call arguments."),
+    free("alert", 0, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &["observe.record"], "alert(\"notice\")", "Journal an optional detail value."),
+    free("quarantine", 0, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &["observe.record"], "quarantine(\"notice\")", "Journal an optional detail value."),
+    free("publish", 0, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &["observe.record"], "publish(\"notice\")", "Journal an optional detail value."),
+    free("replay", 0, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &["observe.record"], "replay(\"notice\")", "Journal an optional detail value."),
+    free("degrade", 0, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &["observe.record"], "degrade(\"notice\")", "Journal an optional detail value."),
+    free("sample", 0, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &["observe.record"], "sample(\"notice\")", "Journal an optional detail value."),
+    free("ring", 0, Some(1), ANY_VALUE, KeywordPolicy::Rejected, ReturnKind::Any, &["observe.record"], "ring(\"notice\")", "Journal an optional detail value."),
     // ---- math: unary elementwise (float kernels; finite-in/finite-out) ----
     unary("cos", "finite real x (radians)", "math.cos(0.5)", "Cosine of x."),
     unary("sin", "finite real x (radians)", "math.sin(0.5)", "Sine of x."),
@@ -739,6 +1464,39 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
         effects: &[],
         example: "math.log(81.0, 3.0)",
         doc: "Natural logarithm, or the base-`base` logarithm with two arguments.",
+    },
+    // ---- math: native kernels (§5.28 "Native kernels") ----
+    NativeSignature {
+        module: NativeModule::Math,
+        name: "kernel",
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "kernel",
+        arity: Arity { min: 1, max: Some(1) },
+        params: &[("equation", ArgDomain::Callable)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "an f64-lane equation (every parameter `f64` or `Vec[f64]`) whose body stays inside the kernel fragment",
+        returns: ReturnKind::Any,
+        shape: ShapeBehavior::Introspection,
+        effects: &[],
+        example: "math.kernel(kernel_probe)",
+        doc: "Compile an equation to native code now and return it; an equation outside the kernel fragment is a KernelError (reported statically by `sema check`). Kernel-able equations run natively either way, bit-identical to interpretation.",
+    },
+    NativeSignature {
+        module: NativeModule::Math,
+        name: "kernel_batch_f32",
+        kind: MemberKind::Function,
+        availability: Availability::Runtime,
+        family: "kernel",
+        arity: Arity { min: 2, max: Some(2) },
+        params: &[("equation", ArgDomain::Callable), ("rows", ArgDomain::List)],
+        keywords: KeywordPolicy::Rejected,
+        domain: "macOS Metal; scalar-input native equation; nonempty finite numeric rows explicitly rounded to f32; at most 2^20 rows and 64MiB input/output buffers; no CPU fallback",
+        returns: ReturnKind::Any,
+        shape: ShapeBehavior::Introspection,
+        effects: &["clock.read"],
+        example: "math.kernel_batch_f32(kernel_probe, [[0.25]])",
+        doc: "Run a bounded equation batch on Metal with explicit approximate f32 semantics; return values plus actual device, timing and buffer metrics. Does not alter the CPU-f64 kernel contract or certify physical accuracy.",
     },
     // ---- math: binary elementwise (NumPy trailing-axis broadcast) ----
     binary(
@@ -1154,53 +1912,13 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
         "Physical quantity stored in SI base dimensions.",
     ),
     domain_builtin(
-        "quantity",
-        Arity { min: 2, max: Some(2) },
-        &[("value", ArgDomain::Number), ("unit", ArgDomain::StrictText)],
-        "finite f64 value and a supported SI-derived unit expression",
-        ReturnKind::Domain("quantity"),
-        ShapeBehavior::Constructor,
-        "quantity(1.0, \"km\")",
-        "Lowercase physical-quantity constructor.",
-    ),
-    domain_builtin(
-        "to_quantity",
-        Arity { min: 2, max: Some(2) },
-        &[("value", ArgDomain::Number), ("unit", ArgDomain::StrictText)],
-        "finite f64 value and a supported SI-derived unit expression",
-        ReturnKind::Domain("quantity"),
-        ShapeBehavior::Constructor,
-        "to_quantity(1.0, \"km\")",
-        "Construct a physical quantity in a named unit.",
-    ),
-    domain_builtin(
-        "convert_unit",
-        Arity { min: 2, max: Some(2) },
-        &[("quantity", ArgDomain::Any), ("unit", ArgDomain::StrictText)],
-        "physical quantity and a dimension-compatible supported unit expression",
-        ReturnKind::Float,
-        ShapeBehavior::ScalarOnly,
-        "convert_unit(quantity(1.0, \"km\"), \"m\")",
-        "Return the quantity's numeric value expressed in the target unit.",
-    ),
-    domain_builtin(
-        "to_unit",
-        Arity { min: 2, max: Some(2) },
-        &[("quantity", ArgDomain::Any), ("unit", ArgDomain::StrictText)],
-        "physical quantity and a dimension-compatible supported unit expression",
-        ReturnKind::Float,
-        ShapeBehavior::ScalarOnly,
-        "to_unit(quantity(1.0, \"km\"), \"m\")",
-        "Alias for convert_unit.",
-    ),
-    domain_builtin(
         "dimension",
         Arity { min: 1, max: Some(1) },
         &[("value", ArgDomain::Any)],
         "physical quantity or supported SI unit spelling",
         ReturnKind::IntList,
         ShapeBehavior::Discrete,
-        "dimension(quantity(2.0, \"N\"))",
+        "dimension(Quantity(2.0, \"N\"))",
         "Return SI exponents in length, mass, time, current, temperature, amount, luminous-intensity order.",
     ),
     domain_builtin(
@@ -1210,7 +1928,7 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
         "two physical quantities or supported SI unit spellings",
         ReturnKind::Bool,
         ShapeBehavior::Discrete,
-        "dimension_check(\"J\", quantity(1.0, \"N\") * quantity(1.0, \"m\"))",
+        "dimension_check(\"J\", Quantity(1.0, \"N\") * Quantity(1.0, \"m\"))",
         "Decide exact equality of two seven-axis SI dimension vectors.",
     ),
     domain_builtin(
@@ -1220,18 +1938,8 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
         "physical quantity or supported SI unit spelling",
         ReturnKind::Text,
         ShapeBehavior::Discrete,
-        "simplify_unit(quantity(1.0, \"N\") * quantity(1.0, \"m\"))",
+        "simplify_unit(Quantity(1.0, \"N\") * Quantity(1.0, \"m\"))",
         "Return a deterministic coherent SI spelling accepted by the quantity constructor.",
-    ),
-    domain_builtin(
-        "equivalent_unit",
-        Arity { min: 2, max: Some(2) },
-        &[("left", ArgDomain::Any), ("right", ArgDomain::Any)],
-        "two physical quantities or supported SI unit spellings",
-        ReturnKind::Bool,
-        ShapeBehavior::Discrete,
-        "equivalent_unit(\"J\", \"N*m\")",
-        "Alias for exact SI dimension equality; scale and magnitude do not affect equivalence.",
     ),
     domain_builtin(
         "base_units",
@@ -1268,20 +1976,20 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
         Arity { min: 2, max: Some(2) },
         &[("center", ArgDomain::Any), ("uncertainty", ArgDomain::Any)],
         "two dimension-compatible finite quantities; uncertainty magnitude is interpreted as absolute",
-        ReturnKind::Any,
+        ReturnKind::QuantityPair,
         ShapeBehavior::Discrete,
-        "quantity_uncertainty(quantity(10.0, \"m\"), quantity(0.1, \"m\"))",
+        "quantity_uncertainty(Quantity(10.0, \"m\"), Quantity(0.1, \"m\"))",
         "Return closed lower and upper quantity bounds without inventing a distribution.",
     ),
     domain_builtin(
         "physical_constant",
         Arity { min: 1, max: Some(1) },
         &[("name", ArgDomain::StrictText)],
-        "one curated SI constant name: c, h, G, e, k_B, or N_A (or its descriptive alias)",
+        "one CODATA 2018 constant name from `std.units`: c_light, h_planck, hbar, e_charge, k_B, N_A, R, F_faraday, epsilon_0, mu_0, G_newton, m_e, m_p, m_u, g_n",
         ReturnKind::Domain("quantity"),
         ShapeBehavior::Constructor,
-        "physical_constant(\"speed_of_light\")",
-        "Return a pinned finite-f64 SI nominal value and dimensions; this is not exact, proved, or uncertainty-bearing evidence.",
+        "physical_constant(\"c_light\")",
+        "Return the CODATA 2018 finite-f64 SI value and dimensions (printing in the constant's unit); this is not uncertainty-bearing evidence.",
     ),
     NativeSignature {
         module: NativeModule::Builtin,
@@ -1627,7 +2335,7 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
     domain_predicate("is_exact", "is_exact(QQ(1, 3))", "Test membership in an exact or explicit enclosure domain."),
     domain_predicate("is_symbolic", "is_symbolic(None)", "Test whether a runtime value is a symbolic equation object."),
     domain_predicate("is_tensor", "is_tensor(tensor([1.0]))", "Test dense or sparse tensor membership."),
-    domain_predicate("is_quantity", "is_quantity(quantity(1.0, \"m\"))", "Test physical-quantity domain membership."),
+    domain_predicate("is_quantity", "is_quantity(Quantity(1.0, \"m\"))", "Test physical-quantity domain membership."),
     NativeSignature {
         module: NativeModule::Builtin,
         name: "rotate",
@@ -5371,54 +6079,198 @@ const fn finite_quantifier(
 }
 
 /// Every registered signature.
-pub fn all() -> &'static [NativeSignature] {
+pub fn all() -> impl Iterator<Item = &'static NativeSignature> {
     NATIVE_SIGNATURES
+        .iter()
+        .chain(TENSOR_RECEIVER_SIGNATURES.iter())
+}
+
+// Receiver contracts are views of the same builtin rows, derived from the
+// actual forwarding table. There is no second hand-maintained tensor schema.
+static TENSOR_RECEIVER_SIGNATURES: std::sync::LazyLock<Vec<NativeSignature>> =
+    std::sync::LazyLock::new(|| {
+        crate::calls::TENSOR_METHODS
+            .iter()
+            .map(|(method, builtin)| {
+                let mut row = *NATIVE_SIGNATURES
+                    .iter()
+                    .find(|row| row.module == NativeModule::Builtin && row.name == *builtin)
+                    .expect("every tensor forward has a builtin schema");
+                row.module = NativeModule::Receiver("Tensor.");
+                row.name = method;
+                if *builtin == "map" {
+                    row.arity = Arity {
+                        min: 1,
+                        max: Some(1),
+                    };
+                    row.params = &row.params[..1];
+                    row.example = "tensor([1.0, 2.0]).map(lambda x: x + 1.0)";
+                } else {
+                    row.arity = Arity {
+                        min: 0,
+                        max: Some(0),
+                    };
+                    row.params = &[];
+                    if let KeywordPolicy::Only(allowed) = row.keywords {
+                        if allowed.first() == Some(&"start") {
+                            row.keywords = KeywordPolicy::Only(&allowed[1..]);
+                        }
+                    }
+                    row.example = match *method {
+                        "sum" => "tensor([1.0, 2.0]).sum()",
+                        "mean" => "tensor([1.0, 2.0]).mean()",
+                        "product" => "tensor([1.0, 2.0]).product()",
+                        "prod" => "tensor([1.0, 2.0]).prod()",
+                        "min" => "tensor([1.0, 2.0]).min()",
+                        "max" => "tensor([1.0, 2.0]).max()",
+                        "argmin" => "tensor([1.0, 2.0]).argmin()",
+                        "argmax" => "tensor([1.0, 2.0]).argmax()",
+                        "all" => "tensor([true, false]).all()",
+                        "any" => "tensor([true, false]).any()",
+                        _ => unreachable!("forwarding table contains only implemented reductions"),
+                    };
+                }
+                row
+            })
+            .collect()
+    });
+
+// Derived once from the sole schema table; hot native calls do not scan every
+// unrelated namespace/receiver signature or allocate qualified names.
+static SIGNATURE_INDEX: std::sync::LazyLock<
+    std::collections::HashMap<(&'static str, &'static str), &'static NativeSignature>,
+> = std::sync::LazyLock::new(|| {
+    let mut index = std::collections::HashMap::with_capacity(
+        NATIVE_SIGNATURES.len() + crate::calls::TENSOR_METHODS.len(),
+    );
+    for signature in all() {
+        assert!(
+            index
+                .insert((signature.module.label(), signature.name), signature)
+                .is_none(),
+            "duplicate native signature {}",
+            signature.qualified_name()
+        );
+    }
+    index
+});
+
+fn indexed_member(module: &str, name: &str) -> Option<&'static NativeSignature> {
+    SIGNATURE_INDEX.get(&(module, name)).copied()
 }
 
 /// Signatures in one namespace.
 pub fn members(module: NativeModule) -> impl Iterator<Item = &'static NativeSignature> {
-    NATIVE_SIGNATURES
-        .iter()
-        .filter(move |signature| signature.module == module)
+    all().filter(move |signature| signature.module == module)
+}
+
+/// Discover reflection groups from the one schema, including native receivers.
+pub fn modules() -> impl Iterator<Item = NativeModule> {
+    all()
+        .map(|row| row.module)
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+}
+
+pub fn ambient_namespace_names() -> &'static [&'static str] {
+    crate::prelude::NAMESPACES
 }
 
 /// The `math.` member with this name, if registered.
 pub fn math_member(name: &str) -> Option<&'static NativeSignature> {
-    members(NativeModule::Math).find(|signature| signature.name == name)
+    indexed_member("math", name)
 }
 
 /// The `lean.` adapter member with this name, if registered.
 pub fn lean_member(name: &str) -> Option<&'static NativeSignature> {
-    members(NativeModule::Lean).find(|signature| signature.name == name)
+    indexed_member("lean", name)
 }
 
 /// The `smt.` adapter member with this name, if registered.
 pub fn smt_member(name: &str) -> Option<&'static NativeSignature> {
-    members(NativeModule::Smt).find(|signature| signature.name == name)
+    indexed_member("smt", name)
 }
 /// The `cas.` adapter member with this name, if registered.
 pub fn cas_member(name: &str) -> Option<&'static NativeSignature> {
-    members(NativeModule::Cas).find(|signature| signature.name == name)
+    indexed_member("cas", name)
 }
 
 /// The `latex.` renderer member with this name, if registered.
 pub fn latex_member(name: &str) -> Option<&'static NativeSignature> {
-    members(NativeModule::Latex).find(|signature| signature.name == name)
+    indexed_member("latex", name)
 }
 
 /// The `python.` bridge member with this name, if registered.
 pub fn python_member(name: &str) -> Option<&'static NativeSignature> {
-    members(NativeModule::Python).find(|signature| signature.name == name)
+    indexed_member("python", name)
 }
 
 /// The free-builtin member with this name, if registered.
 pub fn builtin_member(name: &str) -> Option<&'static NativeSignature> {
-    members(NativeModule::Builtin).find(|signature| signature.name == name)
+    indexed_member("builtins", name)
+}
+
+/// Resolve a native namespace without allocating a qualified-name string.
+pub fn namespace_member(namespace: &str, name: &str) -> Option<&'static NativeSignature> {
+    indexed_member(namespace, name)
+        .or_else(|| indexed_member(namespace, "*"))
+        .filter(|row| {
+            !matches!(
+                row.module,
+                NativeModule::Builtin | NativeModule::Equation | NativeModule::Receiver(_)
+            )
+        })
+}
+
+/// Concrete implemented functions which may supplement an embedded source module.
+/// This is an export view of the registry, not a second dispatch/alias table.
+pub fn runtime_namespace_functions(
+    namespace: &str,
+) -> impl Iterator<Item = &'static NativeSignature> + '_ {
+    all().filter(move |row| {
+        row.module.label() == namespace
+            && !matches!(
+                row.module,
+                NativeModule::Builtin | NativeModule::Equation | NativeModule::Receiver(_)
+            )
+            && row.kind == MemberKind::Function
+            && row.availability == Availability::Runtime
+            && row.name != "*"
+    })
+}
+
+/// Receiver rows describe arguments after the implicit receiver.
+pub fn receiver_member(receiver: &str, name: &str) -> Option<&'static NativeSignature> {
+    indexed_member(receiver, name).filter(|row| matches!(row.module, NativeModule::Receiver(_)))
+}
+
+pub fn physics_member(kind: &str, name: &str) -> Option<&'static NativeSignature> {
+    let receiver = match kind {
+        "network" => "physics.network",
+        "field" => "physics.field",
+        "particles" => "physics.particles",
+        "group" => "physics.group",
+        _ => return None,
+    };
+    receiver_member(receiver, name)
+}
+
+/// Real ambient dispatch enumeration, including aliases, for reverse parity.
+pub fn runtime_builtin_names() -> &'static [&'static str] {
+    crate::prelude::BUILTINS
+}
+
+pub fn runtime_physics_method_names(kind: &str) -> impl Iterator<Item = &'static str> {
+    crate::physics::method_names(kind)
+}
+
+pub fn runtime_tensor_methods() -> &'static [(&'static str, &'static str)] {
+    crate::calls::TENSOR_METHODS
 }
 
 /// The equation-block operator with this name, if registered.
 pub fn equation_member(name: &str) -> Option<&'static NativeSignature> {
-    members(NativeModule::Equation).find(|signature| signature.name == name)
+    indexed_member("equation", name)
 }
 
 /// Nearest registered `math.` member within Levenshtein distance 2 (fix-it
@@ -5434,7 +6286,7 @@ pub fn suggest_math_member(name: &str) -> Option<&'static str> {
 
 /// Levenshtein distance, `None` when it exceeds `cap` (names are short; both
 /// inputs are truncated at 64 bytes so the loop is bounded).
-fn bounded_edit_distance(a: &str, b: &str, cap: usize) -> Option<usize> {
+pub(crate) fn bounded_edit_distance(a: &str, b: &str, cap: usize) -> Option<usize> {
     let a: Vec<char> = a.chars().take(64).collect();
     let b: Vec<char> = b.chars().take(64).collect();
     if a.len().abs_diff(b.len()) > cap {
@@ -5496,6 +6348,11 @@ pub fn runtime_math_dispatch_names() -> Vec<(&'static str, &'static str)> {
             .iter()
             .map(|(name, _)| (*name, "constant")),
     );
+    names.extend(
+        crate::prelude::MATH_KERNEL_NAMES
+            .iter()
+            .map(|name| (*name, "kernel")),
+    );
     names
 }
 
@@ -5513,28 +6370,7 @@ pub fn is_free_builtin_name(name: &str) -> bool {
 /// Whether static checking and ambient LSP completion both expose this
 /// registry-backed free builtin.
 pub fn is_statically_routed_builtin(name: &str) -> bool {
-    builtin_member(name).is_some_and(|row| {
-        matches!(row.family, "rational" | "sets_logic")
-            || matches!(
-                name,
-                "modint"
-                    | "Modular"
-                    | "Quantity"
-                    | "quantity"
-                    | "to_quantity"
-                    | "convert_unit"
-                    | "to_unit"
-                    | "dimension"
-                    | "dimension_check"
-                    | "simplify_unit"
-                    | "equivalent_unit"
-                    | "base_units"
-                    | "derived_units"
-                    | "unit_prefix"
-                    | "quantity_uncertainty"
-                    | "physical_constant"
-            )
-    })
+    builtin_member(name).is_some()
 }
 
 #[cfg(test)]
@@ -5735,7 +6571,6 @@ mod tests {
     #[test]
     fn equation_linalg_registry_is_complete() {
         let names: std::collections::BTreeSet<_> = all()
-            .iter()
             .filter(|signature| signature.family == "linalg")
             .map(|signature| signature.name)
             .collect();
@@ -5790,7 +6625,6 @@ mod tests {
     #[test]
     fn equation_geometry_topology_registry_is_complete() {
         let names = all()
-            .iter()
             .filter(|signature| matches!(signature.family, "geometry" | "manifolds" | "topology"))
             .map(|signature| signature.name)
             .collect::<std::collections::BTreeSet<_>>();
@@ -5840,7 +6674,6 @@ mod tests {
     #[test]
     fn equation_discrete_registry_is_complete() {
         let names = all()
-            .iter()
             .filter(|signature| signature.family == "discrete")
             .map(|signature| signature.name)
             .collect::<std::collections::BTreeSet<_>>();
@@ -5884,7 +6717,6 @@ mod tests {
     #[test]
     fn equation_category_type_registry_is_complete() {
         let names = all()
-            .iter()
             .filter(|signature| signature.family == "category_type")
             .map(|signature| signature.name)
             .collect::<std::collections::BTreeSet<_>>();
@@ -5920,7 +6752,6 @@ mod tests {
     #[test]
     fn equation_constraint_registry_is_complete() {
         let names = all()
-            .iter()
             .filter(|signature| signature.family == "constraints")
             .map(|signature| signature.name)
             .collect::<std::collections::BTreeSet<_>>();
@@ -5942,14 +6773,9 @@ mod tests {
     fn builtin_unit_registry_is_complete() {
         for name in [
             "Quantity",
-            "quantity",
-            "to_quantity",
-            "convert_unit",
-            "to_unit",
             "dimension",
             "dimension_check",
             "simplify_unit",
-            "equivalent_unit",
             "base_units",
             "derived_units",
             "unit_prefix",
@@ -5967,13 +6793,12 @@ mod tests {
         assert!(builtin_member("physical_constant")
             .unwrap()
             .doc
-            .contains("not exact, proved, or uncertainty-bearing"));
+            .contains("CODATA 2018"));
     }
 
     #[test]
     fn equation_sparse_linalg_registry_is_complete() {
         let names: std::collections::BTreeSet<_> = all()
-            .iter()
             .filter(|signature| signature.family == "sparse_linalg")
             .map(|signature| signature.name)
             .collect();
@@ -6097,7 +6922,6 @@ mod tests {
     #[test]
     fn equation_optimization_registry_is_complete() {
         let names: std::collections::BTreeSet<_> = all()
-            .iter()
             .filter(|signature| signature.family == "optimization")
             .map(|signature| signature.name)
             .collect();
@@ -6159,7 +6983,6 @@ mod tests {
     #[test]
     fn equation_number_theory_registry_is_complete() {
         let names = all()
-            .iter()
             .filter(|signature| signature.family == "number_theory")
             .map(|signature| signature.name)
             .collect::<std::collections::BTreeSet<_>>();
@@ -6177,7 +7000,6 @@ mod tests {
     #[test]
     fn equation_interpolation_registry_is_complete() {
         let names = all()
-            .iter()
             .filter(|signature| signature.family == "interpolation")
             .map(|signature| signature.name)
             .collect::<std::collections::BTreeSet<_>>();
@@ -6249,7 +7071,6 @@ mod tests {
     #[test]
     fn equation_rounding_registry_is_complete() {
         let names = all()
-            .iter()
             .filter(|signature| {
                 signature.module == NativeModule::Equation && signature.family == "rounding"
             })
@@ -6273,7 +7094,6 @@ mod tests {
     #[test]
     fn equation_statistics_registry_is_complete() {
         let names = all()
-            .iter()
             .filter(|signature| signature.family == "statistics")
             .map(|signature| signature.name)
             .collect::<std::collections::BTreeSet<_>>();
@@ -6287,7 +7107,6 @@ mod tests {
     #[test]
     fn equation_transform_registry_is_complete() {
         let names = all()
-            .iter()
             .filter(|signature| signature.family == "transforms")
             .map(|signature| signature.name)
             .collect::<std::collections::BTreeSet<_>>();
@@ -6345,7 +7164,6 @@ mod tests {
     #[test]
     fn equation_distribution_registry_is_complete() {
         let names = all()
-            .iter()
             .filter(|signature| signature.family == "distributions")
             .map(|signature| signature.name)
             .collect::<std::collections::BTreeSet<_>>();
@@ -6394,10 +7212,7 @@ mod tests {
                 "uniform_sample",
             ])
         );
-        for signature in all()
-            .iter()
-            .filter(|signature| signature.family == "distributions")
-        {
+        for signature in all().filter(|signature| signature.family == "distributions") {
             assert_eq!(signature.keywords, KeywordPolicy::Rejected);
             assert_eq!(signature.availability, Availability::EquationOnly);
             assert!(signature.effects.is_empty());

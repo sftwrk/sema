@@ -4,9 +4,9 @@
 //! This is NOT cargo-fuzz: it is a plain integration test that runs a fixed,
 //! reproducible corpus in normal CI time. Three generator families feed it:
 //!
-//!   1. byte-level mutations of real example sources harvested at test time
-//!      from `examples/**` (at most [`HARVEST_MAX`] files, stride-picked from
-//!      the sorted listing so the selection is content-independent);
+//!   1. byte-level mutations of manifest-admitted example/package sources
+//!      (at most [`HARVEST_MAX`] files, stride-picked from the sorted inventory
+//!      so the selection is content-independent);
 //!   2. a grammar-aware random program generator steering into the parser's
 //!      documented ceilings: nesting near the 256-frame recursion limit, long
 //!      tokens near the lexer's 4300-digit / 250k-token / 8 MiB ceilings,
@@ -27,10 +27,12 @@
 use std::collections::hash_map::DefaultHasher;
 use std::hash::Hasher;
 use std::panic::{self, AssertUnwindSafe};
-use std::path::PathBuf;
 use std::time::Instant;
 
 use sema_core::{lexer, parser};
+
+#[path = "common/examples_manifest.rs"]
+mod examples_manifest;
 
 /// Root seed for the whole gate. Documented so a failure is reproducible:
 /// "SEMA" in ASCII (0x53454D41) with a wave-1 revision tag.
@@ -286,23 +288,12 @@ fn assert_no_failures(lane: &str, failures: Vec<String>) {
 
 const HARVEST_MAX: usize = 10;
 
-/// Example trees concurrently owned by sibling wave-1 lanes; excluded so this
-/// gate stays deterministic while they edit (everything else is stable).
-const EXCLUDED_EXAMPLE_DIRS: &[&str] = &[
-    "langgraph-orchestrator-worker",
-    "quarks-workflow-engine",
-    "os-simulator-world-model",
-];
-
 fn harvest_examples() -> Vec<(String, String)> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples");
-    let mut files = Vec::new();
-    collect_sema_files(&root, &mut files);
+    let mut files = examples_manifest::sources();
     files.sort();
     assert!(
         files.len() >= HARVEST_MAX,
-        "expected a rich example corpus, found only {} files",
-        files.len()
+        "manifest corpus cannot supply the required fuzz harvest"
     );
     // Stride pick: content-independent, spans the whole sorted listing.
     (0..HARVEST_MAX)
@@ -313,23 +304,6 @@ fn harvest_examples() -> Vec<(String, String)> {
             (path.display().to_string(), text)
         })
         .collect()
-}
-
-fn collect_sema_files(dir: &PathBuf, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries {
-        let path = entry.expect("dir entry").path();
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if path.is_dir() {
-            if !EXCLUDED_EXAMPLE_DIRS.contains(&name) {
-                collect_sema_files(&path, out);
-            }
-        } else if name.ends_with(".sema") {
-            out.push(path);
-        }
-    }
 }
 
 // ---------------------------------------------------------------------------

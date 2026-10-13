@@ -10,6 +10,8 @@ declarative `loop … until` construct. It runs a pure `step` function over an
 immutable state until a `done` predicate holds or a `max_iters` bound is reached.
 The termination policy is data, not a tangle of `break`s.
 
+**Import fragment — included in the complete program below.**
+
 ```sema
 from std.agent_loop import loop_until
 ```
@@ -24,25 +26,35 @@ loop's *structure* is fixed and correct while its *policy* is a parameter.
 
 ## `loop_until`
 
-```sema
+**API signature — non-runnable reference text, not a function definition with a body.**
+
+```text
 def loop_until(init: any, max_iters: int, step: fn, done: fn) -> any !{}
 ```
 
 `init` is the starting state; `step: state -> state` advances it; `done: state ->
 bool` decides when to stop; `max_iters` caps the iterations. It returns the final
-state (whether it stopped because `done` held or the cap was hit):
+state (whether it stopped because `done` held or the cap was hit). It applies
+`step` before testing `done`; a nonpositive cap returns `init` without a step.
+This complete program replays a fixed observation score and checks both exits:
+
+**Complete executable program — `src/main.sema` and an empty `sema.toml`; replayed numeric observations need no model backend.**
 
 ```sema
 from std.agent_loop import loop_until
 from std.belief import prior
 
-# Gather evidence until we are confident, or after at most 8 rounds.
-final = loop_until(
-    prior(),
-    max_iters=8,
-    step=(b => b.bumped(next_observation())),
-    done=(b => b.confidence() > 0.9),
-)
+def main() -> float !{}:
+    # Replay a fixed soft-observation score; no sensor or model is hidden here.
+    final = loop_until(prior(), 8, b => b.bumped(0.95), b => b.confidence() > 0.8)
+    ensure abs(final.alpha - 5.75) < 1e-12
+    ensure abs(final.beta - 1.25) < 1e-12
+    ensure final.confidence() > 0.8
+    capped = loop_until(prior(), 2, b => b.bumped(0.95), b => b.confidence() > 0.8)
+    ensure capped.confidence() < 0.8
+    unchanged = loop_until(prior(), 0, b => b.bumped(0.95), b => true)
+    ensure unchanged.confidence() == 0.5
+    return final.confidence()
 ```
 
 ## Immutable state keeps it parallel-safe

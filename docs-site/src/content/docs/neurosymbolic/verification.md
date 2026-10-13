@@ -15,7 +15,9 @@ The old `testable` keyword (an opt-in *gate*) is **retired**. There is nothing t
 turn on. Instead you choose a grade, and you can override it per function or, rarely,
 opt a scratch function out explicitly:
 
-```sema
+**Non-runnable sketch.** Assurance/signature sketch, not runnable: Ledger and the function bodies are omitted; ellipses are not Sema syntax. No verification is achieved by this sketch.
+
+```text
 assure silver                      # module-level grade: bronze | silver | gold
 
 @assure(gold)                      # per-function override
@@ -67,10 +69,17 @@ inputs from the parameter types (`int`/`float`/`bool`/`str`/`list[int]`), calls 
 function many times, and reports any violated `ensure` **with the concrete
 counterexample**. Self-referential algebraic properties work naturally:
 
+**Complete executable project — [`neurosymbolic-verification-2`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+
 ```sema
-def add(a: int, b: int) -> int:
-    ensure add(a, b) == add(b, a)          # commutativity, fuzzed at silver
+def add(a: int, b: int) -> int !{}:
+    ensure result == b + a          # commutativity, fuzzed at silver
     return a + b
+
+def main() -> None !{observe.record}:
+    ensure add(2, 3) == 5
+    ensure add(-2, 3) == 1
+    print(add(2, 3))
 ```
 
 This works because contracts are enforced only at the *outermost* call: a function
@@ -107,7 +116,9 @@ Retiring the opt-in gate did not remove authored tests. `test` declares a named,
 deterministic verification entry point — the human-authored leg of the engine,
 alongside ghostwritten properties and trait laws:
 
-```sema
+**Non-runnable sketch.** Domain-test shape sketch, not runnable: bank_line, entry and reconcile are application fixtures/functions. Replace them with real ledger constructors and reconciliation code, not mocks.
+
+```text
 test "reconcile matches identical bank lines exactly":
     lines  = [bank_line("acme", 120_00), bank_line("acme", 120_00)]
     ledger = [entry("acme", 120_00)]
@@ -149,6 +160,8 @@ faking, by construction — this is the same ethos as the no-silent-no-op guard 
 [`sema check`](/start/toolchain/).
 
 ## Running it
+
+**Foreign/configuration example — not standalone Sema.** Shell command example, not standalone Sema; substitute project/run identifiers and satisfy the stated prerequisites before running.
 
 ```bash
 # module-level grade is honored; override with --grade

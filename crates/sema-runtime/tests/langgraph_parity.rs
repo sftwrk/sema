@@ -48,42 +48,24 @@ fn plan_sections(count: usize, forked: bool) -> Vec<String> {
 // --- project scaffolding -----------------------------------------------------
 
 fn project(scenario: &str) -> PathBuf {
-    let source = SOURCE.replace(
-        "SCENARIO = \"matrix00\"",
-        &format!("SCENARIO = \"{scenario}\""),
-    );
-    assert_eq!(
-        source.len(),
-        SOURCE.len(),
-        "scenario spellings keep spans stable"
-    );
     let root = common::fixture_root("langgraph-parity");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("src")).unwrap();
-    fs::write(root.join("src/main.sema"), source).unwrap();
+    fs::write(root.join("src/main.sema"), SOURCE).unwrap();
+    fs::write(root.join("scenario.txt"), scenario).unwrap();
+    fs::write(root.join("middle-section.txt"), "Methods").unwrap();
     fs::write(root.join("sema.toml"), CONFIG).unwrap();
     root
 }
 
 fn swap_scenario(root: &Path, from: &str, to: &str) {
-    let path = root.join("src/main.sema");
-    let text = fs::read_to_string(&path).unwrap();
-    let swapped = text.replace(
-        &format!("SCENARIO = \"{from}\""),
-        &format!("SCENARIO = \"{to}\""),
-    );
-    assert_ne!(swapped, text, "scenario `{from}` present");
-    assert_eq!(swapped.len(), text.len(), "spans stay stable");
-    fs::write(path, swapped).unwrap();
+    let path = root.join("scenario.txt");
+    assert_eq!(fs::read_to_string(&path).unwrap(), from);
+    fs::write(path, to).unwrap();
 }
 
 fn fork_plan(root: &Path) {
-    let path = root.join("src/main.sema");
-    let text = fs::read_to_string(&path).unwrap();
-    let forked = text.replace("\"Methods: \" + topic", "\"Results: \" + topic");
-    assert_ne!(forked, text, "plan edit applies");
-    assert_eq!(forked.len(), text.len(), "spans stay stable");
-    fs::write(path, forked).unwrap();
+    fs::write(root.join("middle-section.txt"), "Results").unwrap();
 }
 
 // --- oracle ------------------------------------------------------------------

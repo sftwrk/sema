@@ -1,0 +1,16 @@
+{
+  "title": "Runtime Systems",
+  "audience": "technical",
+  "chapters": {},
+  "bibliography": [
+    {
+      "title": "Runtime Baseline Notes",
+      "authors": [
+        "A. Example",
+        "B. Example"
+      ],
+      "year": 2025,
+      "uri": "https://example.org/fixtures/runtime-base"
+    }
+  ]
+}

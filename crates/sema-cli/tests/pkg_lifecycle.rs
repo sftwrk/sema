@@ -72,7 +72,7 @@ fn project_with_import(root: &Path, pkg: &str) {
     write(
         &root.join("src/main.sema"),
         format!(
-            "from {pkg}.greet import hello\ndef main() -> None !{{}}:\n    print(hello(\"Sema\"))\n"
+            "from {pkg}.greet import hello\ndef main() -> None !{{observe.record}}:\n    print(hello(\"Sema\"))\n"
         ),
     );
 }
@@ -343,7 +343,7 @@ fn cyclic_package_imports_added_via_cli_fail_deterministically_with_the_graph_pa
     );
     write(
         &proj.join("src/main.sema"),
-        "from cyca.a import a_score\ndef main() -> None !{}:\n    print(a_score())\n",
+        "from cyca.a import a_score\ndef main() -> None !{observe.record}:\n    print(a_score())\n",
     );
 
     let batch = sema_in(

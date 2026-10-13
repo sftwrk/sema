@@ -17,7 +17,14 @@ from a paper enters a Sema program shape-intact (quantifiers, big operators,
 gradients, `s.t.` constraints and all), with the efficient implementation (autodiff,
 numeric kernels, dense linear algebra) chosen under the hood.
 
-```sema
+Non-runnable notation sketch: `data`, `Route`, `load` and `certified` below
+stand for application-defined inputs, types and predicates. This sketch explains
+notation; it is not a copy-and-run numerical model. The programs in the following
+sections are complete, bounded examples.
+
+Non-runnable sketch/signature or expected output — not standalone Sema source.
+
+```text
 equation ridge_loss(w: Vec[f64], X: Matrix[f64], y: Vec[f64], lam: f64) -> f64:
     n := rows(X)
     L(w) := (1/n) * Σ_{i ∈ 0..n} (⟨X[i], w⟩ - y[i])^2 + lam * ‖w‖_2^2
@@ -102,6 +109,13 @@ notation-complete, honestly partial.
 vision, now real. Inside an `equation`, a **string literal is a symbol**, and
 arithmetic on a symbol builds a symbolic expression:
 
+Complete executable project (`equations-2`): save as `src/main.sema` in a
+normal Sema project and run project-mode check followed by strict run. The hard
+requirements below execute; numerical tolerances are example checks, not proof
+of scientific validity.
+
+Complete executable program — `equations-2`; [source and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 equation derivative() -> str:
     return diff("x"^2 + 3*"x", "x")            # -> "2*x + 3"
@@ -109,9 +123,24 @@ equation derivative() -> str:
 equation factored() -> str:
     return factor("x"^2 - 5*"x" + 6, "x")      # -> "(x - 2)*(x - 3)"
 
-equation solutions() -> list[str]:
-    return solve("x"^2 - 5*"x" + 6, "x")       # -> ["3", "2"]
+equation exact_roots() -> list[QQ]:
+    return solve("x"^2 - 5*"x" + 6, "x")       # exact numeric roots, not strings
+
+def solutions() -> Tensor !{}:
+    return tensor(exact_roots())
+
+def main() -> None !{observe.record}:
+    roots = solutions()
+    ensure shape(roots) == [2]
+    ensure roots[0] == 2.0 and roots[1] == 3.0
+    ensure derivative() == "2*x + 3"
+    print("quadratic roots=2,3; derivative=2*x+3")
 ```
+
+`solve` in this symbolic example produces a list of exact numeric roots in a
+deterministic order (ascending for these rational roots).
+`solutions()` explicitly converts that list to a floating Tensor; the annotation
+alone is not a cast, and the result is not a list of strings.
 
 Verbs: `sym(name)` (make a symbol), `simplify`, `expand`, `diff` (symbolic
 differentiation with product/chain/power rules and `sin`/`cos`/`exp`/`ln`/`sqrt`/
@@ -135,18 +164,32 @@ the remaining CAS surface, not yet available.
 
 `Tensor` is a first-class dense array with a shape (`[]` scalar, `[n]` vector,
 `[r, c]` matrix, higher-rank general) and an explicit dtype — `f64`, `bool`, or
-`complex`. The CPU backend is native; an accelerated
-backend (candle/wgpu — GPU when present) swaps in behind the same operations, so
-programs never change:
+`complex`. The current native tensor backend is CPU-only. Requests for
+unsupported devices fail with a typed error; model-adapter acceleration does
+not imply accelerated native tensor/equation support:
+
+Complete executable project (`equations-3`): save as `src/main.sema` in a
+normal Sema project and run project-mode check followed by strict run. The hard
+requirements below execute; numerical tolerances are example checks, not proof
+of scientific validity.
+
+Complete executable program — `equations-3`; [source and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
-a = tensor([[1.0, 2.0], [3.0, 4.0]])
-b = a + a                 # elementwise (NumPy/PyTorch-shaped)
-c = a * 2.0               # scalar broadcast
-d = matmul(a, a)          # matrix product, shape-checked
-e = a ** 2.0              # elementwise power
-z = zeros([2, 3]); i = eye(3); r = arange(10)
-v = embed("a sentence")   # string -> vector, one call
+def main() -> None !{observe.record}:
+    a = tensor([[1.0, 2.0], [3.0, 4.0]])
+    b = a + a                 # elementwise (NumPy/PyTorch-shaped)
+    c = a * 2.0               # scalar broadcast
+    d = matmul(a, a)          # matrix product, shape-checked
+    e = a ** 2.0              # elementwise power
+    z = zeros([2, 3])
+    i = eye(3)
+    r = arange(10)
+    ensure shape(z) == [2, 3]
+    ensure d[0][0] == 7.0 and d[1][1] == 22.0
+    ensure b[0][1] == 4.0
+    ensure e[1][1] == 16.0
+    print("tensor shape=[2,3]; matrix product diagonal=7,22")
 ```
 
 **Dimension safety.** Shape is enforced: elementwise ops require matching shapes
@@ -162,13 +205,28 @@ Five checked scalar domains are built in as constructors — no import. Each is 
 bounded slice: what is listed works; everything else fails typed instead of
 silently approximating.
 
+Complete executable project (`equations-4`): save as `src/main.sema` in a
+normal Sema project and run project-mode check followed by strict run. The hard
+requirements below execute; numerical tolerances are example checks, not proof
+of scientific validity.
+
+Complete executable program — `equations-4`; [source and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
-z = complex(3.0, 4.0)                 # abs(z) == 5.0, C99 branch cuts
-w = math.sqrt(complex(-4.0, 0.0))     # principal branch
-bounds = math.exp(interval(0.0, 1.0)) # certified enclosure of e^[0, 1]
-q = quaternion(1.0, 0.0, 0.0, 0.0)    # Hamilton algebra, rotate/slerp
-residue = modint(17, 5)               # canonical exact residue class
-amount = decimal("12.345", precision=4, rounding="half_up")
+import math
+
+def main() -> None !{observe.record}:
+    z = complex(3.0, 4.0)                 # abs(z) == 5.0, C99 branch cuts
+    w = math.sqrt(complex(-4.0, 0.0))     # principal branch
+    bounds = math.exp(interval(0.0, 1.0)) # certified enclosure of e^[0, 1]
+    q = quaternion(1.0, 0.0, 0.0, 0.0)    # Hamilton algebra, rotate/slerp
+    residue = modint(17, 5)               # canonical exact residue class
+    amount = decimal("12.345", precision=4, rounding="half_up")
+    ensure abs(z) == 5.0
+    ensure w.re == 0.0 and w.im == 2.0
+    ensure bounds.lo <= 1.0 and bounds.hi >= math.exp(1.0)
+    ensure residue.value == 2
+    print("complex, interval and modular boundaries checked")
 ```
 
 `complex` carries signed-zero branch cuts through principal
@@ -186,6 +244,13 @@ Equation kernels expose checked `det`/`solve`/`inv`/`qr`/`eigh` plus reduced
 tensors (real operands promote exactly), and `sparse(...)` validates COO
 triplets into canonical duplicate-free CSR:
 
+Complete executable project (`equations-5`): save as `src/main.sema` in a
+normal Sema project and run project-mode check followed by strict run. The hard
+requirements below execute; numerical tolerances are example checks, not proof
+of scientific validity.
+
+Complete executable program — `equations-5`; [source and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 def linalg_tour() -> any !{}:
     a = tensor([[complex(2.0, 1.0), complex(0.0, 0.0)], [complex(0.0, 0.0), complex(1.0, -1.0)]])
@@ -196,6 +261,13 @@ def linalg_tour() -> any !{}:
         applied := sparse.matmul(s, [1.0, 1.0])
         solved := sparse.solve(s, [2.0, 8.0])
     return (product, applied, solved)
+
+def main() -> None !{observe.record}:
+    values = linalg_tour()
+    ensure values[0][0].re == 2.0 and values[0][0].im == 1.0
+    ensure values[1][0] == 2.0 and values[1][1] == 4.0
+    ensure values[2][0] == 1.0 and values[2][1] == 2.0
+    print("complex matvec and bounded sparse solve checked")
 ```
 
 :::caution[Honesty bound]
@@ -214,9 +286,24 @@ complete scalar Normal family (`normal_pdf`/`logpdf`/`cdf`/`sf`/`logcdf`/
 `logsf`/`ppf`/`logppf` — direct stable tails, never `ln(cdf)`), and rank-1 full
 `convolution`/`cross_correlation`:
 
+Complete executable project (`equations-6`): save as `src/main.sema` in a
+normal Sema project and run project-mode check followed by strict run. The hard
+requirements below execute; numerical tolerances are example checks, not proof
+of scientific validity.
+
+Complete executable program — `equations-6`; [source and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 equation stats_tour() -> any:
     return (mean([1, 2, 3]), entropy([0.25, 0.75]), normal_cdf(0.0, 0.0, 1.0), convolution([1.0, 2.0, 3.0], [4.0, 5.0]))
+
+def main() -> None !{observe.record}:
+    values = stats_tour()
+    ensure values[0] == 2.0
+    ensure abs(values[1] - 0.5623351446188083) < 1e-12
+    ensure values[2] == 0.5
+    ensure values[3][0] == 4.0 and values[3][3] == 15.0
+    print("mean=2; normal_cdf=0.5; convolution endpoints=4,15")
 ```
 
 ## Number theory and interpolation
@@ -224,9 +311,22 @@ equation stats_tour() -> any:
 Exact bounded number theory, and Newton interpolation whose all-exact lane
 stays in `QQ` — exact rational results, not floats:
 
+Complete executable project (`equations-7`): save as `src/main.sema` in a
+normal Sema project and run project-mode check followed by strict run. The hard
+requirements below execute; numerical tolerances are example checks, not proof
+of scientific validity.
+
+Complete executable program — `equations-7`; [source and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 equation numbers_tour() -> any:
     return (prime_nth(25), prime_count(100), factorint(360), interpolate([0, 1, 2], [1, 3, 7], 1 / 2), polynomial_interpolate([0, 1, 2], [1, 3, 7]))
+
+def main() -> None !{observe.record}:
+    values = numbers_tour()
+    ensure values[0] == 97 and values[1] == 25
+    ensure values[3] * 4 == 7
+    print("prime_nth(25)=97; prime_count(100)=25; interpolation=7/4")
 ```
 
 `interpolate([0, 1, 2], [1, 3, 7], 1 / 2)` returns exactly `QQ(7, 4)`; any
@@ -265,12 +365,60 @@ The full arithmetic operator set (`+ - * / %` and `**` — exponentiation,
 right-associative, tighter than `*`) works over Int and Float, and elementwise on
 tensors; logarithms/roots/trig come from `math`.
 
+Complete executable project (`equations-8`): save as `src/main.sema` in a
+normal Sema project and run project-mode check followed by strict run. The hard
+requirements below execute; numerical tolerances are example checks, not proof
+of scientific validity.
+
+Complete executable program — `equations-8`; [source and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 import math
 
-x = math.sqrt(2.0)
-y = math.cos(a)            # applies elementwise to a whole tensor
+def main() -> None !{observe.record}:
+    a = tensor([0.0, math.pi])
+    x = math.sqrt(2.0)
+    y = math.cos(a)
+    ensure abs(x * x - 2.0) < 1e-12
+    ensure abs(y[0] - 1.0) < 1e-12 and abs(y[1] + 1.0) < 1e-12
+    print("sqrt and tensor cosine checked")
 ```
+
+## Native kernels
+
+An equation whose parameters are all `f64` or `Vec[f64]` is in the **f64 lane**: literals are
+the nearest double, `/` is IEEE division (±∞/NaN), and library calls propagate NaN/∞. When its
+body stays in the kernel fragment (locals, `+ - * / ^`, elementary functions, `atan2`, `hypot`,
+`min`/`max`, rounding, constant-index `y[3]`, calls to other f64-lane equations) Sema compiles it
+to native code with Cranelift — **bit-identical** to interpreting it. Calls from Sema and `ode`,
+`dae`, `orbit`, `Fix`, `nonlinear_program` callbacks use the kernel automatically (16–52× faster
+ODE solves measured). `math.kernel(eq)` demands a kernel and `sema check` reports a
+`KernelError` naming the offending construct. `diff(eq, "r")` returns the symbolic derivative as
+a new equation:
+
+Complete executable project (`equations-9`): save as `src/main.sema` in a
+normal Sema project and run project-mode check followed by strict run. The hard
+requirements below execute; numerical tolerances are example checks, not proof
+of scientific validity.
+
+Complete executable program — `equations-9`; [source and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
+```sema
+equation lj(r: f64, eps: f64, sigma: f64) -> f64:
+    sr6 := (sigma / r)^6
+    return 4.0 * eps * (sr6^2 - sr6)
+
+equation lj_force(r: f64, eps: f64, sigma: f64) -> f64:
+    du := diff(lj, "r")
+    return -du(r, eps, sigma)
+
+def main() -> None !{observe.record}:
+    ensure lj(1.0, 1.0, 1.0) == 0.0
+    ensure abs(lj_force(1.0, 1.0, 1.0) - 24.0) < 1e-12
+    print("Lennard-Jones potential=0; force=24 at unit distance")
+```
+
+`SEMA_KERNEL_BACKEND=interp` selects the IR interpreter explicitly (same results).
 
 ## Failure modes
 

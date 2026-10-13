@@ -51,7 +51,7 @@ Not expressible as a `law`, and deliberately NOT faked:
 # The identity function. Named at module level so `Functor.preserves_identity`
 # can refer to it: a law's free identifiers are quantified over `Self`, but a
 # name that resolves in the trait's declaring module keeps its own meaning.
-pub def identity(value) !{}:
+pub def identity[T](value: T) -> T !{}:
     return value
 
 pub trait Semigroup:

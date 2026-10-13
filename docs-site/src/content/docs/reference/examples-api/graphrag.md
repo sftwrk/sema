@@ -1,25 +1,28 @@
 ---
 title: "graphrag"
-description: "Graph-structured retrieval-augmented generation with semantic operations over a knowledge graph."
+description: "Deterministic retrieval parity. Explicit consumer/numerical evidence, not external production qualification."
 sidebar:
   order: 22
 ---
 
-> Graph-structured retrieval-augmented generation with semantic operations over a knowledge graph.
+> Deterministic retrieval parity. Explicit consumer/numerical evidence, not external production qualification.
 
-Run it from `sema/`:
+Classification: **example**. Required assurance: **silver**. These are requirements, not a claim of passing evidence.
 
-```bash
-sema check examples/graphrag
-SEMA_STRICT=1 sema run examples/graphrag
-sema assure examples/graphrag --grade silver
-```
+The [canonical release manifest](https://github.com/Xpitfire/sema/blob/main/scripts/examples-manifest.json) owns admitted source/data, profile environment, package bootstrap and behavioral validators. Portable consumer evidence does not certify real models, clinical decisions, hardware or qualified performance.
 
-## Source
+This project has no separate README; the profile prerequisites below and canonical manifest are authoritative.
 
-### `src/main.sema`
+## Profiles and prerequisites
 
-```sema
+- **deterministic-retrieval-parity**: lane `portable`, expected `success`; program arguments `[]`.
+  Explicit profile environment: `{"SEMA_PARITY":"1"}`.
+
+## Source preview
+
+Named real-context fragment: [`examples/graphrag/src/main.sema`](https://github.com/Xpitfire/sema/blob/main/examples/graphrag/src/main.sema), lines 1–80 of 92. This bounded preview is not a standalone runnable program. Run the admitted whole project; do not paste an excerpt as a demo.
+
+```text
 # GraphRAG backend in Sema — entry point. The implementation is split across
 # modules (types / embed / similarity / store / api) to demonstrate proper
 # folder + namespace modularity (§5.35). One-to-one with the Python reference
@@ -32,7 +35,9 @@ import io
 import http
 from graphrag.store import GraphRAG, build_index
 from graphrag.embed import embed
-from graphrag.api import handle, json_ints, json_floats, json_answer
+from graphrag.api import handle, json_answer
+
+from std.json import encode as encode_json
 
 # ---- host entry points (called in-process by the Python/TS bridge) ---------
 # The index is built once and cached in a module-level dict, so repeated host
@@ -58,7 +63,7 @@ def api_query(q: str) !{fs.read}:
     return json_answer(get_index().query(q, 3))
 
 def api_search(q: str) !{fs.read}:
-    return "{\"ids\": " + json_ints(get_index().full_text_search(q)) + "}"
+    return encode_json({"ids": get_index().full_text_search(q)})
 
 def main() !{fs.read, net.connect, net.listen, observe.record, clock.read, env.read, ui.render}:
     dim = 96
@@ -96,750 +101,68 @@ def main() !{fs.read, net.connect, net.listen, observe.record, clock.read, env.r
     # Machine-readable parity dump for cross-language checking (SEMA_PARITY=1).
     if env.var("SEMA_PARITY") == "1":
         probes = ["transformer self attention", "vector database cosine", "rust memory safety"]
-        pj = "{\"embeddings\": ["
-        i = 0
-        for p in probes:
-            if i > 0:
-                pj = pj + ", "
-            pj = pj + json_floats(embed(p, dim))
-            i = i + 1
-        pj = pj + "], \"queries\": ["
-        i = 0
-        for q in queries:
-            if i > 0:
-                pj = pj + ", "
-            pj = pj + json_ints(g.query(q, top_k).sources)
-            i = i + 1
-        pj = pj + "]}"
-        io.print("PARITY:" + pj + "\n")
-
-    # Serve the API when asked (SEMA_SERVE=1); the default demo run just exits.
-    # The port is configurable (SEMA_PORT) so an embedding host can pick a free
-    # one — this is what the Python/TS interop bridge uses (INTEROP.md).
-    if env.var("SEMA_SERVE") == "1":
-        p = env.var("SEMA_PORT")
-        port = 8080
-        if len(p) > 0:
-            port = int(p)
-        log.info("serving", url="http://127.0.0.1:" + str(port) + "  (/query?q=...  /search?q=...)")
-        http.serve(port, lambda req: handle(g, req))
+        parity = {
+            "embeddings": [embed(p, dim) for p in probes],
 ```
 
-### `src/api.sema`
-
-```sema
-# The HTTP API surface: JSON encoding + the request handler. Depends on the
-# store (for the GraphRAG type) and the shared Answer type (§5.35).
-
-from graphrag.types import Answer
-from graphrag.store import GraphRAG
-
-pub def json_ints(ids: list[int]) -> str !{}:
-    out = "["
-    i = 0
-    for x in ids:
-        if i > 0:
-            out = out + ", "
-        out = out + str(x)
-        i = i + 1
-    return out + "]"
-
-pub def json_floats(xs: list[f64]) -> str !{}:
-    out = "["
-    i = 0
-    for x in xs:
-        if i > 0:
-            out = out + ", "
-        out = out + str(x)
-        i = i + 1
-    return out + "]"
-
-pub def json_answer(a: Answer) -> str !{}:
-    txt = a.answer.replace("\"", "'")
-    return "{\"answer\": \"" + txt + "\", \"sources\": " + json_ints(a.sources) + "}"
-
-def qparam(query: str, key: str) !{}:
-    for p in query.split("&"):
-        kv = p.split("=")
-        if kv.first() == key:
-            if len(kv) > 1:
-                return kv[1]
-            return ""
-    return ""
-
-# GET /query?q=...  -> {answer, sources};  GET /search?q=... -> {query, ids}
-pub def handle(g: GraphRAG, req: dict) -> str !{}:
-    q = qparam(req.get("query"), "q")
-    if len(q) == 0:
-        return "{\"error\": \"missing q parameter\"}"
-    if req.get("path") == "/search":
-        return "{\"query\": \"" + q + "\", \"ids\": " + json_ints(g.full_text_search(q)) + "}"
-    return json_answer(g.query(q, 3))
-
-test "API encoding and query parsing are deterministic and fail closed without q":
-    ensure json_ints([3, 1, 4]) == "[3, 1, 4]"
-    ensure json_floats([1.5, 2.25]) == "[1.5, 2.25]"
-    ensure json_answer(Answer(answer="quoted \"text\"", sources=[2], scores=[0.5])) == "{\"answer\": \"quoted 'text'\", \"sources\": [2]}"
-    ensure qparam("a=1&q=graph&empty", "q") == "graph"
-    ensure qparam("a=1&empty", "q") == ""
-    empty = GraphRAG(chunks=[], adj=dict([]), proj=tensor([[1.0]]), dim=1, kdim=1)
-    ensure handle(empty, {"query": "", "path": "/query"}) == "{\"error\": \"missing q parameter\"}"
-    ensure handle(empty, {"query": "q=graph", "path": "/search"}) == "{\"query\": \"graph\", \"ids\": []}"
-```
-
-### `src/embed.sema`
-
-```sema
-# Feature-hashing embeddings + deterministic Johnson-Lindenstrauss projection.
-# Pure numeric code — imports the `math` library explicitly (§5.35).
-
-import math
-
-# ---- feature-hashing embedding (dim D) -----------------------------------
-
-pub def embed(text: str, dim: int) -> list[f64] !{}:
-    v = [0.0] * dim                    # native fill, not an append loop
-    for w in words(text):
-        b = hash_int(w) % dim
-        v[b] = v[b] + 1.0
-    return l2norm(v)
-
-# Normalize via native tensor ops: one dot for the norm, one scalar division
-# for the whole vector (no interpreted per-element loop).
-def l2norm(v: list[f64]) -> list[f64]:
-    t = tensor(v)
-    n = math.sqrt(dot(t, t))
-    if n == 0.0:
-        return v
-    return t / n
-
-# ---- deterministic Johnson-Lindenstrauss projection (D -> K) --------------
-
-def proj_entry(i: int, j: int, kdim: int):
-    h = hash_int("proj:" + str(i) + ":" + str(j))
-    u = (h % 1000003) / 1000003.0
-    return (u * 2.0 - 1.0) / math.sqrt(float(kdim))
-
-pub def build_proj(kdim: int, dim: int) -> list[list[f64]] !{}:
-    p = []
-    for i in range(kdim):
-        row = []
-        for j in range(dim):
-            row.append(proj_entry(i, j, kdim))
-        p.append(row)
-    return p
-
-# Interpreted reference projection (kept for benchmarking vs the native path).
-def project_loop(v: list[f64], proj: list[list[f64]], kdim: int, dim: int):
-    out = []
-    for i in range(kdim):
-        s = 0.0
-        row = proj[i]
-        for j in range(dim):
-            s = s + row[j] * v[j]
-        out.append(s)
-    return out
-
-# Native path: the whole K x D projection runs as one Rust-speed matmul on
-# tensors. Same arithmetic (i-outer/j-inner) as project_loop, so bit-identical.
-# `v` may be a list or a tensor; matmul coerces either.
-pub def project(v, proj_t, kdim: int, dim: int) -> Tensor !{}:
-    return matmul(proj_t, v)
-
-pub def round6(x: f64) -> f64 !{}:
-    return round(x * 1000000.0) / 1000000.0
-
-test "embedding normalization and projection agree across native and reference paths":
-    ensure l2norm([0.0, 0.0]) == [0.0, 0.0]
-    normalized = l2norm([3.0, 4.0])
-    ensure abs(normalized[0] - 0.6) < 0.000000001
-    ensure abs(normalized[1] - 0.8) < 0.000000001
-    embedded = embed("alpha alpha beta", 8)
-    ensure len(embedded) == 8
-    ensure abs(dot(embedded, embedded) - 1.0) < 0.000000001
-    projection = build_proj(2, 3)
-    reference = project_loop([1.0, 2.0, 3.0], projection, 2, 3)
-    native = project([1.0, 2.0, 3.0], tensor(projection), 2, 3)
-    ensure len(projection) == 2 and len(projection[0]) == 3
-    ensure shape(native) == [2]
-    ensure abs(native[0] - reference[0]) < 0.000000001
-    ensure abs(native[1] - reference[1]) < 0.000000001
-    ensure round6(1.23456789) == 1.234568
-```
-
-### `src/similarity.sema`
-
-```sema
-# Similarity + ranking helpers.
-
-import math
-from graphrag.types import Scored
-
-pub def cosine(a: list[f64], b: list[f64]) -> f64 !{}:
-    na = math.sqrt(dot(a, a))
-    nb = math.sqrt(dot(b, b))
-    if na == 0.0 or nb == 0.0:
-        return 0.0
-    return dot(a, b) / (na * nb)
-
-# Descending by score, ties broken by ascending id — the stdlib sort provides
-# exactly this total order (a Scored has .score and .id), so we use it directly
-# instead of hand-rolling a comparator loop.
-pub def rank(items: list[Scored]) -> list[Scored] !{}:
-    return sort_by_score_desc(items)
-
-pub def take(items: list[Scored], n: int) -> list[Scored] !{}:
-    out = []
-    mut i = 0
-    for it in items:
-        if i < n:
-            out.append(it)
-        i = i + 1
-    return out
-
-test "cosine ranking has deterministic zero and tie behavior":
-    ensure cosine([1.0, 0.0], [1.0, 0.0]) == 1.0
-    ensure cosine([1.0, 0.0], [0.0, 1.0]) == 0.0
-    ensure cosine([0.0, 0.0], [1.0, 0.0]) == 0.0
-    ranked = rank([Scored(id=3, score=0.5), Scored(id=2, score=0.9), Scored(id=1, score=0.9)])
-    ensure [item.id for item in ranked] == [1, 2, 3]
-    ensure [item.id for item in take(ranked, 2)] == [1, 2]
-    ensure take(ranked, 0) == []
-```
-
-### `src/store.sema`
-
-```sema
-# The vector store + kNN similarity graph + retrieval — the GraphRAG core.
-# Imports its data types and the embed/similarity libraries (§5.35).
-
-from graphrag.types import Chunk, Scored, Answer
-from graphrag.embed import embed, project, build_proj, round6
-from graphrag.similarity import cosine, rank, take
-
-pub struct GraphRAG:
-    chunks: list[Chunk]
-    adj: dict                 # str(id) -> list[int]  (kNN neighbours)
-    proj: Tensor              # projection matrix, K rows x D cols
-    dim: int
-    kdim: int
-
-    # Coarse-to-fine vector search: rank all by projected cosine (cheap), then
-    # re-rank the shortlist by full-dimensional cosine (accurate).
-    def search(self, qv: list[f64], qp: list[f64], top_k: int) -> list[Scored] !{}:
-        mut coarse = []
-        for c in self.chunks:
-            coarse.append(Scored(id=c.id, score=cosine(qp, c.pvec)))
-        coarse = rank(coarse)
-        m = top_k * 3
-        mut fine = []
-        mut i = 0
-        for s in coarse:
-            if i < m:
-                fine.append(Scored(id=s.id, score=cosine(qv, self.chunks[s.id].vec)))
-            i = i + 1
-        fine = rank(fine)
-        return take(fine, top_k)
-
-    # Graph-expanded retrieval: seed via vector search, pull in 1-hop graph
-    # neighbours, then re-rank the union by full cosine to the query.
-    def query(self, question: str, top_k: int) -> Answer !{}:
-        qv = embed(question, self.dim)
-        qp = project(qv, self.proj, self.kdim, self.dim)
-        seeds = self.search(qv, qp, top_k)
-        seen = dict([])
-        cand = []
-        for s in seeds:
-            add_unique(seen, cand, s.id)
-            for nb in self.adj.get(str(s.id)):
-                add_unique(seen, cand, nb)
-        scored = []
-        for cid in cand:
-            scored.append(Scored(id=cid, score=cosine(qv, self.chunks[cid].vec)))
-        ranked = rank(scored)
-        top = take(ranked, top_k)
-        sources = []
-        scores = []
-        for s in top:
-            sources.append(s.id)
-            scores.append(round6(s.score))
-        return Answer(answer=self.chunks[top.first().id].text, sources=sources, scores=scores)
-
-    # Literal (lexical) full-text search, ascending id.
-    def full_text_search(self, term: str) -> list[int] !{}:
-        t = term.lower()
-        hits = []
-        for c in self.chunks:
-            if c.text.lower().contains(t):
-                hits.append(c.id)
-        return hits
-
-def add_unique(seen: dict, out: list[int], id: int):
-    k = str(id)
-    if not seen.has(k):
-        seen.set(k, true)
-        out.append(id)
-
-# Build the whole index: embed + project every chunk, then a kNN graph over the
-# full-dimensional cosine similarity.
-pub def build_index(lines: list[str], dim: int, kdim: int, kn: int) -> GraphRAG !{}:
-    proj = tensor(build_proj(kdim, dim))   # K x D projection matrix as a tensor
-    chunks = []
-    mut cid = 0
-    for line in lines:
-        vec = embed(line, dim)
-        pvec = project(vec, proj, kdim, dim)
-        chunks.append(Chunk(id=cid, text=line, vec=vec, pvec=pvec))
-        cid = cid + 1
-    adj = dict([])
-    for c in chunks:
-        scored = []
-        for other in chunks:
-            if other.id != c.id:
-                scored.append(Scored(id=other.id, score=cosine(c.vec, other.vec)))
-        ranked = rank(scored)
-        neigh = []
-        mut i = 0
-        for s in ranked:
-            if i < kn:
-                neigh.append(s.id)
-            i = i + 1
-        adj.set(str(c.id), neigh)
-    return GraphRAG(chunks=chunks, adj=adj, proj=proj, dim=dim, kdim=kdim)
-
-test "index construction, graph uniqueness, retrieval, and lexical search are bounded":
-    lines = ["graph retrieval uses neighbors", "rust provides memory safety", "cosine ranks normalized vectors"]
-    graph = build_index(lines, 16, 4, 1)
-    ensure len(graph.chunks) == 3
-    ensure len(graph.adj.get("0")) == 1
-    seen = dict([])
-    ids: list[int] = []
-    add_unique(seen, ids, 2)
-    add_unique(seen, ids, 2)
-    add_unique(seen, ids, 1)
-    ensure ids == [2, 1]
-    ensure graph.full_text_search("MEMORY") == [1]
-    ensure graph.full_text_search("missing") == []
-    answer = graph.query("graph retrieval", 2)
-    ensure len(answer.sources) == 2
-    ensure len(answer.scores) == 2
-    ensure answer.answer in lines
-```
-
-### `src/types.sema`
-
-```sema
-# Shared data types for the GraphRAG backend. Imported by the other modules —
-# a single source of truth for the record shapes (demonstrates cross-module
-# struct sharing, §5.35 modularity).
-
-pub struct Chunk:
-    id: int
-    text: str
-    vec: list[f64]      # full embedding, dim D
-    pvec: list[f64]     # projected embedding, dim K
-
-pub struct Scored:
-    id: int
-    score: f64
-
-pub struct Answer:
-    answer: str
-    sources: list[int]
-    scores: list[f64]
-```
-
-## Reflected API
-
-# `api`
-
-# `def json_ints`
-
-```sema
-def json_ints(ids: list[int]) -> str !{}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `ids` | `list[int]` |
-
-**Returns** `str`
-
-**Effects** `!{}`
-
-# `def json_floats`
-
-```sema
-def json_floats(xs: list[f64]) -> str !{}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `xs` | `list[f64]` |
-
-**Returns** `str`
-
-**Effects** `!{}`
-
-# `def json_answer`
-
-```sema
-def json_answer(a: Answer) -> str !{}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `a` | `Answer` |
-
-**Returns** `str`
-
-**Effects** `!{}`
-
-# `def qparam`
-
-```sema
-def qparam(query: str, key: str) !{}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `query` | `str` |
-| `key` | `str` |
-
-**Effects** `!{}`
-
-# `def handle`
-
-```sema
-def handle(g: GraphRAG, req: dict) -> str !{}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `g` | `GraphRAG` |
-| `req` | `dict` |
-
-**Returns** `str`
-
-**Effects** `!{}`
-
-
-
-# `embed`
-
-# `def embed`
-
-```sema
-def embed(text: str, dim: int) -> list[f64] !{}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `text` | `str` |
-| `dim` | `int` |
-
-**Returns** `list[f64]`
-
-**Effects** `!{}`
-
-# `def l2norm`
-
-```sema
-def l2norm(v: list[f64]) -> list[f64]
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `v` | `list[f64]` |
-
-**Returns** `list[f64]`
-
-# `def proj_entry`
-
-```sema
-def proj_entry(i: int, j: int, kdim: int)
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `i` | `int` |
-| `j` | `int` |
-| `kdim` | `int` |
-
-# `def build_proj`
-
-```sema
-def build_proj(kdim: int, dim: int) -> list[list[f64]] !{}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `kdim` | `int` |
-| `dim` | `int` |
-
-**Returns** `list[list[f64]]`
-
-**Effects** `!{}`
-
-# `def project_loop`
-
-```sema
-def project_loop(v: list[f64], proj: list[list[f64]], kdim: int, dim: int)
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `v` | `list[f64]` |
-| `proj` | `list[list[f64]]` |
-| `kdim` | `int` |
-| `dim` | `int` |
-
-# `def project`
-
-```sema
-def project(v, proj_t, kdim: int, dim: int) -> Tensor !{}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `v` | `any` |
-| `proj_t` | `any` |
-| `kdim` | `int` |
-| `dim` | `int` |
-
-**Returns** `Tensor`
-
-**Effects** `!{}`
-
-# `def round6`
-
-```sema
-def round6(x: f64) -> f64 !{}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `x` | `f64` |
-
-**Returns** `f64`
-
-**Effects** `!{}`
-
-
-
-# `main`
-
-# `def load_corpus`
-
-```sema
-def load_corpus() !{fs.read}
-```
-
-**Effects** `!{fs.read}`
-
-# `def get_index`
-
-```sema
-def get_index() !{fs.read}
-```
-
-**Effects** `!{fs.read}`
-
-# `def api_query`
-
-```sema
-def api_query(q: str) !{fs.read}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `q` | `str` |
-
-**Effects** `!{fs.read}`
-
-# `def api_search`
-
-```sema
-def api_search(q: str) !{fs.read}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `q` | `str` |
-
-**Effects** `!{fs.read}`
-
-# `def main`
-
-```sema
-def main() !{fs.read, net.connect, net.listen, observe.record, clock.read, env.read, ui.render}
-```
-
-**Effects** `!{fs.read, net.connect, net.listen, observe.record, clock.read, env.read, ui.render}`
-
-
-
-# `similarity`
-
-# `def cosine`
-
-```sema
-def cosine(a: list[f64], b: list[f64]) -> f64 !{}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `a` | `list[f64]` |
-| `b` | `list[f64]` |
-
-**Returns** `f64`
-
-**Effects** `!{}`
-
-# `def rank`
-
-```sema
-def rank(items: list[Scored]) -> list[Scored] !{}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `items` | `list[Scored]` |
-
-**Returns** `list[Scored]`
-
-**Effects** `!{}`
-
-# `def take`
-
-```sema
-def take(items: list[Scored], n: int) -> list[Scored] !{}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `items` | `list[Scored]` |
-| `n` | `int` |
-
-**Returns** `list[Scored]`
-
-**Effects** `!{}`
-
-
-
-# `store`
-
-# `struct GraphRAG`
-
-**Fields**
-
-| field | type | descriptor |
-|---|---|---|
-| `chunks` | `list[Chunk]` |  |
-| `adj` | `dict` |  |
-| `proj` | `Tensor` |  |
-| `dim` | `int` |  |
-| `kdim` | `int` |  |
-
-# `def add_unique`
-
-```sema
-def add_unique(seen: dict, out: list[int], id: int)
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `seen` | `dict` |
-| `out` | `list[int]` |
-| `id` | `int` |
-
-# `def build_index`
-
-```sema
-def build_index(lines: list[str], dim: int, kdim: int, kn: int) -> GraphRAG !{}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `lines` | `list[str]` |
-| `dim` | `int` |
-| `kdim` | `int` |
-| `kn` | `int` |
-
-**Returns** `GraphRAG`
-
-**Effects** `!{}`
-
-
-
-# `types`
-
-# `struct Chunk`
-
-**Fields**
-
-| field | type | descriptor |
-|---|---|---|
-| `id` | `int` |  |
-| `text` | `str` |  |
-| `vec` | `list[f64]` |  |
-| `pvec` | `list[f64]` |  |
-
-# `struct Scored`
-
-**Fields**
-
-| field | type | descriptor |
-|---|---|---|
-| `id` | `int` |  |
-| `score` | `f64` |  |
-
-# `struct Answer`
-
-**Fields**
-
-| field | type | descriptor |
-|---|---|---|
-| `answer` | `str` |  |
-| `sources` | `list[int]` |  |
-| `scores` | `list[f64]` |  |
-
-
+The complete [source tree](https://github.com/Xpitfire/sema/tree/main/examples/graphrag) contains 6 admitted source files and 1 admitted data files. No source or data is silently treated as optional.
+
+## Reflected module inventory
+
+Generation reflects every admitted project with the current compiler and fails if reflection fails. The gallery is deliberately bounded; read complete declarations in the linked source, and native signatures in the shared [native API](/reference/native-api/native-builtins/).
+
+- `api`
+- `embed`
+- `main`
+- `native-agent`
+- `native-binary`
+- `native-clock`
+- `native-code`
+- `native-config`
+- `native-crypto`
+- `native-csv`
+- `native-db`
+- `native-env`
+- `native-event`
+- `native-fs`
+- `native-http`
+- `native-io`
+- `native-json`
+- `native-log`
+- `native-mcp`
+- `native-memory`
+- `native-net`
+- `native-observe`
+- `native-package`
+- `native-path`
+- `native-physics`
+- `native-proc`
+- `native-protocol`
+- `native-receiver-bytes`
+- `native-receiver-code`
+- `native-receiver-dict`
+- `native-receiver-list`
+- `native-receiver-model`
+- `native-receiver-physics-field`
+- `native-receiver-physics-group`
+- `native-receiver-physics-network`
+- `native-receiver-physics-particles`
+- `native-receiver-quantity`
+- `native-receiver-signal`
+- `native-receiver-str`
+- `native-receiver-structtype`
+- `native-receiver-task`
+- `native-receiver-tensor`
+- `native-semantic`
+- `native-simulation`
+- `native-skills`
+- `native-sql`
+- `native-stream`
+- `native-toml`
+- `native-tools`
+- `native-truth`
+- `native-ui`
+- `native-yaml`
+- `similarity`
+- `store`
+- `types`

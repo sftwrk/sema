@@ -1,0 +1,17 @@
+from sema_sdk.ai import complete, embed_text, transcribe_streaming, chat_mm
+from sdk_multimodal.main import main
+from sdk_multimodal.lane_real_providers import real_caption, real_transcribe, real_embed
+
+pub def text_embedding(packet: any) -> dict[str, any] !{model.invoke, model.load("library/models/**"), model.embed, proc.run, fs.read, ffi.call}:
+    first = embed_text("A cat sits on a mat.")
+    second = embed_text("The reactor temperature rose sharply.")
+    completion = complete("Explain in one sentence why a bounded queue needs backpressure.", 64)
+    return {"first": first, "second": second, "completion": completion}
+
+pub def real_media(packet: any) -> dict[str, any] !{model.invoke, model.load("library/models/**"), proc.run, fs.read, fs.write, ffi.call}:
+    return main()
+
+pub def composed_media(packet: dict[str, any]) -> dict[str, any] !{model.invoke, model.load("library/models/**"), proc.run, fs.read, ffi.call}:
+    if packet["kind"] == "audio":
+        return {"output": transcribe_streaming(packet["path"])}
+    return {"output": chat_mm([message("user", [image(packet["path"])])])}

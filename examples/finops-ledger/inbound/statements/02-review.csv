@@ -1,0 +1,4 @@
+id,account_id,currency,minor_units,posted_epoch_s,raw
+bank-risk,acct-review,USD,50000,1700000002,ACH CREDIT REVIEW REF R1
+bank-foreign,acct-review,USD,999,1700000003,FOREIGN ONLY
+bank-unmatched,acct-review,USD,42,1700000004,UNMATCHED SYNTHETIC

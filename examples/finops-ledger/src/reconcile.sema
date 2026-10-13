@@ -5,18 +5,11 @@ from finops_ledger.policies import LedgerOps
 
 assure gold
 
-worker ReconcileWorkers:
-    lane best_effort
-    workers auto
-    batch min=32, max=512
-    merge ordered
-    on_error fail_fast
-
 pub def exact_amount_match(bank: BankLine, entry: LedgerEntry) -> bool !{}:
     return same_currency(bank.amount, entry.amount) and amount_delta_abs(bank.amount, entry.amount) == 0
 
 def first_exact_match(bank: BankLine, ledger: list[LedgerEntry]):
-    return parallel ledger find entry => exact_amount_match(bank, entry) by ReconcileWorkers ordered
+    return parallel ledger find entry => exact_amount_match(bank, entry) ordered
 
 def memo_similarity(bank: BankLine, entry: LedgerEntry) !{model.embed}:
     # Calibrated similarity is useful for noisy bank descriptors but it remains
@@ -50,7 +43,9 @@ pub def propose_candidates(bank: BankLine, ledger: list[LedgerEntry]) -> list[Ma
                 evidence=[EvidenceRef(uri=bank.source_file, sha256=file_sha256(bank.source_file), classification="bank-line")],
             ) |> ReconciliationMetrics.candidate(bank_line_id=bank.id)
             candidates.append(candidate)
-    return sort_by_score_desc(candidates)
+    # Native scalar-key sorting is stable: establish the ID tie-break first.
+    by_id = sorted(candidates, key=lambda candidate: candidate.ledger_entry_id)
+    return sorted(by_id, key=lambda candidate: candidate.score, reverse=true)
 
 pub def decide_match(bank: BankLine, ledger: list[LedgerEntry]) -> ReconciliationDecision !{fs.read, model.embed, observe.record}:
     candidates = propose_candidates(bank, ledger)
@@ -87,11 +82,11 @@ pub def decide_match(bank: BankLine, ledger: list[LedgerEntry]) -> Reconciliatio
 
 @LedgerOps
 pub def reconcile_statement(lines: list[BankLine], ledger: list[LedgerEntry]) -> list[ReconciliationDecision] !{fs.read, model.embed, observe.record}:
-    return parallel lines map line => decide_match(line, ledger) by ReconcileWorkers
+    return parallel lines map line => decide_match(line, ledger) on_error fail_fast
 
 monitor reconciliation_drift on decide_match:
-    capture bank.raw_description.embedding, result.state, result.risk_tier
-    baseline "calsets/reconciliation-decisions@v3"
+    # Categorical states have no numeric scalar score; retain each category.
+    capture bank.raw_description.embedding, result.state == MatchState.unmatched, result.state == MatchState.candidate, result.state == MatchState.reconciled, result.state == MatchState.disputed, result.state == MatchState.escalated, result.risk_tier == RiskTier.low, result.risk_tier == RiskTier.medium, result.risk_tier == RiskTier.high, result.risk_tier == RiskTier.severe
     test conformal_martingale(alpha=0.01)
     on drifted: alert("reconciliation decisions left calibration distribution")
     on undecided: log.debug("reconciliation monitor undecided")

@@ -37,6 +37,11 @@ use crate::errors::ExecResult;
 use crate::interp::{Ctx, Interp};
 use crate::value::{DecoratedVal, Value};
 
+/// Built-in decorators read by their own handlers (`@inject`, `@provides`,
+/// `@assure`): their arguments are symbolic (`@assure(gold)`), never evaluated as
+/// expressions, so neither the decorator chain nor `sema check` resolves them.
+pub(crate) const SYMBOLIC_DECORATORS: [&str; 3] = ["inject", "provides", "assure"];
+
 impl Interp {
     /// Wrap a callable `base` in a decorator chain for every `@name`/`@name(args)`
     /// decorator that resolves (in `ctx`) to a *function*. Native aspects are
@@ -52,7 +57,7 @@ impl Interp {
     ) -> ExecResult<Value> {
         for dec in decorators.iter().rev() {
             let dname = dec.name.last().cloned().unwrap_or_default();
-            if dec.name.len() == 1 && matches!(dname.as_str(), "inject" | "provides" | "assure") {
+            if dec.name.len() == 1 && SYMBOLIC_DECORATORS.contains(&dname.as_str()) {
                 continue;
             }
             let Some(mut decorator) = dec.name.first().and_then(|name| ctx.env.get(name)) else {

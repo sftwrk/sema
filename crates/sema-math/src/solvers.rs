@@ -257,6 +257,10 @@ impl EvalCtx {
                 }
             },
         };
+        let native = match &fref {
+            FnRef::User(f) => self.native_callback(f)?,
+            FnRef::Builtin(_) => None,
+        };
         let mut x = self.eval(&args[1])?;
         let tol = 1e-12;
         let max = 10_000u32;
@@ -264,7 +268,7 @@ impl EvalCtx {
         let mut iters = 0u32;
         while iters < max {
             iters += 1;
-            let next = self.apply_ref(&fref, x.clone())?;
+            let next = self.apply_ref(&fref, native.as_ref(), x.clone())?;
             if !math_value_is_finite(&next) {
                 return Err(MathError::DomainError {
                     msg: "fixed-point iteration produced a non-finite value".into(),
@@ -282,9 +286,14 @@ impl EvalCtx {
         Ok(approx(x, residual, false, "fixed-point", iters))
     }
 
-    fn apply_ref(&mut self, fref: &FnRef, x: MathValue) -> R<MathValue> {
+    fn apply_ref(
+        &mut self,
+        fref: &FnRef,
+        native: Option<&crate::native::NativeFn>,
+        x: MathValue,
+    ) -> R<MathValue> {
         match fref {
-            FnRef::User(f) => self.apply(f, vec![x]),
+            FnRef::User(f) => self.apply_callback(f, native, vec![x]),
             FnRef::Builtin(name) => {
                 let v = x.as_f64().ok_or(MathError::ShapeError {
                     expected: "scalar".into(),

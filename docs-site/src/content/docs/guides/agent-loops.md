@@ -36,11 +36,21 @@ agentic loop. The body runs, **then** the condition is checked — it is a
 do-until, so it always runs at least once — and `max_iters N` caps the iteration
 count:
 
+**Complete executable project — [`guides-agent-loops-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+
 ```sema
-loop until decision.confidence >= 0.9 max_iters 8:
-    analysis  = breakdown(query, state)
-    state.facts += fact_extract(search(query_gen(analysis)))
-    decision   = decide(query, state)
+from std.belief import Belief
+
+def main() -> None !{observe.record}:
+    decisions = [0.7, 0.85, 0.95]
+    mut belief = Belief(alpha=1.0, beta=1.0, history=[0.5])
+    mut iters = 0
+    loop until belief.confidence() >= 0.7 max_iters len(decisions):
+        belief.update(decisions[iters])
+        iters += 1
+    ensure iters == 3
+    ensure belief.confidence() >= 0.7
+    print(iters)
 ```
 
 `break` and `continue` work inside. Omit `max_iters` and the loop runs until the
@@ -57,15 +67,20 @@ The `research-agent` example drives its loop from a **belief** — a Beta-Bernou
 posterior that updates as evidence arrives — and stops once confidence crosses a
 threshold, bounded by the evidence available:
 
+**Complete executable project — [`guides-agent-loops-2`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+
 ```sema
 from std.belief import Belief
-
-decisions = [0.7, 0.85, 0.95]
-mut belief = Belief(alpha=1.0, beta=1.0, history=[0.5])
-mut iters = 0
-loop until belief.confidence() >= 0.7 max_iters len(decisions):
-    belief.update(decisions[iters])
-    iters = iters + 1
+def main() -> None !{observe.record}:
+    decisions = [0.7, 0.85, 0.95]
+    mut belief = Belief(alpha=1.0, beta=1.0, history=[0.5])
+    mut iters = 0
+    loop until belief.confidence() >= 0.7 max_iters len(decisions):
+        belief.update(decisions[iters])
+        iters = iters + 1
+    ensure iters == 3
+    ensure belief.confidence() >= 0.7
+    print(iters)
 ```
 
 ### The functional form
@@ -74,10 +89,24 @@ When you want the loop to *return a value* and keep the state immutable, use the
 combinator [`std.agent_loop.loop_until`](/stdlib/agent_loop/). It runs a pure
 `step: state -> state` until `done(state)` or `max_iters`:
 
+**Complete executable project — [`guides-agent-loops-3`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+
 ```sema
 from std.agent_loop import loop_until
 
-final = loop_until(init_state, 8, s => advance(s), s => s.confidence >= 0.9)
+struct ResearchState:
+    confidence: f64
+    iterations: int
+
+def advance(s: ResearchState) -> ResearchState !{}:
+    return ResearchState(confidence=min(1.0, s.confidence + 0.25), iterations=s.iterations + 1)
+
+def main() -> None !{observe.record}:
+    init_state = ResearchState(confidence=0.0, iterations=0)
+    final = loop_until(init_state, 8, s => advance(s), s => s.confidence >= 0.9)
+    ensure final.iterations == 4
+    ensure final.confidence == 1.0
+    print(final.iterations)
 ```
 
 `step`/`done` are pure lambdas over an immutable state (Sema forbids a lambda
@@ -93,27 +122,43 @@ threading `(result, usage)` tuples through every call.
 `u` — `u.total_calls`, `u.prompt_tokens`, `u.completion_tokens`,
 `u.total_tokens`, and `u.cost`:
 
-```sema
-mut calls = 0
-mut cost = 0.0
-with meter as u:
-    _synthesis = generate("Summarize renewable energy findings", 64)
-    calls = u.total_calls
-    cost = u.cost
-```
-
-`with budget(tokens=N, calls=M) as b:` is a meter with a hard cap — a model call
-that would push spend past the cap raises `BudgetExceeded` instead of silently
-overspending:
+**Complete executable project — [`guides-agent-loops-4`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
 
 ```sema
-with budget(calls=200, tokens=1_000_000) as b:
-    research = deep_search(query)          # BudgetExceeded if it overspends
+def main() -> None !{model.invoke, observe.record}:
+    mut calls = 0
+    mut cost = 0.0
+    with meter as u:
+        _synthesis = generate("Summarize renewable energy findings", 64)
+        calls = u.total_calls
+        cost = u.cost
+    ensure calls == 1
+    ensure cost >= 0.0
+    print(calls)
 ```
 
-Meters and budgets **nest**; each call attributes to all enclosing frames. Wrap
-the whole agent loop in a `budget` and each iteration in a `meter` and you get a
-hard ceiling plus per-step accounting for free.
+`with budget(model_calls=M, tokens=N) as b:` is a meter with a hard cap — a model
+call that would push spend past the cap raises `BudgetExceeded{dimension, limit,
+spent}` *before* the call is made, instead of silently overspending. The keys
+are the one [budget vocabulary](/governance/budget/#one-budget-vocabulary)
+(`model_calls`, `tokens`, `agent_calls`, `spawn_depth`, `time=90s`); an absent
+key is uncapped:
+
+**Complete executable project — [`guides-agent-loops-5`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
+
+```sema
+def main() -> None !{model.invoke, observe.record}:
+    with budget(model_calls=1, tokens=1024) as b:
+        summary = generate("Summarize renewable energy findings", 64)
+        ensure len(summary) > 0
+        ensure b.total_calls == 1
+        print(b.total_calls)
+```
+
+Meters and budgets **nest**; each call attributes to all enclosing frames, and a
+nested cap is effectively `min(child, parent remaining)`. Wrap the whole agent
+loop in a `budget` and each iteration in a `meter` and you get a hard ceiling
+plus per-step accounting for free.
 
 :::caution[BudgetExceeded is a real error]
 `BudgetExceeded` is a typed failure you can `except` (see
@@ -127,17 +172,18 @@ A bounded agent that quietly starts producing worse output is worse than one tha
 crashes. A `monitor` attaches an anytime-valid statistical test to a function's
 output stream and fires `on drifted:` when the distribution shifts:
 
-```sema
+**Non-runnable sketch.** Monitor attachment sketch, not runnable: synthesize must expose the captured embedding and takeaways. This shape does not install a monitor on the unrelated finite string demo.
+
+```text
 monitor answer_drift on synthesize:
     capture result.embedding, takeaways
-    baseline from assure
     test conformal_martingale(alpha=0.01)
     on drifted:   alert("agent answers drifting from the assured profile")
     on undecided: log.debug("answer monitor undecided")
 ```
 
-The baseline comes from your verification runs (`baseline from assure`), the test
-is a conformal test martingale that bounds false-alarm probability over an
+The test is a conformal test martingale scored against the stream's own history
+(there is no `baseline` clause); it bounds false-alarm probability over an
 unbounded horizon, and a stable stream does not raise a false alarm. See
 [Monitors & Drift](/governance/monitor/) for the full model.
 
@@ -148,19 +194,25 @@ introspects each one — name, typed parameters, and a leading `sem "…"` as th
 description — into a schema, drives the loop, executes the *real* functions, and
 returns the answer plus a trace:
 
+**Complete executable project — [`guides-agent-loops-7`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
+
 ```sema
 import tools
 
-def get_weather(city: str) -> str !{net.connect}:
-    sem "Get the current weather for a city"
-    return fetch_weather(city)
+def add(a: int, b: int) -> int !{}:
+    sem "Add two integers exactly"
+    return a + b
 
-result = tools.run("what's the weather in Berlin?", [get_weather], max_steps=6)
-# result.answer, result.steps, result.status, result.trace
+def main() -> None !{model.invoke, ffi.call, observe.record}:
+    response = tools.run("add 0 and 0", [add], max_steps=2)
+    ensure response.get("status") == "final"
+    ensure response.get("steps") == 1
+    ensure len(response.get("trace")) == 1
+    print(response.get("answer"))
 ```
 
-Because the tool *is* a governed Sema function, its effect row (`!{net.connect}`)
-still applies when the agent calls it — tool calling inherits the language's
+Because the tool *is* a governed Sema function, its effect row (`!{}` for this
+arithmetic tool) still applies when the agent calls it — tool calling inherits the language's
 governance, rather than being an ungoverned side channel. The loop is bounded by
 `max_steps` and detects same-tool-same-args spinning. The full surface — MCP
 servers, Markdown skills — is covered in
@@ -171,6 +223,8 @@ servers, Markdown skills — is covered in
 The `research-agent` example composes all of this into one small pipeline:
 de-duplicate candidate facts semantically, run a belief-driven loop, draft a
 synthesis under an ambient meter, and render a typed report.
+
+**Complete executable project — [`guides-agent-loops-8`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
 
 ```sema
 from std.provenance import Cit, Doc, build_url_to_id, rewrite
@@ -210,6 +264,11 @@ def main() -> None !{model.invoke, model.embed, observe.record}:
         calls = u.total_calls
         cost = u.cost
 
+    ensure iters == 3
+    ensure belief.confidence() >= 0.7
+    ensure unique_facts == ["costs fell", "capacity grew"]
+    ensure calls == 1
+
     # 5. Render a typed report to markdown.
     r = Report(
         title="Renewable Energy Findings",
@@ -228,6 +287,8 @@ def main() -> None !{model.invoke, model.embed, observe.record}:
 ## Run and verify
 
 From the `sema/` directory:
+
+**Foreign/configuration example — not standalone Sema.** Shell command example, not standalone Sema; substitute project/run identifiers and satisfy the stated prerequisites before running.
 
 ```bash
 sema check examples/research-agent

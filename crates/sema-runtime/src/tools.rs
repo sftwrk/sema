@@ -150,6 +150,17 @@ impl Interp {
         kwargs: Vec<(String, Value)>,
         span: Span,
     ) -> ExecResult<Value> {
+        if kwargs
+            .iter()
+            .any(|(name, value)| name == "max_steps" && value.as_f64().is_none())
+        {
+            return self.err_at(
+                ctx,
+                span,
+                "TypeError",
+                "tools.run max_steps must be numeric",
+            );
+        }
         let kw = |name: &str| {
             kwargs
                 .iter()
@@ -173,18 +184,22 @@ impl Interp {
                     .map(|f| f as usize)
                     .unwrap_or(8)
                     .clamp(1, 100);
-                self.run_agent(ctx, &request, &list, max_steps, span)
+                self.run_agent(ctx, &request, &list, Some(max_steps), span)
             }
             _ => self.err_at(ctx, span, "NameError", &format!("unknown tools.{op}")),
         }
     }
 
+    /// The model↔tool loop. `max_steps` bounds the turns of an explicit
+    /// `tools.run(..., max_steps=)`; a native `agent` passes `None` — its turns
+    /// are bounded by its `model_calls` budget (each turn is one model call,
+    /// pre-flighted), by a final answer, or by loop detection (§5.54).
     pub(crate) fn run_agent(
         &mut self,
         ctx: &Ctx,
         request: &str,
         tool_vals: &[Value],
-        max_steps: usize,
+        max_steps: Option<usize>,
         span: Span,
     ) -> ExecResult<Value> {
         // Build the tool table + schemas (dedup by name — a repeated tool is a
@@ -210,7 +225,8 @@ impl Interp {
         let seed = self.engine.seed;
         crate::prelude::authorize_configured_model(self, ctx, span, "generate", "generate")?;
 
-        for step in 0..max_steps {
+        let mut step = 0usize;
+        while max_steps.is_none_or(|limit| step < limit) {
             // Generation seam (§5.43): a real GGUF model drives the turn when
             // configured; otherwise the deterministic mock policy.
             let prompt = flatten_prompt(&messages);
@@ -219,9 +235,6 @@ impl Interp {
             let reply = self.agent_generate_observed(ctx, span, &prompt, 128, || {
                 deterministic_agent_step(messages_ref, schemas_ref, seed)
             })?;
-            if let Some(reason) = self.budget_exceeded() {
-                return self.err_at(ctx, span, "BudgetExceeded", &reason);
-            }
             match parse_tool_call(&reply) {
                 Ok(None) => return Ok(agent_result(reply, step, trace, "final")),
                 Err(reason) => {
@@ -365,7 +378,9 @@ impl Interp {
                     ));
                 }
             }
+            step += 1;
         }
+        let max_steps = step;
         // Hit the step cap — surface it (never silently), return the best answer.
         self.degrade(
             ctx,

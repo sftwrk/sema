@@ -1,5 +1,6 @@
-from crisis_logistics.dispatch import build_dispatch_plan
-from crisis_logistics.domain import DispatchPlan, Incident, Report, Resource
+from crisis_logistics.dispatch import PublicationResult, build_dispatch_plan
+from crisis_logistics.domain import DispatchPlan, Incident, Report, Resource, max_severity
+from crisis_logistics.inputs import InputProvenance, NormalizedReport, OfflineRoute
 from crisis_logistics.ingest import ingest_reports
 from crisis_logistics.policies import CrisisService
 
@@ -38,13 +39,6 @@ def degraded_cycle_result(reports_seen: int, prior_incidents: list[Incident], no
     )
     return CrisisCycleResult(snapshot=snapshot, incidents=prior_incidents, plan=plan)
 
-def persist_cycle(incidents: list[Incident], plan: DispatchPlan) !{fs.write}:
-    fs.write("state/last-cycle.json", json.stringify({
-        "incidents_open": len(incidents),
-        "assignments_open": len(plan.assignments),
-        "generated_epoch_s": plan.generated_epoch_s,
-    }))
-
 def dispatch_gauntlet_smoke():
     # Real pre-acceptance obligation: the degraded path this scope falls back
     # to must itself uphold the cycle invariants before any patch is trusted.
@@ -56,23 +50,67 @@ def failed_cycle_replays_fixed():
     # rejected and the cycle recovers via the degraded fallback.
     return false
 
+pub def merge_normalized_reports(rows: list[NormalizedReport], prior: list[Incident], now_epoch_s: i64) -> list[Incident] !{}:
+    require now_epoch_s >= 0
+    require len(unique([incident.id for incident in prior])) == len(prior)
+    require len(unique([row.report.id for row in rows])) == len(rows)
+    for incident in prior:
+        ensure 0 <= incident.opened_epoch_s <= incident.updated_epoch_s <= now_epoch_s
+    mut incidents = [incident for incident in prior]
+    for row in rows:
+        candidate = row.incident
+        ensure candidate.evidence_report_ids == [row.report.id]
+        ensure 0 <= candidate.opened_epoch_s <= candidate.updated_epoch_s <= now_epoch_s
+        ensure 0 <= row.report.received_epoch_s <= now_epoch_s
+        mut matched = false
+        for i in range(len(incidents)):
+            existing = incidents[i]
+            if existing.id == candidate.id:
+                ensure existing.kind == candidate.kind
+                ensure existing.location.lat == candidate.location.lat and existing.location.lon == candidate.location.lon and existing.location.label == candidate.location.label
+                incidents[i] = Incident(id=existing.id, kind=existing.kind, severity=max_severity(existing.severity, candidate.severity), location=existing.location, summary=existing.summary, evidence_report_ids=unique(existing.evidence_report_ids + candidate.evidence_report_ids), opened_epoch_s=min(existing.opened_epoch_s, candidate.opened_epoch_s), updated_epoch_s=now_epoch_s)
+                matched = true
+                break
+        if not matched:
+            incidents.append(Incident(id=candidate.id, kind=candidate.kind, severity=candidate.severity, location=candidate.location, summary=candidate.summary, evidence_report_ids=candidate.evidence_report_ids, opened_epoch_s=candidate.opened_epoch_s, updated_epoch_s=now_epoch_s))
+    return incidents
 
 @CrisisService
-pub def run_coordination_cycle(raw_reports: list[Report], resources: list[Resource], prior_incidents: list[Incident], now_epoch_s: i64) -> CrisisCycleResult !{model.invoke, model.embed, fs.write, net.connect, ffi.call, code.patch}:
+pub def run_coordination_cycle(rows: list[NormalizedReport], resources: list[Resource], prior_incidents: list[Incident], now_epoch_s: i64, routes: list[OfflineRoute]) -> CrisisCycleResult !{}:
+    # Offline normalized synthetic inputs, no simulated NLP or routing backend.
+    # Admission errors propagate: never report an empty successful/degraded batch.
+    incidents = merge_normalized_reports(rows, prior_incidents, now_epoch_s)
+    plan = build_dispatch_plan(incidents, resources, now_epoch_s, routes)
+    snapshot = CrisisSnapshot(reports_seen=len(rows), incidents_open=len(incidents), assignments_open=len(plan.assignments), degraded=false)
+    return CrisisCycleResult(snapshot=snapshot, incidents=incidents, plan=plan)
+
+@CrisisService
+pub def persist_quarantine(publication: PublicationResult) -> None !{fs.write}:
+    require publication.status == "quarantined"
+    require publication.path.startswith("state/quarantine/") and publication.path.endswith(".json")
+    fs.write_text(publication.path, json.stringify(publication))?
+
+@CrisisService
+pub def persist_cycle(cycle: CrisisCycleResult, publication: PublicationResult, provenance: InputProvenance) -> None !{fs.write}:
+    fs.write_text("state/last-cycle.json", json.stringify({"profile": "fixture-offline", "generated_epoch_s": cycle.plan.generated_epoch_s, "input_provenance": provenance, "snapshot": cycle.snapshot, "incidents": cycle.incidents, "plan": cycle.plan, "publication": publication}))?
+
+@CrisisService
+pub def run_model_coordination_cycle(raw_reports: list[Report], resources: list[Resource], prior_incidents: list[Incident], now_epoch_s: i64, routes: list[OfflineRoute]) -> CrisisCycleResult !{model.invoke, model.embed, fs.write, net.connect, ffi.call, code.patch}:
+    require all(0 <= incident.opened_epoch_s <= incident.updated_epoch_s <= now_epoch_s for incident in prior_incidents)
+    require all(0 <= report.received_epoch_s <= now_epoch_s for report in raw_reports)
     # Supervision scopes are structural. The healer cannot modify policy and can
     # only patch the blamed Sema region after replay and verification.
     supervise crisis_cycle:
         restart limit=3
         fallback degraded_cycle_result(len(raw_reports), prior_incidents, now_epoch_s)
-        heal budget=1:
+        heal attempts=1:
             # Acceptance gates are ordinary user predicates (LANGUAGE §5.11):
             # each is evaluated and journaled as decision:heal.gate.
             require dispatch_gauntlet_smoke()
             require failed_cycle_replays_fixed()
             rollout shadow -> canary -> full
         incidents = ingest_reports(raw_reports, prior_incidents, now_epoch_s)
-        plan = build_dispatch_plan(incidents, resources, now_epoch_s)
-        persist_cycle(incidents, plan)
+        plan = build_dispatch_plan(incidents, resources, now_epoch_s, routes)
         snapshot = CrisisSnapshot(
             reports_seen=len(raw_reports),
             incidents_open=len(incidents),
@@ -80,4 +118,3 @@ pub def run_coordination_cycle(raw_reports: list[Report], resources: list[Resour
             degraded=false,
         )
         return CrisisCycleResult(snapshot=snapshot, incidents=incidents, plan=plan)
-    return degraded_cycle_result(len(raw_reports), prior_incidents, now_epoch_s)

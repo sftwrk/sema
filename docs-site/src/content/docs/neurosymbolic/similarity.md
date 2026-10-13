@@ -14,7 +14,9 @@ family, and `semantics(...)` — natural-language predicates used as typed guard
 `a ~= b` compares two [semantic values](/neurosymbolic/semantic-values/) by their
 embeddings. It does **not** produce `true`/`false`:
 
-```sema
+**Non-runnable signature/type sketch.** API shape only: Sim is a builtin; JudgeId and CalibrationId denote metadata, not user-defined types here.
+
+```text
 struct Sim:
     score: f32              # in [0, 1], metric-normalized
     judge: JudgeId          # full judge identity, see below
@@ -42,7 +44,9 @@ embedding model or the tier and every comparison that used it means something
 different. The judge is ABI. Pin it explicitly with a `model(..., role=embedder)`
 binding:
 
-```sema
+**Non-runnable sketch.** Model-binding sketch, not runnable: the abbreviated digest is not an artifact pin; provide actual Book/Paper types, text projections, embedding model and calibration assets.
+
+```text
 model document_embedder = model(
     "static-embed-document-384",
     rev="sha256:8181c0ffee00...",
@@ -63,7 +67,9 @@ bare `~=` uses the module's calibrated default judge if one is bound. See
 Because `Sim` is graded, using it in a boolean position is **explicit or calibrated,
 never silent**. There are exactly three cases:
 
-```sema
+**Non-runnable sketch.** Application similarity sketch, not runnable: article, other, reference, minilm_cal and dedupe must be real bindings. Embedding calls require model.embed and logging requires observe.record.
+
+```text
 if article.title ~= other.title:          # calibrated default judge; region types statistical(α)
     dedupe(article, other)
 
@@ -132,7 +138,9 @@ Where `~=` asks "how similar are these two values," `semantics(...)` asks a
 **typed natural-language question** about one or more values and returns a graded
 verdict. It is Sema's way of putting a human-legible property into the type system.
 
-```sema
+**Non-runnable sketch.** Semantic-guard sketch, not runnable: doc, sqlcheck, planner, request, apply_migration and escalate belong to the application. A semantic verdict is not SQL execution authority.
+
+```text
 if semantics("this text contains no SQL DDL", doc):
     apply_migration(doc)
 
@@ -151,21 +159,16 @@ A calibrated `semantics(...)` used as a guard follows the *same* coercion rule a
 `~=`: legal only under a calibrated judge, typing the region `statistical(α)`. Here
 it is used exactly that way in verified corpus code:
 
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/trial-safety/src/intake.sema`](https://github.com/Xpitfire/sema/blob/main/examples/trial-safety/src/intake.sema#L32-L38); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+
 ```sema
-def possible_duplicate(a: AdverseEvent, b: AdverseEvent) -> bool !{model.invoke, model.embed}:
+def possible_duplicate(a: AdverseEvent, b: AdverseEvent) !{model.invoke, model.embed}:
     if not same_subject(a.subject, b.subject):
         return false
     event_match = a.narrative_summary ~= b.narrative_summary with judge=duplicate_embedder
     if event_match.score < 0.72:
         return false
-    # calibrated coercion; region types statistical(α)
-    return semantics(
-        "adverse-event candidates are duplicate reports of the same clinical event",
-        a,
-        b,
-        judge=medical_grounder,
-        alpha=0.01,
-    )
+    return semantics("adverse-event candidates are duplicate reports of the same clinical event", a, b, judge=medical_grounder, alpha=0.01)
 ```
 
 Note the pattern: a cheap `~=` prefilter on `.score` first, then a calibrated

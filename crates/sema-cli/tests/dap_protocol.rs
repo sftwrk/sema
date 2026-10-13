@@ -254,7 +254,7 @@ fn attach_fails_closed_without_starting_or_mutating_a_program() {
 fn program_output_stays_inside_dap_frames() {
     let root = project(
         "output-π",
-        "def main() -> None !{}:\n    print(\"hello from debuggee\")\n",
+        "def main() -> None !{observe.record}:\n    print(\"hello from debuggee\")\n",
     );
     let (child, mut stdin, receiver) = launch();
     configure(&mut stdin, &receiver, &root);
@@ -446,7 +446,7 @@ fn closed_protocol_stdout_fails_the_adapter() {
 fn breakpoint_hit_drives_stack_scopes_variables_evaluate_and_steps() {
     let root = project(
         "interactive",
-        "def add(a: int, b: int) -> int !{}:\n    total = a + b\n    return total\n\ndef main() -> None !{}:\n    x = 1\n    y = add(x, 2)\n    print(y)\n",
+        "def add(a: int, b: int) -> int !{}:\n    total = a + b\n    return total\n\ndef main() -> None !{observe.record}:\n    x = 1\n    y = add(x, 2)\n    print(y)\n",
     );
     let (child, mut stdin, receiver) = launch();
     let response = configure_session(&mut stdin, &receiver, &root, "", r#"[{"line":7}]"#);
@@ -565,7 +565,7 @@ fn breakpoint_hit_drives_stack_scopes_variables_evaluate_and_steps() {
 fn stop_on_entry_pauses_before_the_first_statement() {
     let root = project(
         "stop-on-entry",
-        "def main() -> None !{}:\n    x = 1\n    print(x)\n",
+        "def main() -> None !{observe.record}:\n    x = 1\n    print(x)\n",
     );
     let (child, mut stdin, receiver) = launch();
     configure_session(&mut stdin, &receiver, &root, r#","stopOnEntry":true"#, "[]");
@@ -605,7 +605,7 @@ fn stop_on_entry_pauses_before_the_first_statement() {
 fn unhittable_and_conditional_breakpoints_are_unverified_with_reasons() {
     let root = project(
         "unverified",
-        "top = 1\n\n# comment\ndef main() -> None !{}:\n    y = top\n    print(y)\n",
+        "top = 1\n\n# comment\ndef main() -> None !{observe.record}:\n    y = top\n    print(y)\n",
     );
     let (child, mut stdin, receiver) = launch();
     let response = configure_session(
@@ -653,7 +653,7 @@ fn unhittable_and_conditional_breakpoints_are_unverified_with_reasons() {
 fn breakpoint_statement_pauses_only_when_its_pure_guard_holds() {
     let root = project(
         "breakpoint-stmt",
-        "def main() -> None !{}:\n    x = 1\n    breakpoint when x == 1\n    breakpoint when x == 2\n    print(x)\n",
+        "def main() -> None !{observe.record}:\n    x = 1\n    breakpoint when x == 1\n    breakpoint when x == 2\n    print(x)\n",
     );
     let (child, mut stdin, receiver) = launch();
     configure_session(&mut stdin, &receiver, &root, "", "[]");

@@ -204,9 +204,10 @@ pub const NAMESPACES: &[Namespace] = &[
     // Mutating the policy stack itself; `policy.change` is the danger floor no
     // posture may grant (`governor::DANGER_FLOOR`).
     ns("policy", Shape::Ops(&["change"])),
-    // Reading real wall time. The deterministic `clock.now`/`epoch_s` family is
-    // a fixed epoch and derives no effect at all; only `wall_*`/`mono_ms` do.
-    ns("clock", Shape::Ops(&["read"])),
+    // Real wall time. The deterministic `clock.now`/`epoch_s` family is a fixed
+    // epoch and derives no effect at all; `wall_*`/`mono_ms` read it and
+    // `clock.sleep(duration)` blocks on it (one effect per call, never per tick).
+    ns("clock", Shape::Ops(&["read", "sleep"])),
     // Nondeterminism. Atomic: no runtime operation derives a `random.*` effect
     // and the governance map grants none, so `!{random}` is the complete and
     // canonical spelling of this authority.
@@ -234,6 +235,7 @@ pub const BENIGN_EFFECTS: &[&str] = &[
     "observe.record",  // write a span/metric into this run's own journal
     "observe.export",  // flush that journal's collected batch
     "clock.read",      // read real wall time (never settable)
+    "clock.sleep",     // block this program for a duration of wall time
     "memory.read",     // query the in-process agent memory store
     "memory.write",    // retain into that same in-process store
     "config.read",     // read already-loaded project configuration

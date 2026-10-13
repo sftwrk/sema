@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools==81.0.0"]
+requires = ["setuptools==83.0.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -15,19 +15,20 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-# Exact direct versions present in the pinned Python 3.12.12 evidence
-# environment. This extra does not claim release qualification for model
-# downloads, platforms, or licenses.
+# Exact direct versions resolved with managed Python 3.12.12 and uv 0.9.17.
+# Resolution is not release qualification for model execution, downloads,
+# platforms, or licenses.
 models = [
     "transformers[torch]==5.12.1",
-    "torch==2.12.1",
+    "torch==2.14.1",
     "pillow==12.3.0",
-    "datasets==5.0.0",
+    "datasets==5.0.1",
     "sentencepiece==0.2.1",
+    "setuptools==83.0.0",
 ]
 
 [dependency-groups]
-build = ["setuptools==81.0.0"]
+build = ["setuptools==83.0.0"]
 
 [tool.sema-packaging]
 release-python = "3.12.12"

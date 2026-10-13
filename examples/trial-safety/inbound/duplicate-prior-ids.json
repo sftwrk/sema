@@ -1,0 +1,34 @@
+[
+  {
+    "id": "identity-prior",
+    "subject": {
+      "study_id": "SYNTH-STUDY-A",
+      "subject_id": "PSEUDO-001",
+      "site_id": "SITE-X"
+    },
+    "term": "rash",
+    "seriousness": "life_threatening",
+    "expectedness": "unexpected",
+    "onset_epoch_s": 1700000100,
+    "narrative_summary": "Patient name: SYNTHETIC PERSON; reported rash after dose; causality undetermined.",
+    "source_report_ids": [
+      "prior-report-a"
+    ]
+  },
+  {
+    "id": "identity-prior",
+    "subject": {
+      "study_id": "SYNTH-STUDY-B",
+      "subject_id": "PSEUDO-001",
+      "site_id": "SITE-Y"
+    },
+    "term": "rash",
+    "seriousness": "life_threatening",
+    "expectedness": "unexpected",
+    "onset_epoch_s": 1700000100,
+    "narrative_summary": "Patient name: SYNTHETIC PERSON; reported rash after dose; causality undetermined.",
+    "source_report_ids": [
+      "prior-report-a"
+    ]
+  }
+]

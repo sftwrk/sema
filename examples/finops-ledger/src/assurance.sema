@@ -1,9 +1,12 @@
+from finops_ledger.config import discover_statement_files
+from finops_ledger.ingest import import_ledger_snapshot
+from finops_ledger.offline import batch_path, compute_offline_batch, decide_offline, exact_candidates, persist_offline_batch
 from finops_ledger.domain import BankLine, Counterparty, Currency, EntryKind, EvidenceRef, LedgerEntry, MatchState, Money, ReconciliationDecision, RiskTier, SuspiciousActivityDraft, amount_delta_abs, high_risk, same_currency
 from finops_ledger.ingest import parse_statement_file
 from finops_ledger.policies import redact_account_number, replace_digits_after_prefix
 from finops_ledger.reconcile import candidate_score, decide_match, exact_amount_match, propose_candidates
 from finops_ledger.reporting import needs_activity_review, sanitize_draft
-from finops_ledger.supervision import degraded_summary_is_safe, failed_batch_replays_fixed, run_reconciliation_batch
+from finops_ledger.supervision import degraded_summary_is_safe, failed_batch_replays_fixed
 from finops_ledger.totals import escalation_threshold, fee_estimate, mean_amount_floor, net_position
 
 assure gold
@@ -68,13 +71,6 @@ test "redaction helper is case-insensitive, line-scoped, and length preserving":
     ensure len(redacted) == len(source)
     ensure redact_account_number("") == ""
 
-test "statement ingestion preserves first-row account identity and evidence":
-    parsed = parse_statement_file("inbound/assurance-statement.csv")
-    ensure parsed.account_id == "acct-primary"
-    ensure len(parsed.lines) == 2
-    ensure parsed.evidence.uri == "inbound/assurance-statement.csv"
-    ensure len(parsed.evidence.sha256) == 64
-
 test "candidate scoring preserves amount and timing penalties":
     party = Counterparty(id="party-score", legal_name="Score GmbH", country_code="AT", risk_tier=RiskTier.low)
     bank = BankLine(id="bank-score", account_id="acct-primary", amount=Money(currency=Currency.eur, minor_units=1100), posted_epoch_s=1000, raw_description="ACME TRANSFER", source_file="inbound/assurance-statement.csv")
@@ -106,17 +102,16 @@ test "candidate proposal and decisions cover empty and singleton frontiers":
         case None:
             ensure false
 
-test "typed snapshot rejection returns an explicit degraded batch summary":
-    summary = run_reconciliation_batch("inbound/assurance-statement.csv", "state/invalid-ledger.json")
-    ensure summary.statement_lines == 2
-    ensure summary.decisions == 0
-    ensure summary.drafts == 0
-    ensure summary.degraded
-    fallback = run_reconciliation_batch("inbound/missing-statement.csv", "state/invalid-ledger.json")
-    ensure fallback.statement_lines == 0
-    ensure fallback.decisions == 0
-    ensure fallback.drafts == 0
-    ensure fallback.degraded
+test "candidate ranking preserves descending score and ascending ID ties":
+    party = Counterparty(id="party-order", legal_name="Order GmbH", country_code="AT", risk_tier=RiskTier.low)
+    bank = BankLine(id="bank-order", account_id="acct-primary", amount=Money(currency=Currency.eur, minor_units=1000), posted_epoch_s=1000, raw_description="MATCH TRANSFER", source_file="inbound/assurance-statement.csv")
+    later_id = LedgerEntry(id="z-tie", kind=EntryKind.payment, counterparty=party, amount=Money(currency=Currency.eur, minor_units=1000), booked_epoch_s=1000, memo="MATCH TRANSFER")
+    earlier_id = LedgerEntry(id="b-tie", kind=EntryKind.payment, counterparty=party, amount=Money(currency=Currency.eur, minor_units=1000), booked_epoch_s=1000, memo="MATCH TRANSFER")
+    lower_score = LedgerEntry(id="a-lower", kind=EntryKind.payment, counterparty=party, amount=Money(currency=Currency.eur, minor_units=1100), booked_epoch_s=1000, memo="MATCH TRANSFER")
+    ranked = propose_candidates(bank, [later_id, lower_score, earlier_id])
+    ensure [candidate.ledger_entry_id for candidate in ranked] == ["b-tie", "z-tie", "a-lower"]
+    ensure ranked[0].score == ranked[1].score
+    ensure ranked[1].score > ranked[2].score
 
 test "certified control kernels preserve exact neutral and signed results":
     totals = [125000, -30450, 4750]
@@ -129,3 +124,198 @@ test "certified control kernels preserve exact neutral and signed results":
 test "supervision gates stay fail closed":
     ensure degraded_summary_is_safe()
     ensure not failed_batch_replays_fixed()
+
+test "statement admission preserves all typed rows and evidence":
+    parsed = parse_statement_file("inbound/statements/01-primary.csv")
+    ensure parsed.account_id == "acct-primary"
+    ensure [line.id for line in parsed.lines] == ["bank-primary", "bank-fee"]
+    ensure parsed.lines[0].amount.currency == Currency.usd
+    ensure parsed.lines[0].amount.minor_units == 125000
+    ensure parsed.lines[1].amount.minor_units == -300
+    ensure parsed.evidence.sha256 == file_sha256("inbound/statements/01-primary.csv")
+    ensure all(line.account_id == parsed.account_id for line in parsed.lines)
+
+
+test "typed snapshot rejection persists degraded evidence not a batch":
+    record = compute_offline_batch("inbound/statements/01-primary.csv", "state/invalid-ledger.json", "test-tenant")
+    ensure record.degraded
+    ensure len(record.lines) == 2
+    ensure len(record.decisions) == 0 and len(record.drafts) == 0
+    ensure batch_path(record).startswith("state/degraded/")
+    persist_offline_batch(record)
+    raw = json.read(batch_path(record))
+    ensure raw["degraded"] == true
+    ensure len(raw["decisions"]) == 0 and len(raw["drafts"]) == 0
+
+
+test "discovery sorts admitted actual files and rejects absent or escaped roots":
+    ensure discover_statement_files("inbound/statements") == ["inbound/statements/01-primary.csv", "inbound/statements/02-review.csv"]
+    ensure discover_statement_files("inbound/alternate") == ["inbound/alternate/03-changed.csv"]
+    for input_dir in ["inbound/missing", "state", "inbound/../state"]:
+        mut rejected = false
+        expect admitted_value = discover_statement_files(input_dir):
+            pass
+        except Error:
+            rejected = true
+        ensure rejected
+
+
+test "mixed malformed missing and unsupported CSV fail before reconciliation":
+    for input_path in ["inbound/mixed-accounts.csv", "inbound/malformed.csv", "inbound/empty.csv", "inbound/quoted.csv", "inbound/missing.csv", "inbound/assurance-statement.csv"]:
+        mut rejected = false
+        expect admitted_value = parse_statement_file(input_path):
+            pass
+        except Error:
+            rejected = true
+        ensure rejected
+
+
+test "nonempty accepted snapshot and batches bind actual monetary decisions":
+    entries = import_ledger_snapshot("state/ledger/current.json")?
+    ensure len(entries) == 4
+    primary = compute_offline_batch("inbound/statements/01-primary.csv", "state/ledger/current.json", "tenant-a")
+    ensure not primary.degraded
+    ensure primary.tenant == "tenant-a"
+    ensure len(primary.lines) == 2 and len(primary.decisions) == 2
+    ensure [decision.ledger_entry_id for decision in primary.decisions] == [Some("entry-primary"), Some("entry-fee")]
+    ensure all(decision.state == MatchState.reconciled for decision in primary.decisions)
+    ensure primary.ledger_snapshot.sha256 == file_sha256("state/ledger/current.json")
+    ensure all(decision.evidence[0].sha256 == primary.statement.sha256 for decision in primary.decisions)
+    review = compute_offline_batch("inbound/statements/02-review.csv", "state/ledger/current.json", "tenant-b")
+    ensure review.tenant == "tenant-b"
+    ensure [decision.state for decision in review.decisions] == [MatchState.escalated, MatchState.unmatched, MatchState.unmatched]
+    ensure review.decisions[0].ledger_entry_id == Some("entry-risk")
+    ensure review.decisions[0].risk_tier == RiskTier.severe
+    ensure len(review.drafts) == 1
+    ensure review.drafts[0].subject_counterparty_id == "cp-risk"
+    ensure review.drafts[0].recommended_next_steps == ["Review source evidence and resolve uncertainty before any approval"]
+    persist_offline_batch(primary)
+    stored = json.read(batch_path(primary))
+    ensure stored["tenant"] == "tenant-a"
+    ensure len(stored["lines"]) == 2 and len(stored["decisions"]) == 2
+    ensure stored["statement"]["sha256"] == primary.statement.sha256
+
+
+test "changed statement inputs change actual decisions":
+    original = compute_offline_batch("inbound/statements/01-primary.csv", "state/ledger/current.json", "demo-tenant")
+    changed = compute_offline_batch("inbound/alternate/03-changed.csv", "state/ledger/current.json", "demo-tenant")
+    ensure original.statement.sha256 != changed.statement.sha256
+    ensure changed.lines[0].amount.minor_units == 125001
+    ensure changed.decisions[0].state == MatchState.unmatched
+    ensure changed.decisions[0].ledger_entry_id == None
+
+
+test "multi candidate exact ties are sorted but never silently reconciled":
+    party = Counterparty(id="tie-party", legal_name="Synthetic Tie", country_code="AT", risk_tier=RiskTier.low)
+    bank = BankLine(id="tie-bank", account_id="tie-account", amount=Money(currency=Currency.usd, minor_units=-300), posted_epoch_s=1, raw_description="TIE", source_file="inbound/statements/01-primary.csv")
+    a = LedgerEntry(id="entry-a", kind=EntryKind.fee, counterparty=party, amount=bank.amount, booked_epoch_s=1, memo="TIE")
+    z = LedgerEntry(id="entry-z", kind=EntryKind.fee, counterparty=party, amount=bank.amount, booked_epoch_s=1, memo="TIE")
+    foreign = LedgerEntry(id="entry-foreign", kind=EntryKind.fee, counterparty=party, amount=Money(currency=Currency.eur, minor_units=-300), booked_epoch_s=1, memo="TIE")
+    ensure [entry.id for entry in exact_candidates(bank, [z, foreign, a])] == ["entry-a", "entry-z"]
+    evidence = EvidenceRef(uri=bank.source_file, sha256=file_sha256(bank.source_file), classification="bank-statement")
+    decision = decide_offline(bank, [z, foreign, a], evidence)
+    ensure decision.state == MatchState.candidate
+    ensure decision.ledger_entry_id == None
+    ensure decision.risk_tier == RiskTier.high
+    ensure decide_offline(bank, [foreign], evidence).state == MatchState.unmatched
+
+
+test "fractional and out of range bank integers reject before coercion":
+    for input_path in ["inbound/fractional-amount.csv", "inbound/fractional-time.csv", "inbound/out-of-range-amount.csv", "inbound/out-of-range-time.csv"]:
+        mut rejected = false
+        expect admitted_value = parse_statement_file(input_path):
+            pass
+        except Error:
+            rejected = true
+        ensure rejected
+
+
+test "fractional and out of range snapshot integers degrade without settlement":
+    for input_path in ["state/fractional-amount-ledger.json", "state/fractional-time-ledger.json", "state/out-of-range-amount-ledger.json", "state/out-of-range-time-ledger.json"]:
+        record = compute_offline_batch("inbound/statements/01-primary.csv", input_path, "integer-admission")
+        ensure record.degraded
+        ensure len(record.decisions) == 0 and len(record.drafts) == 0
+        ensure len(record.lines) == 2
+        ensure record.ledger_snapshot.sha256 == file_sha256(input_path)
+
+
+test "unsupported bank settlement currencies reject before reconciliation":
+    for input_path in ["inbound/unsupported-sek.csv", "inbound/unsupported-cad.csv"]:
+        mut rejected = false
+        expect admitted_value = parse_statement_file(input_path):
+            pass
+        except Error:
+            rejected = true
+        ensure rejected
+
+
+test "unsupported snapshot currency buckets cannot produce reconciliation":
+    for input_path in ["state/unsupported-sek-ledger.json", "state/unsupported-cad-ledger.json"]:
+        record = compute_offline_batch("inbound/statements/01-primary.csv", input_path, "currency-boundary")
+        ensure record.degraded
+        ensure len(record.decisions) == 0
+        ensure len(record.drafts) == 0
+        ensure len(record.lines) == 2
+        ensure record.ledger_snapshot.sha256 == file_sha256(input_path)
+
+
+test "numeric-looking mixed account identities do not collapse":
+    mut rejected = false
+    expect admitted_value = parse_statement_file("inbound/mixed-numeric-accounts.csv"):
+        pass
+    except Error:
+        rejected = true
+    ensure rejected
+
+
+test "native CSV admission preserves trimmed textual identifiers and memo":
+    statement = parse_statement_file("inbound/numeric-identifiers.csv")
+    ensure statement.account_id == "001"
+    ensure statement.lines[0].id == "0007"
+    ensure statement.lines[1].id == "0008"
+    ensure all(line.account_id == "001" for line in statement.lines)
+    ensure statement.lines[0].raw_description == "00042"
+    ensure statement.lines[0].amount.minor_units == 100
+    ensure statement.lines[1].amount.minor_units == -25
+
+
+test "wrong base snapshot text fields degrade before any settlement":
+    for input_path in ["state/numeric-memo-ledger.json", "state/numeric-party-name-ledger.json", "state/numeric-party-country-ledger.json", "state/numeric-id-ledger.json"]:
+        record = compute_offline_batch("inbound/statements/01-primary.csv", input_path, "strict-text-boundary")
+        ensure record.degraded
+        ensure len(record.lines) == 2
+        ensure len(record.decisions) == 0 and len(record.drafts) == 0
+        ensure batch_path(record).startswith("state/degraded/")
+        ensure record.ledger_snapshot.sha256 == file_sha256(input_path)
+        persist_offline_batch(record)
+        stored = json.read(batch_path(record))
+        ensure stored["degraded"] == true
+        ensure len(stored["decisions"]) == 0 and len(stored["drafts"]) == 0
+
+
+test "missing wrong-base duplicate and empty snapshot shapes degrade explicitly":
+    for input_path in ["state/missing-amount-ledger.json", "state/boolean-amount-ledger.json", "state/string-time-ledger.json", "state/float-amount-ledger.json", "state/duplicate-id-ledger.json", "state/empty-ledger.json", "state/object-ledger.json"]:
+        record = compute_offline_batch("inbound/statements/01-primary.csv", input_path, "snapshot-admission")
+        ensure record.degraded
+        ensure len(record.lines) == 2
+        ensure len(record.decisions) == 0 and len(record.drafts) == 0
+        ensure record.ledger_snapshot.sha256 == file_sha256(input_path)
+
+test "exact signed minor-unit extremes and all supported currencies admit":
+    parsed = parse_statement_file("inbound/signed-extremes.csv")
+    ensure parsed.lines[0].amount.minor_units == -9223372036854775808
+    ensure parsed.lines[1].amount.minor_units == 9223372036854775807
+    supported = parse_statement_file("inbound/supported-currencies.csv")
+    ensure [line.amount.currency for line in supported.lines] == [Currency.usd, Currency.eur, Currency.gbp, Currency.chf, Currency.jpy]
+
+test "deterministic batch persistence repeats identical bytes and evidence":
+    first = compute_offline_batch("inbound/statements/01-primary.csv", "state/ledger/current.json", "stable-tenant")
+    second = compute_offline_batch("inbound/statements/01-primary.csv", "state/ledger/current.json", "stable-tenant")
+    ensure first == second
+    persist_offline_batch(first)
+    first_digest = file_sha256(batch_path(first))
+    persist_offline_batch(second)
+    ensure file_sha256(batch_path(second)) == first_digest
+    stored = json.read(batch_path(first))
+    ensure stored["statement"]["sha256"] == file_sha256("inbound/statements/01-primary.csv")
+    ensure stored["ledger_snapshot"]["sha256"] == file_sha256("state/ledger/current.json")

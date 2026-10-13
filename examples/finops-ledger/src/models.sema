@@ -1,13 +1,5 @@
-# Regulated finance examples pin separate models for extraction, anomaly
-# explanation, and report grounding. This prevents a convenient generator from
-# silently becoming a verifier.
-
-pub model statement_reader = model(
-    "qwen3-8b-instruct",
-    rev="sha256:aa10c0ffee00112233445566778899aabbccddeeff0011223344556677889901",
-    quant="q4_k_m",
-    role=generator,
-)
+# Separate anomaly generation, report grounding and policy judgment roles.
+# These declarations do not establish availability or calibration of real assets.
 
 pub model anomaly_writer = model(
     "qwen3-4b-instruct",

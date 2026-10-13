@@ -10,22 +10,23 @@ model call in the block accrues to `u` (`u.total_calls`, `u.prompt_tokens`,
 This is a Sema behavioral test (the accumulation *math* was already proven
 equivalent to an accumulating usage record in `usage/`); here we prove the scope
 wiring: calls are attributed to the enclosing meter, and the budget cap fires.
-Token counts are deterministic (word counts) in the mock backend; a real backend
-reports exact tokens through the same path.
+Token counts use the one unit every meter and budget shares (LANGUAGE §5.54):
+ceil(UTF-8 bytes / 4) in the deterministic backend, the model's tokenizer when
+a real model is loaded.
 """
 
-# Over-spend a call budget so the third call trips the cap.
+# Over-spend a call budget: the second call is refused before it runs.
 def over_budget() !{model.invoke}:
-    with budget(calls=1) as b:
+    with budget(model_calls=1) as b:
         generate("a b", 8)
-        generate("c d", 8)     # 2 > 1 -> BudgetExceeded
+        generate("c d", 8)     # pre-flight: 1 spent of model_calls=1 -> BudgetExceeded
 
 def main() !{model.invoke}:
     mut calls = 0
     mut prompt = 0
     with meter as u:
-        generate("alpha beta gamma", 16)   # 3 prompt words
-        generate("one two", 16)            # 2 prompt words
+        generate("alpha beta gamma", 16)   # 16 bytes -> 4 tokens
+        generate("one two", 16)            # 7 bytes -> 2 tokens
         calls = u.total_calls
         prompt = u.prompt_tokens
 
@@ -38,4 +39,4 @@ def main() !{model.invoke}:
     return "calls=" + str(calls) + "\nprompt_tokens=" + str(prompt) + "\nbudget_raised=" + str(raised)
 
 test "ambient usage is attributed and budget overflow is typed":
-    ensure main() == "calls=2\nprompt_tokens=5\nbudget_raised=1"
+    ensure main() == "calls=2\nprompt_tokens=6\nbudget_raised=1"

@@ -257,6 +257,13 @@ The C ABI is simultaneously the **export surface** (what PyO3/napi-rs shells con
 
 **Current candidate: a maturin-built, CPython 3.12-only, GIL-bound PyO3 wheel.**
 
+The current in-process host surface is `sema_lang_native.SemaProject(path)`, a thin owner of the runtime `Session`, not the separate serve-mode HTTP client in §0. `project.call(func, arg="", module="main")` passes one string argument and requires a string result. `project.call_json(func, arg="null", module="main")` parses one ordinary public JSON argument, invokes the selected exported function, and returns its ordinary JSON result as a string; use `json.dumps`/`json.loads` on the host side. The omitted JSON argument is JSON null, not an empty string. Both calls are synchronous and propagate load, missing module/function, contract, execution and serialization errors as Python `RuntimeError`.
+
+`project.close()` finalizes the Session journal and is idempotent. Both call methods reject use after close. `with SemaProject(path) as project:` closes on exit without swallowing host exceptions. Successful used sessions end with exactly one terminal `run.end` outcome `ok`; failed exported calls mark the terminal outcome `error`; unused sessions terminate as `session.unused`. Invalid JSON rejected before a runtime call is not evidence of a launched failed Sema operation. Verify the actual terminal journal under the isolated project's `.sema/runs/<run-id>/journal.jsonl`; file existence alone is not lifecycle acceptance.
+
+Public JSON is a copy/serialization boundary, not native arbitrary-value transport. Unsupported public JSON values fail serialization; they are not replaced by diagnostic strings. Private V4 durable replay envelopes are internal persistence/worker evidence, not supported public host input/output tags. This API makes no Arrow/DLPack, zero-copy, free-threaded or async claim.
+
+
 - **Wheel contract today:** version-specific `cp312-cp312` wheels only. The
   abi3/3.14t/abi3t matrix remains a target, not shipped capability.
 - **GIL contract today:** `SemaProject` is `#[pyclass(unsendable)]`, `Session`
@@ -265,8 +272,8 @@ The C ABI is simultaneously the **export surface** (what PyO3/napi-rs shells con
 - **Release blocker:** make runtime ownership thread-safe, then qualify separate
   3.14t and 3.15 abi3t artifacts. Until then this bridge makes no free-threaded,
   abi3, or asynchronous-scheduler claim.
-- **Data**: Sema values expose `__dlpack__` (embeddings/tensors → `torch.from_dlpack` is free) and `__arrow_c_array__`/`__arrow_c_stream__` (records/streams, [Arrow PyCapsule protocol](https://arrow.apache.org/docs/format/CDataInterface/PyCapsuleInterface.html)) — §6.
-- **Callbacks** (Python functions used inside Sema circuits) are foreign ops with declared blocking class, routed to the GIL executor pool (§4.2) and visible as a distinct queue in `sema top`.
+- **Target data surface (not the current string/JSON host API)**: Sema values expose `__dlpack__` (embeddings/tensors → `torch.from_dlpack` is free) and `__arrow_c_array__`/`__arrow_c_stream__` (records/streams, [Arrow PyCapsule protocol](https://arrow.apache.org/docs/format/CDataInterface/PyCapsuleInterface.html)) — §6.
+- **Target callbacks** (Python functions used inside Sema circuits) are foreign ops with declared blocking class, routed to the GIL executor pool (§4.2) and visible as a distinct queue in `sema top`.
 
 What the Python user gets *before ever writing a `.sema` file*: embedding-native values with `~=` (runtime-batched; the compile-time hoisting stays language-side), the resident-model scheduler, journaled replay, and structured diagnostics as a pip library — the uv wedge, deliberately scoped to what a library can deliver *honestly* (§10.1). Contracts and policy are **not** in this wedge: shipped at library level they would be advisory by construction — the exact library-level failure mode the language exists to kill ([VISION V1](./VISION.md); [04 §5](./research/04-ai-native-languages.md); contrast the enforced original, [Meyer 1992](https://doi.org/10.1109/2.161279)).
 
@@ -307,7 +314,10 @@ The compiler refuses `python.inline` inside a policy region whose guarantee map 
 
 ### 5.1 JS/TS → Sema: one Node-API addon for Node, Bun, Deno
 
-**Decision: napi-rs v3 addon as the single binary interface.**
+**Implemented host slice:** the current napi-rs addon exports synchronous `new SemaProject(path)`, `project.call(func, arg?, module?)`, `project.callJson(func, arg?, module?)`, and `project.close()`. Omitted `call` arg defaults to the empty string; omitted `callJson` arg defaults to serialized JSON null; omitted module defaults to `main`. `callJson` returns serialized ordinary public JSON, so callers encode with `JSON.stringify` and decode with `JSON.parse`. Missing exports, execution and JSON failures throw host errors. Close finalizes the shared Session lifecycle, is idempotent, and both call methods throw after close. Managed actual-addon acceptance parses terminal journal outcomes and exercises both modules and failure paths. These in-process methods do not spawn the historical serve-mode process and do not yet implement the asynchronous Promise, generated branded types or multi-runtime/platform qualification targeted below. The public JSON restrictions and private-replay separation described in §4.1 apply equally here.
+
+
+**Design targets beyond the current synchronous addon: napi-rs v3 as the single binary interface.**
 
 - **Node-API covers all three server runtimes**: Bun runs Node's own N-API test suites in CI ([bun #158](https://github.com/oven-sh/bun/issues/158)); Deno ≥2.x loads Node-API addons via npm compat. One publish pipeline, no per-runtime forks ([./research/07-interop.md](./research/07-interop.md) §2.1).
 - **TypeScript types are generated from Sema signatures** via napi-rs's compile-time type-def mechanism. Sema contracts map to **branded TS types** so `simulate` outputs arrive typed in the editor; graded/statistical results carry their evidence fields in the type (§7.2).

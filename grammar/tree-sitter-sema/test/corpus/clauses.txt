@@ -1,0 +1,484 @@
+================================================================================
+Collector modes, retentions and local export
+================================================================================
+
+collector Telemetry:
+    latency: float mode series retention ring(1000)
+    seen: str retention limit(50) mode set
+    tags: str mode bag
+    status: str = "idle" mode last
+    export local
+
+--------------------------------------------------------------------------------
+
+(module
+  (collector_definition
+    (identifier)
+    (collector_field
+      (identifier)
+      (type
+        (dotted_name
+          (identifier)))
+      (collector_mode)
+      (retention
+        (number)))
+    (collector_field
+      (identifier)
+      (type
+        (dotted_name
+          (identifier)))
+      (retention
+        (number))
+      (collector_mode))
+    (collector_field
+      (identifier)
+      (type
+        (dotted_name
+          (identifier)))
+      (collector_mode))
+    (collector_field
+      (identifier)
+      (type
+        (dotted_name
+          (identifier)))
+      (string
+        (string_start)
+        (string_content)
+        (string_end))
+      (collector_mode))
+    (export_clause)))
+
+================================================================================
+Collector export sink is not a clause
+:error
+================================================================================
+
+collector Telemetry:
+    latency: float
+    export otel endpoint="http://collector"
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+Collector histogram mode is not a mode
+:error
+================================================================================
+
+collector Telemetry:
+    latency: float mode histogram
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+Singleton lifetimes
+================================================================================
+
+component Ledger:
+    lifetime singleton
+    inject:
+        cfg: LedgerConfig named "primary"
+
+provide make_ledger() -> Ledger lifetime singleton:
+    return Ledger()
+
+container App:
+    config LedgerConfig
+    bind Ledger = make_ledger lifetime singleton
+
+--------------------------------------------------------------------------------
+
+(module
+  (component_definition
+    (identifier)
+    (lifetime_clause
+      (lifetime))
+    (inject_block
+      (inject_field
+        (identifier)
+        (type
+          (dotted_name
+            (identifier)))
+        (string
+          (string_start)
+          (string_content)
+          (string_end)))))
+  (provide_definition
+    (identifier)
+    (parameters)
+    (type
+      (dotted_name
+        (identifier)))
+    (lifetime)
+    (block
+      (return_statement
+        (call
+          (identifier)
+          (argument_list)))))
+  (container_definition
+    (identifier)
+    (config_ref
+      (identifier))
+    (bind_clause
+      (type
+        (dotted_name
+          (identifier)))
+      (identifier)
+      (lifetime))))
+
+================================================================================
+Transient lifetime is not a lifetime
+:error
+================================================================================
+
+component Ledger:
+    lifetime transient
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+Container expose is not a clause
+:error
+================================================================================
+
+container App:
+    expose Ledger
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+Monitor capture, conformal martingale test and verdict handlers
+================================================================================
+
+monitor ScoreDrift on score:
+    capture confidence, len(tokens)
+    test conformal_martingale(alpha=0.05)
+    on drifted:
+        emit Drifted(name="score")
+    on undecided:
+        pass
+
+--------------------------------------------------------------------------------
+
+(module
+  (monitor_definition
+    (identifier)
+    (dotted_name
+      (identifier))
+    (capture_clause
+      (identifier)
+      (call
+        (identifier)
+        (argument_list
+          (identifier))))
+    (monitor_test_clause
+      (number))
+    (on_handler
+      (block
+        (emit_statement
+          (call
+            (identifier)
+            (argument_list
+              (keyword_argument
+                (identifier)
+                (string
+                  (string_start)
+                  (string_content)
+                  (string_end))))))))
+    (on_handler
+      (block
+        (pass_statement)))))
+
+================================================================================
+Monitor baseline is not a clause
+:error
+================================================================================
+
+monitor ScoreDrift on score:
+    baseline "golden.json"
+    test conformal_martingale()
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+Context states and transitions
+================================================================================
+
+context Chat:
+    state idle | drafting | done
+    slot history = []
+    transition idle -> drafting on start(topic: str):
+        replace slot history = [topic]
+        ensure len(topic) > 0
+
+--------------------------------------------------------------------------------
+
+(module
+  (context_definition
+    (identifier)
+    (context_state
+      (identifier)
+      (identifier)
+      (identifier))
+    (context_slot
+      (identifier)
+      (list))
+    (context_transition
+      (identifier)
+      (identifier)
+      (identifier)
+      (parameters
+        (parameter
+          (identifier)
+          (type
+            (dotted_name
+              (identifier)))))
+      (context_action
+        (identifier)
+        (list
+          (identifier)))
+      (ensure_clause
+        (comparison_operator
+          (call
+            (identifier)
+            (argument_list
+              (identifier)))
+          (number))))))
+
+================================================================================
+Policy justification and example groups
+================================================================================
+
+policy NoNetwork:
+    allow fs.read except "secrets/**"
+    forbid net.http
+    justification "the batch job runs offline"
+    examples:
+        allow:
+            read_file("data/a.txt")
+        deny:
+            fetch("https://example.com")
+
+--------------------------------------------------------------------------------
+
+(module
+  (policy_definition
+    (identifier)
+    (allow_rule
+      (effect_line
+        (policy_effect
+          (dotted_name
+            (identifier)
+            (identifier))
+          (except_effects
+            (string
+              (string_start)
+              (string_content)
+              (string_end))))))
+    (forbid_rule
+      (effect_line
+        (policy_effect
+          (dotted_name
+            (identifier)
+            (identifier)))))
+    (justification_clause
+      (string
+        (string_start)
+        (string_content)
+        (string_end)))
+    (examples_block
+      (example_case
+        (call
+          (identifier)
+          (argument_list
+            (string
+              (string_start)
+              (string_content)
+              (string_end)))))
+      (example_case
+        (call
+          (identifier)
+          (argument_list
+            (string
+              (string_start)
+              (string_content)
+              (string_end))))))))
+
+================================================================================
+Policy deny rule is not a rule
+:error
+================================================================================
+
+policy NoNetwork:
+    deny net.http
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+Policy budget rule is not a rule
+:error
+================================================================================
+
+policy Capped:
+    budget model_calls <= 3
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+Subscriber handle with optional name and row
+================================================================================
+
+subscriber Audit on Drifted:
+    sem "write every drift to the audit log"
+    handle event !{fs.write("audit/**")}:
+        pass
+
+subscriber Count on Drifted:
+    handle:
+        pass
+
+--------------------------------------------------------------------------------
+
+(module
+  (subscriber_definition
+    (identifier)
+    (dotted_name
+      (identifier))
+    (sem_clause
+      (string
+        (string_start)
+        (string_content)
+        (string_end)))
+    (handle_clause
+      (identifier)
+      (effect_row
+        (effect
+          (dotted_name
+            (identifier)
+            (identifier))
+          (argument_list
+            (string
+              (string_start)
+              (string_content)
+              (string_end)))))
+      (block
+        (pass_statement))))
+  (subscriber_definition
+    (identifier)
+    (dotted_name
+      (identifier))
+    (handle_clause
+      (block
+        (pass_statement)))))
+
+================================================================================
+Subscriber queue is not a clause
+:error
+================================================================================
+
+subscriber Audit on Drifted:
+    queue 10
+    handle event:
+        pass
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+Solve block holds var and constraint lines
+================================================================================
+
+def pick() -> None:
+    solve:
+        var x in range(10)
+        constraint x * x == 49
+
+--------------------------------------------------------------------------------
+
+(module
+  (function_definition
+    (identifier)
+    (parameters)
+    (type
+      (dotted_name
+        (identifier)))
+    (block
+      (solve_statement
+        (var_clause
+          (identifier)
+          (call
+            (identifier)
+            (argument_list
+              (number))))
+        (constraint_clause
+          (comparison_operator
+            (binary_operator
+              (identifier)
+              (identifier))
+            (number)))))))
+
+================================================================================
+Parallel options without a worker profile
+================================================================================
+
+ys = parallel xs map f ordered limit 4 on_error collect
+
+--------------------------------------------------------------------------------
+
+(module
+  (expression_statement
+    (assignment
+      (identifier)
+      (parallel_expression
+        (identifier)
+        (identifier)
+        (number)))))
+
+================================================================================
+Parallel by profile is rejected
+:error
+================================================================================
+
+ys = parallel xs map f by Pool
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+Worker declarations are rejected
+:error
+================================================================================
+
+worker Pool:
+    workers 4
+
+--------------------------------------------------------------------------------
+
+
+
+================================================================================
+Custom infix operators are rejected
+:error
+================================================================================
+
+operator infix "⊖" precedence additive (a: V, b: V) -> V:
+    return a
+
+--------------------------------------------------------------------------------
+
+

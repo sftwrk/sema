@@ -1,0 +1,1 @@
+Synthetic discovery fixture: no admitted JSON files.

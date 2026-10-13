@@ -19,6 +19,7 @@ Simplify an allowlisted mathematical expression with pinned SymPy and return imm
 - domain: safe non-evaluating mathematical expression grammar; 64 KiB per text argument, 10,000 AST nodes, depth 128, 16,384-bit literals, 256 KiB request, 1 MiB response, 512 MiB process-group RSS where host accounting is available, and 15 s per request; exact CPython 3.12.12 plus SymPy 1.14.0; governed runs deny until a production-confined subprocess runner exists
 - shape: scalar
 - returns: `CasResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - effects: `proc.run`
 - example: `cas.simplify("sin(x)^2 + cos(x)^2")`
 
@@ -29,6 +30,7 @@ Expand products and powers through the bounded external CAS worker.
 - domain: safe non-evaluating mathematical expression grammar; 64 KiB per text argument, 10,000 AST nodes, depth 128, 16,384-bit literals, 256 KiB request, 1 MiB response, 512 MiB process-group RSS where host accounting is available, and 15 s per request; exact CPython 3.12.12 plus SymPy 1.14.0; governed runs deny until a production-confined subprocess runner exists
 - shape: scalar
 - returns: `CasResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - effects: `proc.run`
 - example: `cas.expand("(x + y)^4")`
 
@@ -39,6 +41,7 @@ Factor a symbolic expression over SymPy's inferred domain; output remains unveri
 - domain: safe non-evaluating mathematical expression grammar; 64 KiB per text argument, 10,000 AST nodes, depth 128, 16,384-bit literals, 256 KiB request, 1 MiB response, 512 MiB process-group RSS where host accounting is available, and 15 s per request; exact CPython 3.12.12 plus SymPy 1.14.0; governed runs deny until a production-confined subprocess runner exists
 - shape: scalar
 - returns: `CasResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - effects: `proc.run`
 - example: `cas.factor("x^4 - 1")`
 
@@ -49,6 +52,7 @@ Cancel common rational-expression factors without claiming the omitted domain co
 - domain: safe non-evaluating mathematical expression grammar; 64 KiB per text argument, 10,000 AST nodes, depth 128, 16,384-bit literals, 256 KiB request, 1 MiB response, 512 MiB process-group RSS where host accounting is available, and 15 s per request; exact CPython 3.12.12 plus SymPy 1.14.0; governed runs deny until a production-confined subprocess runner exists
 - shape: scalar
 - returns: `CasResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - effects: `proc.run`
 - example: `cas.cancel("(x^2 - 1) / (x - 1)")`
 
@@ -59,6 +63,7 @@ Combine rational terms over a common denominator.
 - domain: safe non-evaluating mathematical expression grammar; 64 KiB per text argument, 10,000 AST nodes, depth 128, 16,384-bit literals, 256 KiB request, 1 MiB response, 512 MiB process-group RSS where host accounting is available, and 15 s per request; exact CPython 3.12.12 plus SymPy 1.14.0; governed runs deny until a production-confined subprocess runner exists
 - shape: scalar
 - returns: `CasResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - effects: `proc.run`
 - example: `cas.together("1/x + 1/y")`
 
@@ -69,6 +74,7 @@ Differentiate a broad elementary or special-function expression with respect to 
 - domain: safe non-evaluating mathematical expression grammar; 64 KiB per text argument, 10,000 AST nodes, depth 128, 16,384-bit literals, 256 KiB request, 1 MiB response, 512 MiB process-group RSS where host accounting is available, and 15 s per request; exact CPython 3.12.12 plus SymPy 1.14.0; governed runs deny until a production-confined subprocess runner exists
 - shape: scalar
 - returns: `CasResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - effects: `proc.run`
 - example: `cas.differentiate("exp(x) * sin(x)", "x")`
 
@@ -79,6 +85,7 @@ Request an indefinite symbolic integral; unevaluated Integral output is an hones
 - domain: safe non-evaluating mathematical expression grammar; 64 KiB per text argument, 10,000 AST nodes, depth 128, 16,384-bit literals, 256 KiB request, 1 MiB response, 512 MiB process-group RSS where host accounting is available, and 15 s per request; exact CPython 3.12.12 plus SymPy 1.14.0; governed runs deny until a production-confined subprocess runner exists
 - shape: scalar
 - returns: `CasResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - effects: `proc.run`
 - example: `cas.integrate("exp(-x^2)", "x")`
 
@@ -89,6 +96,7 @@ Solve one expression or equality for one named symbol and return the external pr
 - domain: safe non-evaluating mathematical expression grammar; 64 KiB per text argument, 10,000 AST nodes, depth 128, 16,384-bit literals, 256 KiB request, 1 MiB response, 512 MiB process-group RSS where host accounting is available, and 15 s per request; exact CPython 3.12.12 plus SymPy 1.14.0; governed runs deny until a production-confined subprocess runner exists
 - shape: scalar
 - returns: `CasResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - effects: `proc.run`
 - example: `cas.solve("x^3 - 1", "x")`
 
@@ -99,6 +107,7 @@ Compute a partial-fraction decomposition in one variable.
 - domain: safe non-evaluating mathematical expression grammar; 64 KiB per text argument, 10,000 AST nodes, depth 128, 16,384-bit literals, 256 KiB request, 1 MiB response, 512 MiB process-group RSS where host accounting is available, and 15 s per request; exact CPython 3.12.12 plus SymPy 1.14.0; governed runs deny until a production-confined subprocess runner exists
 - shape: scalar
 - returns: `CasResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - effects: `proc.run`
 - example: `cas.apart("1 / (x * (x + 1))", "x")`
 
@@ -109,6 +118,7 @@ Collect coefficients by powers of one named symbol.
 - domain: safe non-evaluating mathematical expression grammar; 64 KiB per text argument, 10,000 AST nodes, depth 128, 16,384-bit literals, 256 KiB request, 1 MiB response, 512 MiB process-group RSS where host accounting is available, and 15 s per request; exact CPython 3.12.12 plus SymPy 1.14.0; governed runs deny until a production-confined subprocess runner exists
 - shape: scalar
 - returns: `CasResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - effects: `proc.run`
 - example: `cas.collect("a*x + b*x + x^2", "x")`
 
@@ -119,6 +129,7 @@ Request a symbolic limit at one parsed point, including infinity constants admit
 - domain: safe non-evaluating mathematical expression grammar; 64 KiB per text argument, 10,000 AST nodes, depth 128, 16,384-bit literals, 256 KiB request, 1 MiB response, 512 MiB process-group RSS where host accounting is available, and 15 s per request; exact CPython 3.12.12 plus SymPy 1.14.0; governed runs deny until a production-confined subprocess runner exists
 - shape: scalar
 - returns: `CasResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - effects: `proc.run`
 - example: `cas.limit("sin(x) / x", "x", "0")`
 
@@ -129,6 +140,7 @@ Substitute one named symbol with another safely parsed expression.
 - domain: safe non-evaluating mathematical expression grammar; 64 KiB per text argument, 10,000 AST nodes, depth 128, 16,384-bit literals, 256 KiB request, 1 MiB response, 512 MiB process-group RSS where host accounting is available, and 15 s per request; exact CPython 3.12.12 plus SymPy 1.14.0; governed runs deny until a production-confined subprocess runner exists
 - shape: scalar
 - returns: `CasResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - effects: `proc.run`
 - example: `cas.substitute("x^2 + y", "x", "z + 1")`
 
@@ -139,6 +151,7 @@ Request a symbolic Laplace transform and retain convergence-condition output fro
 - domain: safe non-evaluating mathematical expression grammar; 64 KiB per text argument, 10,000 AST nodes, depth 128, 16,384-bit literals, 256 KiB request, 1 MiB response, 512 MiB process-group RSS where host accounting is available, and 15 s per request; exact CPython 3.12.12 plus SymPy 1.14.0; governed runs deny until a production-confined subprocess runner exists
 - shape: scalar
 - returns: `CasResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - effects: `proc.run`
 - example: `cas.laplace_transform("exp(-a*x)", "x", "s")`
 
@@ -149,6 +162,7 @@ Request a symbolic inverse Laplace transform.
 - domain: safe non-evaluating mathematical expression grammar; 64 KiB per text argument, 10,000 AST nodes, depth 128, 16,384-bit literals, 256 KiB request, 1 MiB response, 512 MiB process-group RSS where host accounting is available, and 15 s per request; exact CPython 3.12.12 plus SymPy 1.14.0; governed runs deny until a production-confined subprocess runner exists
 - shape: scalar
 - returns: `CasResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - effects: `proc.run`
 - example: `cas.inverse_laplace_transform("1 / (s + a)", "s", "x")`
 
@@ -159,6 +173,7 @@ Request a symbolic Fourier transform using SymPy's convention.
 - domain: safe non-evaluating mathematical expression grammar; 64 KiB per text argument, 10,000 AST nodes, depth 128, 16,384-bit literals, 256 KiB request, 1 MiB response, 512 MiB process-group RSS where host accounting is available, and 15 s per request; exact CPython 3.12.12 plus SymPy 1.14.0; governed runs deny until a production-confined subprocess runner exists
 - shape: scalar
 - returns: `CasResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - effects: `proc.run`
 - example: `cas.fourier_transform("exp(-x^2)", "x", "k")`
 
@@ -169,6 +184,7 @@ Request a symbolic inverse Fourier transform using SymPy's convention.
 - domain: safe non-evaluating mathematical expression grammar; 64 KiB per text argument, 10,000 AST nodes, depth 128, 16,384-bit literals, 256 KiB request, 1 MiB response, 512 MiB process-group RSS where host accounting is available, and 15 s per request; exact CPython 3.12.12 plus SymPy 1.14.0; governed runs deny until a production-confined subprocess runner exists
 - shape: scalar
 - returns: `CasResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - effects: `proc.run`
 - example: `cas.inverse_fourier_transform("exp(-k^2)", "k", "x")`
 
@@ -179,6 +195,7 @@ Produce a symbolic series through a checked order in 1..64, retaining the order 
 - domain: safe non-evaluating mathematical expression grammar; 64 KiB per text argument, 10,000 AST nodes, depth 128, 16,384-bit literals, 256 KiB request, 1 MiB response, 512 MiB process-group RSS where host accounting is available, and 15 s per request; exact CPython 3.12.12 plus SymPy 1.14.0; governed runs deny until a production-confined subprocess runner exists
 - shape: scalar
 - returns: `CasResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - effects: `proc.run`
 - example: `cas.series("exp(x)", "x", "0", 12)`
 
@@ -189,6 +206,7 @@ Request a symbolic finite or infinite sum over one named index.
 - domain: safe non-evaluating mathematical expression grammar; 64 KiB per text argument, 10,000 AST nodes, depth 128, 16,384-bit literals, 256 KiB request, 1 MiB response, 512 MiB process-group RSS where host accounting is available, and 15 s per request; exact CPython 3.12.12 plus SymPy 1.14.0; governed runs deny until a production-confined subprocess runner exists
 - shape: scalar
 - returns: `CasResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - effects: `proc.run`
 - example: `cas.summation("k^2", "k", "1", "n")`
 
@@ -199,6 +217,7 @@ Request a symbolic finite or infinite product over one named index.
 - domain: safe non-evaluating mathematical expression grammar; 64 KiB per text argument, 10,000 AST nodes, depth 128, 16,384-bit literals, 256 KiB request, 1 MiB response, 512 MiB process-group RSS where host accounting is available, and 15 s per request; exact CPython 3.12.12 plus SymPy 1.14.0; governed runs deny until a production-confined subprocess runner exists
 - shape: scalar
 - returns: `CasResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - effects: `proc.run`
 - example: `cas.product("k", "k", "1", "n")`
 

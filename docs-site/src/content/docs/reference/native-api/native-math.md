@@ -19,6 +19,7 @@ Cosine of x.
 - domain: finite real x (radians)
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.cos(0.5)`
 
 ## `math.sin(x) -> float | Tensor`
@@ -28,6 +29,7 @@ Sine of x.
 - domain: finite real x (radians)
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.sin(0.5)`
 
 ## `math.tan(x) -> float | Tensor`
@@ -37,6 +39,7 @@ Tangent of x.
 - domain: finite real x (radians)
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.tan(0.5)`
 
 ## `math.acos(x) -> float | Tensor`
@@ -46,6 +49,7 @@ Arc cosine, in radians.
 - domain: x in [-1, 1]
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.acos(0.5)`
 
 ## `math.asin(x) -> float | Tensor`
@@ -55,6 +59,7 @@ Arc sine, in radians.
 - domain: x in [-1, 1]
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.asin(0.5)`
 
 ## `math.atan(x) -> float | Tensor`
@@ -64,6 +69,7 @@ Arc tangent, in radians.
 - domain: finite real x
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.atan(0.5)`
 
 ## `math.cosh(x) -> float | Tensor`
@@ -73,6 +79,7 @@ Hyperbolic cosine.
 - domain: finite real x; result must stay finite
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.cosh(0.5)`
 
 ## `math.sinh(x) -> float | Tensor`
@@ -82,6 +89,7 @@ Hyperbolic sine.
 - domain: finite real x; result must stay finite
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.sinh(0.5)`
 
 ## `math.tanh(x) -> float | Tensor`
@@ -91,6 +99,7 @@ Hyperbolic tangent.
 - domain: finite real x
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.tanh(0.5)`
 
 ## `math.acosh(x) -> float | Tensor`
@@ -100,6 +109,7 @@ Inverse hyperbolic cosine.
 - domain: x &gt;= 1
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.acosh(1.5)`
 
 ## `math.asinh(x) -> float | Tensor`
@@ -109,6 +119,7 @@ Inverse hyperbolic sine.
 - domain: finite real x
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.asinh(0.5)`
 
 ## `math.atanh(x) -> float | Tensor`
@@ -118,6 +129,7 @@ Inverse hyperbolic tangent.
 - domain: x in (-1, 1)
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.atanh(0.5)`
 
 ## `math.exp(x) -> float | Tensor`
@@ -127,6 +139,7 @@ e raised to x.
 - domain: finite real x; result must stay finite
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.exp(1.0)`
 
 ## `math.exp2(x) -> float | Tensor`
@@ -136,6 +149,7 @@ e raised to x.
 - domain: finite real x; result must stay finite
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.exp2(3.0)`
 
 ## `math.expm1(x) -> float | Tensor`
@@ -145,6 +159,7 @@ exp(x) - 1, accurate near zero.
 - domain: finite real x; result must stay finite
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.expm1(0.5)`
 
 ## `math.ln(x) -> float | Tensor`
@@ -154,6 +169,7 @@ Natural logarithm.
 - domain: x &gt; 0
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.ln(2.0)`
 
 ## `math.log2(x) -> float | Tensor`
@@ -163,6 +179,7 @@ Base-2 logarithm.
 - domain: x &gt; 0
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.log2(8.0)`
 
 ## `math.log10(x) -> float | Tensor`
@@ -172,6 +189,7 @@ Base-10 logarithm.
 - domain: x &gt; 0
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.log10(100.0)`
 
 ## `math.log1p(x) -> float | Tensor`
@@ -181,6 +199,7 @@ ln(1 + x), accurate near zero.
 - domain: x &gt; -1
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.log1p(0.5)`
 
 ## `math.sqrt(x) -> float | Tensor`
@@ -190,6 +209,7 @@ Square root.
 - domain: x &gt;= 0
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.sqrt(2.0)`
 
 ## `math.cbrt(x) -> float | Tensor`
@@ -199,6 +219,7 @@ Cube root (defined for negative x).
 - domain: finite real x
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.cbrt(-8.0)`
 
 ## `math.abs(x) -> float | Tensor`
@@ -208,6 +229,7 @@ Absolute value (float kernel).
 - domain: finite real x
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.abs(-2.5)`
 
 ## `math.fabs(x) -> float | Tensor`
@@ -217,6 +239,7 @@ Absolute value (float kernel; alias of abs).
 - domain: finite real x
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.fabs(-2.5)`
 
 ## `math.fract(x) -> float | Tensor`
@@ -226,6 +249,7 @@ Fractional part (x - trunc(x)).
 - domain: finite real x
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.fract(2.75)`
 
 ## `math.degrees(x) -> float | Tensor`
@@ -235,6 +259,7 @@ Radians to degrees.
 - domain: finite real x (radians)
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.degrees(1.0)`
 
 ## `math.rad2deg(x) -> float | Tensor`
@@ -244,6 +269,7 @@ Radians to degrees (alias of degrees).
 - domain: finite real x (radians)
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.rad2deg(1.0)`
 
 ## `math.radians(x) -> float | Tensor`
@@ -253,6 +279,7 @@ Degrees to radians.
 - domain: finite real x (degrees)
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.radians(180.0)`
 
 ## `math.deg2rad(x) -> float | Tensor`
@@ -262,6 +289,7 @@ Degrees to radians (alias of radians).
 - domain: finite real x (degrees)
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.deg2rad(180.0)`
 
 ## `math.recip(x) -> float | Tensor`
@@ -271,6 +299,7 @@ Reciprocal 1/x.
 - domain: x != 0
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.recip(4.0)`
 
 ## `math.sign(x) -> float | Tensor`
@@ -280,6 +309,7 @@ Sign of x as -1.0, 0.0 (signed zero), or 1.0.
 - domain: finite real x
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.sign(-3.5)`
 
 ## `math.sgn(x) -> float | Tensor`
@@ -289,6 +319,7 @@ Sign of x (alias of sign).
 - domain: finite real x
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.sgn(-3.5)`
 
 ## `math.erf(x) -> float | Tensor`
@@ -298,6 +329,7 @@ Gauss error function.
 - domain: finite real x
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.erf(0.5)`
 
 ## `math.erfc(x) -> float | Tensor`
@@ -307,6 +339,7 @@ Complementary error function 1 - erf(x).
 - domain: finite real x
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.erfc(0.5)`
 
 ## `math.gamma(x) -> float | Tensor`
@@ -316,6 +349,7 @@ Gamma function Γ(x).
 - domain: finite real x, not a nonpositive integer; result must stay finite
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.gamma(4.5)`
 
 ## `math.lgamma(x) -> float | Tensor`
@@ -325,6 +359,7 @@ Natural log of |Γ(x)|.
 - domain: finite real x, not a nonpositive integer
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.lgamma(4.5)`
 
 ## `math.log(x, base?) -> float | Tensor`
@@ -334,7 +369,31 @@ Natural logarithm, or the base-`base` logarithm with two arguments.
 - domain: x &gt; 0; base &gt; 0 and base != 1 when given
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.log(81.0, 3.0)`
+
+# kernel
+
+## `math.kernel(equation) -> any`
+
+Compile an equation to native code now and return it; an equation outside the kernel fragment is a KernelError (reported statically by `sema check`). Kernel-able equations run natively either way, bit-identical to interpretation.
+
+- domain: an f64-lane equation (every parameter `f64` or `Vec[f64]`) whose body stays inside the kernel fragment
+- shape: introspection
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- example: `math.kernel(kernel_probe)`
+
+## `math.kernel_batch_f32(equation, rows) -> any`
+
+Run a bounded equation batch on Metal with explicit approximate f32 semantics; return values plus actual device, timing and buffer metrics. Does not alter the CPU-f64 kernel contract or certify physical accuracy.
+
+- domain: macOS Metal; scalar-input native equation; nonempty finite numeric rows explicitly rounded to f32; at most 2^20 rows and 64MiB input/output buffers; no CPU fallback
+- shape: introspection
+- returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
+- effects: `clock.read`
+- example: `math.kernel_batch_f32(kernel_probe, [[0.25]])`
 
 # binary
 
@@ -345,6 +404,7 @@ Arc tangent of y/x using both signs to pick the quadrant.
 - domain: finite reals (signed zeros respected)
 - shape: elementwise (binary broadcast)
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.atan2(0.75, -0.25)`
 
 ## `math.hypot(x, y) -> float | Tensor`
@@ -354,6 +414,7 @@ Euclidean norm sqrt(x² + y²) without intermediate overflow.
 - domain: finite reals; result must stay finite
 - shape: elementwise (binary broadcast)
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.hypot(3.0, 4.0)`
 
 ## `math.copysign(magnitude, sign) -> float | Tensor`
@@ -363,6 +424,7 @@ Magnitude of the first argument with the sign of the second.
 - domain: finite reals
 - shape: elementwise (binary broadcast)
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.copysign(3.0, -0.0)`
 
 ## `math.pow(base, exponent) -> float | Tensor`
@@ -372,6 +434,7 @@ base raised to exponent (float power).
 - domain: finite reals; negative base needs an integral exponent; result must stay finite
 - shape: elementwise (binary broadcast)
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.pow(2.0, 10.5)`
 
 ## `math.fmod(x, y) -> float | Tensor`
@@ -381,6 +444,7 @@ C-style remainder with the sign of x.
 - domain: finite reals, y != 0
 - shape: elementwise (binary broadcast)
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.fmod(-7.5, 2.0)`
 
 ## `math.remainder(x, y) -> float | Tensor`
@@ -390,6 +454,7 @@ IEEE 754 remainder (nearest-multiple, ties to even).
 - domain: finite reals, y != 0
 - shape: elementwise (binary broadcast)
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.remainder(7.0, 2.0)`
 
 ## `math.nextafter(x, toward) -> float | Tensor`
@@ -399,6 +464,7 @@ Next representable f64 after x toward the second argument.
 - domain: finite reals
 - shape: elementwise (binary broadcast)
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.nextafter(1.0, 2.0)`
 
 # integer
@@ -410,6 +476,7 @@ n! with checked i64 overflow.
 - domain: int 0 &lt;= n &lt;= 20 (i64 result)
 - shape: scalar
 - returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.factorial(12)`
 
 ## `math.comb(n, k) -> int`
@@ -419,6 +486,7 @@ Binomial coefficient C(n, k) with checked i64 overflow.
 - domain: ints n &gt;= 0, k &gt;= 0 (0 when k &gt; n)
 - shape: scalar
 - returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.comb(10, 3)`
 
 ## `math.perm(n, k?) -> int`
@@ -428,6 +496,7 @@ Partial permutations P(n, k) with checked i64 overflow.
 - domain: ints n &gt;= 0, k &gt;= 0 (k defaults to n; 0 when k &gt; n)
 - shape: scalar
 - returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.perm(10, 3)`
 
 ## `math.gcd(values...) -> int`
@@ -437,6 +506,7 @@ Greatest common divisor of the arguments.
 - domain: any i64 ints (absolute values; 0 with no arguments)
 - shape: scalar
 - returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.gcd(12, 18, 30)`
 
 ## `math.lcm(values...) -> int`
@@ -446,6 +516,7 @@ Least common multiple of the arguments with checked i64 overflow.
 - domain: any i64 ints (0 if any argument is 0); checked overflow
 - shape: scalar
 - returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.lcm(4, 6)`
 
 ## `math.isqrt(n) -> int`
@@ -455,6 +526,7 @@ Integer square root: floor of the exact square root.
 - domain: int n &gt;= 0
 - shape: scalar
 - returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.isqrt(17)`
 
 # rounding
@@ -466,6 +538,7 @@ Largest integer &lt;= x.
 - domain: finite scalar (exact for int/rational; i64-checked result) or tensor (stays f64)
 - shape: elementwise
 - returns: `int | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.floor(2.75)`
 
 ## `math.ceil(x) -> int | Tensor`
@@ -475,6 +548,7 @@ Smallest integer &gt;= x.
 - domain: finite scalar (exact for int/rational; i64-checked result) or tensor (stays f64)
 - shape: elementwise
 - returns: `int | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.ceil(2.25)`
 
 ## `math.trunc(x) -> int | Tensor`
@@ -484,6 +558,7 @@ Integer part of x (toward zero).
 - domain: finite scalar (exact for int/rational; i64-checked result) or tensor (stays f64)
 - shape: elementwise
 - returns: `int | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.trunc(-2.75)`
 
 ## `math.round(x) -> int | Tensor`
@@ -493,6 +568,7 @@ Nearest integer, ties to even.
 - domain: finite scalar (exact for int/rational; i64-checked result) or tensor (stays f64)
 - shape: elementwise
 - returns: `int | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.round(2.5)`
 
 # tensor
@@ -505,6 +581,7 @@ Build a typed Tensor from rectangular nested data.
 - shape: constructor
 - returns: `Tensor`
 - keywords: `dtype`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.tensor([1.0, 2.0], dtype="f64")`
 
 ## `math.matmul(a, b) -> Tensor`
@@ -514,6 +591,7 @@ Matrix product (or matrix·vector), shape-checked.
 - domain: 2-D shapes (m,k)·(k,n), or matrix·vector; typed ShapeError otherwise
 - shape: contraction
 - returns: `Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.matmul(math.eye(2), math.ones([2, 2]))`
 
 ## `math.dot(a, b) -> float`
@@ -523,6 +601,7 @@ Dot product of two vectors.
 - domain: two equal-length 1-D vectors (bounded reduction work)
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.dot(math.tensor([1.0, 2.0]), math.tensor([3.0, 4.0]))`
 
 ## `math.zeros(shape) -> Tensor`
@@ -532,6 +611,7 @@ Tensor of zeros with the given shape.
 - domain: nonnegative exact int or list/tuple of them (bounded elements)
 - shape: constructor
 - returns: `Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.zeros([2, 3])`
 
 ## `math.ones(shape) -> Tensor`
@@ -541,6 +621,7 @@ Tensor of ones with the given shape.
 - domain: nonnegative exact int or list/tuple of them (bounded elements)
 - shape: constructor
 - returns: `Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.ones(3)`
 
 ## `math.eye(n) -> Tensor`
@@ -550,6 +631,7 @@ n×n identity matrix.
 - domain: one nonnegative exact int dimension (bounded elements)
 - shape: constructor
 - returns: `Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.eye(2)`
 
 ## `math.arange(stop) -> Tensor`
@@ -559,6 +641,7 @@ n×n identity matrix.
 - domain: exact integer stop (negative yields an empty tensor; bounded elements)
 - shape: constructor
 - returns: `Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.arange(4)`
 
 # reduction
@@ -571,6 +654,7 @@ Mean; exact rational for exact inputs, float once any float enters, or determini
 - shape: reduction
 - returns: `rational | float | Tensor`
 - keywords: `axis`, `keepdims`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.mean([1.0, 2.0, 4.0])`
 
 ## `math.sum(values, start?) -> int | rational | float | Tensor`
@@ -581,6 +665,7 @@ Sum; exact for exact inputs, float once any float enters, or deterministic compl
 - shape: reduction
 - returns: `int | rational | float | Tensor`
 - keywords: `start`, `axis`, `keepdims`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.sum([1, 2, 3], start=4)`
 
 # constant
@@ -592,6 +677,7 @@ The circle constant π.
 - domain: attribute read; not callable
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.pi`
 
 ## `math.e: float`
@@ -601,6 +687,7 @@ Euler's number e.
 - domain: attribute read; not callable
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.e`
 
 ## `math.tau: float`
@@ -610,6 +697,7 @@ The circle constant τ = 2π.
 - domain: attribute read; not callable
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.tau`
 
 ## `math.inf: float`
@@ -619,6 +707,7 @@ Positive infinity (f64).
 - domain: attribute read; not callable
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.inf`
 
 ## `math.nan: float`
@@ -628,6 +717,7 @@ Quiet NaN (f64).
 - domain: attribute read; not callable
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `math.nan`
 
 

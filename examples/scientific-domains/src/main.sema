@@ -44,9 +44,9 @@ equation bounded_constraints() -> any:
     return (csp(domains, relations, 8), solve_constraints(domains, relations, 8), sat(domains, relations), sat([[0, 1]], [[[0], []]]))
 
 def bounded_units():
-    energy = quantity(2.0, "N") * quantity(3.0, "m")
-    bounds = quantity_uncertainty(quantity(10.0, "m"), quantity(0.1, "m"))
-    return (dimension(energy), dimension_check(energy, "J"), equivalent_unit("J", "N*m"), simplify_unit(physical_constant("c")), unit_prefix("k"), convert_unit(physical_constant("c"), "m*s^-1"), convert_unit(bounds[0], "m"), convert_unit(bounds[1], "m"), len(base_units()), len(derived_units()))
+    energy = Quantity(2.0, "N") * Quantity(3.0, "m")
+    bounds = quantity_uncertainty(Quantity(10.0, "m"), Quantity(0.1, "m"))
+    return (dimension(energy), dimension_check(energy, "J"), dimension_check("J", "N*m"), simplify_unit(physical_constant("c_light")), unit_prefix("k"), physical_constant("c_light").value_in("m*s^-1"), bounds[0].value_in("m"), bounds[1].value_in("m"), len(base_units()), len(derived_units()))
 
 equation bounded_interpolation() -> any:
     return (interpolate([0, 1, 2], [1, 3, 7], 1 / 2), polynomial_interpolate([0, 1, 2], [1, 3, 7]), polynomial_interpolate([0, 1, 2], [1, 2, 3]))
@@ -180,11 +180,11 @@ test "bounded SI units expose dimensions conversion and explicit uncertainty":
     evidence = bounded_units()
     check evidence[0] == [2, 1, -2, 0, 0, 0, 0]
     check evidence[1] and evidence[2]
-    check evidence[3] == "m*s^-1"
+    check evidence[3] == "m/s"
     check evidence[4] == 1000.0 and evidence[5] == 299792458.0
     check abs(evidence[6] - 9.9) < 0.000000000000001
     check abs(evidence[7] - 10.1) < 0.000000000000001
-    check evidence[8] == 7 and evidence[9] == 9
+    check evidence[8] == 7 and evidence[9] == 21
 
 test "bounded interpolation keeps exact lanes exact":
     evidence = bounded_interpolation()

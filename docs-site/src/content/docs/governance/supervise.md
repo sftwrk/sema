@@ -6,8 +6,8 @@ description: Governed self-healing in Sema — supervise scopes with enforced re
 `supervise` is Sema's structural recovery construct, and `heal` is its most powerful —
 and most tightly governed — rung. Where an ordinary program crashes or silently
 retries forever, a supervised scope follows a *fixed triage ladder*: clean-state
-restart, then a contract-declared fallback, then — only if you opted in — a
-synthesized repair that must pass an acceptance gauntlet before it touches anything.
+restart, then — only if you opted in — a synthesized repair that must pass an
+acceptance gauntlet, and finally a contract-declared fallback on exhaustion.
 
 The design lesson, borrowed from Erlang, is that recovery policy is *structural*, not
 a flag: supervision scopes with blast-radius scoping and restart budgets. And the
@@ -25,34 +25,38 @@ ever silent.
 
 ## Syntax
 
-```sema
-supervise ingest_workers:
-    restart limit=3                      # Armstrong first: clean-state retry
-    fallback cached_summaries()          # contract-declared degraded mode
-    heal budget=2:                       # synthesis is the LAST rung
-        require smoke_suite_passes()     # gates are ordinary boolean expressions
-        require not regression_detected()
-        rollout shadow -> canary -> full # stages recorded in the journal
-        return batch_work()              # the supervised body follows the clauses
+**Non-runnable sketch.** Supervision-shape sketch, not runnable: cached_summaries, batch_work, smoke_suite_passes and regression_detected must be real application functions, not no-op gates. The complete bounded recovery program follows below.
+
+```text
+def run_batch() -> str:
+    supervise ingest_workers:                # a block inside a function body
+        restart limit=3, window=60s          # Armstrong first: clean-state retry
+        fallback cached_summaries()          # contract-declared degraded mode
+        heal attempts=2, window=1h:          # synthesis is the LAST rung
+            require smoke_suite_passes()     # gates are ordinary boolean expressions
+            require not regression_detected()
+            rollout shadow -> canary -> full # stages recorded in the journal
+        return batch_work()                  # the supervised body follows the clauses
 ```
 
-The config clauses come first, in the same block as the work they protect. Two
-honesty notes up front:
+The config clauses come first, as *direct* lines of the `supervise:` block that
+holds the work they protect. The vocabulary is closed, and `sema check` rejects
+(and load refuses) anything else:
 
-- **`restart window="…"`, `heal window="…"`, and `heal scope=…` parse and are
-  recorded in the journal, but are not enforced yet** — they are §5.11 target
-  spec. `sema check` warns on each of them so a program cannot silently rely on
-  a time-window or scope bound that nothing implements. `restart limit=` and
-  `heal budget=` are the enforced bounds.
-- **`lane` and `enter` are not supervise vocabulary.** They never had semantics
-  inside a `def` body, and `sema check` now flags them as unrecognized
-  statements instead of accepting them silently. `lane` is a real clause in
-  [`worker` execution profiles](/quick/declarations/) (`worker Pool: lane
-  best_effort`), where it governs `parallel … by` scheduling.
+- **`restart`** takes only `limit=N` and `window=D`; **`heal`** takes only
+  `attempts=N` and `window=D` (duration literals, not strings) — the windows are
+  enforced sliding windows. `heal scope=` and `heal budget=` are rejected, as are
+  kwargs on the `supervise` line itself (`supervise s restart=2:` → write
+  `restart limit=2` inside).
+- A `heal:` block holds only `require <gate>` lines and `rollout a -> b`.
+  `restart`/`fallback`/`heal` nested under an `if` (never read), `rollout` outside
+  `heal:`, and `lane`/`enter` (unknown statements) are errors.
 
 ## Execution order
 
 What actually happens at runtime, with the journal record written at every edge:
+
+**Non-runnable sketch.** Non-runnable architecture diagram; arrows describe control flow, not executable source.
 
 ```mermaid
 flowchart TD
@@ -68,20 +72,19 @@ flowchart TD
     M -->|"staged (default) — recorded\nfor external application"| F
     Q -->|"any gate fails — patch rejected"| F{"fallback\ndeclared?"}
     H -->|"no — budget spent\nor no heal clause"| F
-    F -->|"yes — journal: decision fallback\n(value evaluated, then discarded)"| C["scope recovers; execution\ncontinues after the block"]
+    F -->|"yes — journal: decision fallback\n(value evaluated, then returned)"| C["callable returns fallback;\ncaller may continue"]
     F -->|"no"| X["failure re-raised\nto the caller"]
 ```
 
-<img class="diagram diagram-light" src="/diagrams/supervise-flow-light.svg" alt="Supervise execution order: entering the scope journals supervise.enter; each body failure journals supervise.failure; while restart limit remains, decision restart re-runs the body; on exhaustion, if heal is declared and gauntlet attempts remain under budget, the model proposes a minimal patch and every require gate is journaled as decision heal.gate; an accepted patch is journaled as modification heal.patch with rollout stages as decision heal.rollout, and in live mode hot-swaps and re-runs the body; otherwise the declared fallback is evaluated, journaled as decision fallback with its value discarded, and execution continues after the block — or the failure is re-raised when no fallback exists." />
-<img class="diagram diagram-dark" src="/diagrams/supervise-flow-dark.svg" alt="Supervise execution order: entering the scope journals supervise.enter; each body failure journals supervise.failure; while restart limit remains, decision restart re-runs the body; on exhaustion, if heal is declared and gauntlet attempts remain under budget, the model proposes a minimal patch and every require gate is journaled as decision heal.gate; an accepted patch is journaled as modification heal.patch with rollout stages as decision heal.rollout, and in live mode hot-swaps and re-runs the body; otherwise the declared fallback is evaluated, journaled as decision fallback with its value discarded, and execution continues after the block — or the failure is re-raised when no fallback exists." />
+<img class="diagram diagram-light" src="/diagrams/supervise-flow-light.svg" alt="Supervise execution order: entering the scope journals supervise.enter; each body failure journals supervise.failure; while restart limit remains, decision restart re-runs the body; on exhaustion, if heal is declared and gauntlet attempts remain under budget, the model proposes a minimal patch and every require gate is journaled as decision heal.gate; an accepted patch is journaled as modification heal.patch with rollout stages as decision heal.rollout, and in live mode hot-swaps and re-runs the body; otherwise the declared fallback is evaluated, journaled as decision fallback whose value returns from the enclosing callable; its caller may continue — or the failure is re-raised when no fallback exists." />
+<img class="diagram diagram-dark" src="/diagrams/supervise-flow-dark.svg" alt="Supervise execution order: entering the scope journals supervise.enter; each body failure journals supervise.failure; while restart limit remains, decision restart re-runs the body; on exhaustion, if heal is declared and gauntlet attempts remain under budget, the model proposes a minimal patch and every require gate is journaled as decision heal.gate; an accepted patch is journaled as modification heal.patch with rollout stages as decision heal.rollout, and in live mode hot-swaps and re-runs the body; otherwise the declared fallback is evaluated, journaled as decision fallback whose value returns from the enclosing callable; its caller may continue — or the failure is re-raised when no fallback exists." />
 
 Two consequences worth reading twice:
 
-- **The fallback value is discarded.** `fallback <expr>` is evaluated and
-  journaled, but it is *not* the value of the scope. The scope recovers and
-  execution continues after the `supervise` block — a `return` inside the
-  supervised body that never succeeded does not happen. Fallback is a declared
-  degraded *action*, not a substitute return value.
+- **Fallback returns from the enclosing callable.** `fallback <expr>` is
+  evaluated once and journaled; its value is the callable's recovery result.
+  Code after the `supervise` block in that callable does not run on this path.
+  A caller may continue after receiving the fallback value.
 - **The body re-runs from the top on every restart** — clean-state retry means
   the whole supervised body, not the failing statement.
 
@@ -90,26 +93,24 @@ Two consequences worth reading twice:
 | Clause | Semantics | Status |
 | --- | --- | --- |
 | `restart limit=N` | At most N clean re-runs of the body per scope entry; each one journals `decision: restart` | **Enforced** |
-| `restart window="…"` | Restart-intensity window | Recorded in the journal only; `sema check` warns (§5.11 target) |
-| `fallback <expr>` | On exhaustion: evaluated, journaled (`decision: fallback`), value discarded, scope recovers | **Enforced** |
-| `heal budget=N:` | At most N gauntlet attempts per scope entry. Non-positive or non-integer budgets are a typed error — fail-closed, never a silent default | **Enforced** |
-| `heal window="…"` / `heal scope=…` | Heal-rate window / blast-radius scope | Recorded in the journal only; `sema check` warns (§5.11 target) |
-| `require <expr>` (inside `heal:`) | An acceptance gate — an ordinary boolean expression, evaluated after the patch proposal; every gate journals `decision: heal.gate` with `pass`/`fail` | **Enforced** |
+| `restart window=60s` | Sliding restart-intensity window: only restarts within the window count toward `limit` | **Enforced** |
+| `fallback <expr>` | On exhaustion: evaluated once, journaled (`decision: fallback`), returned from the enclosing callable | **Enforced** |
+| `heal attempts=N:` | At most N gauntlet attempts per scope entry. Non-positive or non-integer counts are a typed error — fail-closed, never a silent default | **Enforced** |
+| `heal window=1h` | Sliding heal-rate window: only attempts within the window count toward `attempts` | **Enforced** |
 | `rollout a -> b -> c` (inside `heal:`) | Deployment stages of an accepted patch, journaled as `decision: heal.rollout` per stage | Journal-recorded (observed) only |
-| `rollout` outside `heal:` | Nothing — parsed but ignored | `sema check` warns: move it under `heal:` |
-| `lane` / `enter` | Nothing — removed from supervise vocabulary | `sema check` flags them; `lane` belongs to `worker` profiles |
 
 ## The heal gauntlet
 
-When restarts are exhausted and the gauntlet budget (`heal budget=N`) has attempts
+When restarts are exhausted and the gauntlet budget (`heal attempts=N`) has attempts
 left, the runtime:
 
 1. **Proposes a patch.** The failure (error, location, source context) is packed
    into a prompt and the configured model is asked for a *minimal* fix, capped at
    128 output tokens. The call and the proposal are journaled
    (`decision: model.invoke`, `decision: heal.suggestion`). With no generation
-   model configured, the deterministic engine returns a placeholder proposal —
-   which the gates then judge like any other candidate.
+   model configured, invocation fails typed unless `[engine] deterministic = true`
+   explicitly selects the test engine. Its fixture proposal is not a real repair;
+   the same gates still decide whether it is admitted.
 2. **Evaluates every gate.** Each `require` in the `heal:` block is an ordinary
    boolean expression evaluated in the enclosing scope. Every gate lands in the
    journal as `decision: heal.gate` with its source text and `pass`/`fail`
@@ -126,7 +127,7 @@ left, the runtime:
    `fallback`.
 
 A hot-swapped patch that fails again re-enters the ladder and may trigger another
-gauntlet run — until `budget=N` is spent, after which the scope falls through to
+gauntlet run — until `attempts=N` is spent, after which the scope falls through to
 `fallback` (or re-raises).
 
 :::caution[Target spec, not today's builtins]
@@ -166,7 +167,7 @@ The debugger is honest about what can and cannot fire inside `supervise`:
   hook runs per statement per attempt, so a breakpoint in the body pauses on
   the first run *and* on each restart — you can watch the state the retry sees.
 - **Breakpoints on config-clause lines never fire — and now say so.** Lines
-  holding `restart`, `fallback`, `on_error`, and everything inside a `heal:`
+  holding `restart`, `fallback`, and everything inside a `heal:`
   body are configuration consumed when the scope is set up; the heal gates are
   evaluated by the gauntlet, outside the statement hook. A breakpoint set there
   verifies as `false` with an honest reason instead of silently never
@@ -188,29 +189,37 @@ The debugger is honest about what can and cannot fire inside `supervise`:
 A complete program, run under the deterministic engine
 (`[engine] deterministic = true`) with the default `staged` apply mode. The body
 always fails; the restart budget is spent; the gauntlet proposes a patch, one gate
-rejects it; the fallback recovers the scope:
+rejects it; the fallback returns to the caller:
+
+**Complete executable project — [`governance-supervise-3`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
 
 ```sema
 def parse_batch(path: str) -> int !{}:
     ensure 1 == 2                    # the batch always fails: drives the ladder
     return 0
 
-def main() -> int !{}:
+def run_batch() -> int !{model.invoke, observe.record}:
     supervise ingest:
         restart limit=1
         fallback 0
-        heal budget=1:
+        heal attempts=1:
             require 1 == 1           # first gate holds ...
             require 1 == 2           # ... second gate rejects the candidate
             rollout shadow -> canary -> full
         return parse_batch("statements.csv")
-    print("recovered; execution continues after the block")
-    return 0
+
+def main() -> None !{model.invoke, observe.record}:
+    recovered = run_batch()
+    ensure recovered == 0
+    print("recovered; caller continues after fallback")
 ```
 
-`sema run` prints the post-recovery line and exits 0. The journal
-(`.sema/runs/<run-id>/journal.jsonl`, hash-chain and timestamps elided) records
-every rung:
+The acceptance criterion is the caller's recovery line after receiving 0.
+The following schematic journal records illustrate the expected ladder (sequence
+numbers, paths and proposal text are not a captured run or golden output). The corrected current
+example returns from `run_batch` on fallback and prints in its caller:
+
+**Foreign/configuration example — not standalone Sema.** Illustrative output data, not executable Sema or a fresh verification record.
 
 ```json
 {"seq": 2,  "kind": "supervise.enter",   "scope": "ingest"}
@@ -224,13 +233,13 @@ every rung:
 {"seq": 10, "kind": "decision", "decision": "heal.gate", "scope": "ingest", "gate": "1 == 2", "result": "fail"}
 {"seq": 11, "kind": "decision", "decision": "heal",      "scope": "ingest", "verdict": "rejected", "reason": "a required acceptance gate did not hold"}
 {"seq": 12, "kind": "decision", "decision": "fallback",  "scope": "ingest", "value": "0"}
-{"seq": 13, "kind": "print",    "text": "recovered; execution continues after the block"}
+{"seq": 13, "kind": "print",    "text": "recovered; caller continues after fallback"}
 ```
 
 Read the ladder off the records: one failure per attempt (`supervise.failure`),
 one `decision: restart` while the limit lasts, the gauntlet's model call and
 suggestion, one `decision: heal.gate` per gate with its verbatim source text, the
-atomic rejection, and the journaled-then-discarded fallback value. Note what is
+atomic rejection, and the journaled fallback value returned to the caller. Note what is
 *absent*: no `modification: heal.patch` and no `decision: heal.rollout` — a
 rejected candidate stages nothing and rolls out nothing.
 
@@ -249,16 +258,16 @@ rejected candidate stages nothing and rolls out nothing.
 | `decision: heal.rollout` | Each rollout stage of an accepted patch | `stage` |
 | `decision: heal` (`verdict: applied`) | Hot-swapped patch re-runs the body | `attempt`, `of` (the heal budget) |
 | `decision: heal` (`verdict: rejected`) | A gate failed | `reason` |
-| `decision: fallback` | Fallback evaluated; scope recovers | `value` (journaled, then discarded) |
+| `decision: fallback` | Fallback evaluated once; enclosing callable returns | `value` (journaled, then returned) |
 
 ## How it's checked
 
-- `sema check` validates that `heal` appears only inside `supervise`, and warns
-  honestly on every accepted-but-unenforced clause: `restart window=`,
-  `heal window=`, `heal scope=` ("recorded in the journal but not enforced
-  yet"), and `rollout` outside a `heal:` block. `lane` and `enter` in a `def`
-  body are flagged as unrecognized statements.
-- `heal budget=` is validated at runtime, fail-closed: a non-positive or
+- `sema check` validates that `restart`/`fallback`/`heal` appear only as direct
+  lines of a `supervise:` block, that `heal:` holds only `require`/`rollout`, and
+  rejects every unimplemented spelling (`heal scope=`, `heal budget=`, kwargs on the
+  `supervise` line, `rollout` outside `heal:`, `lane`, `enter`). Windows are
+  duration literals (`window=60s`), never strings.
+- `heal attempts=` is validated at runtime, fail-closed: a non-positive or
   non-integer budget raises a typed `HealConfigError` that even the scope's own
   `fallback` does not swallow — never a silently clamped value.
 - Every attempt — restart, gate verdict, acceptance, rejection, rollout stage,

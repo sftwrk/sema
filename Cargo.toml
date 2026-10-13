@@ -7,6 +7,8 @@ members = [
     "crates/sema-cli",
     "crates/sema-lsp",
     "crates/sema-math",
+    "crates/sema-kernel",
+    "crates/sema-physics",
     "crates/sema-model",
 ]
 # The language-binding extensions link as CPython/Node addons, not normal
@@ -25,6 +27,15 @@ sema-syntax = { path = "crates/sema-syntax" }
 sema-core = { path = "crates/sema-core" }
 sema-runtime = { path = "crates/sema-runtime" }
 unicode-ident = "1.0.24"
+# Native equation kernels (crates/sema-kernel, LANGUAGE §5.28 "Native kernels").
+# Cranelift is Apache-2.0 WITH LLVM-exception (allowed in deny.toml); the
+# whole family is pinned to one exact release so the JIT ABI never drifts.
+cranelift-codegen = "=0.136.2"
+cranelift-frontend = "=0.136.2"
+cranelift-jit = "=0.136.2"
+cranelift-module = "=0.136.2"
+cranelift-native = "=0.136.2"
+rayon = "=1.12.0"
 
 # Dev/test builds keep line tables but drop full DWARF. Measured on this
 # workspace (M3 Max, clean target, nothing else running): a full
@@ -40,6 +51,17 @@ unicode-ident = "1.0.24"
 # binaries is the remaining structural win; see docs/REDESIGN-2026-07-25.md.
 [profile.dev]
 debug = "line-tables-only"
+
+# The physics engines' hot loops (crates/sema-physics) are optimized even in
+# dev/test builds: an unoptimized 1200-cell × 4000-steps/s network is ~20×
+# slower, which would make `sema run` of a physics program and the engine's
+# own validation tests unusable in debug. Results are bit-identical across
+# opt levels (no fast-math; same IEEE operations).
+[profile.dev.package.sema-physics]
+opt-level = 3
+
+[profile.dev.package.rayon-core]
+opt-level = 3
 
 # Optimized artifacts built by cargo-dist.
 [profile.dist]
@@ -57,6 +79,8 @@ installers = ["shell", "powershell"]
 # Proprietary releases publish only reviewed binaries/installers; GitHub's tag
 # archive remains available, while cargo-dist must not upload a workspace source bundle.
 source-tarball = false
+auto-includes = false
+include = ["README.md", "LICENSE", "TERMS.txt", "NOTICE", "security/native-notices/sema-math-NOTICES.txt", "security/native-notices/THIRD-PARTY-NOTICES.txt"]
 # A tag cannot reach artifact publication until the reusable locked test and
 # conformance workflow succeeds.
 plan-jobs = ["./release-gate"]
@@ -87,3 +111,24 @@ install-path = "CARGO_HOME"
 "actions/checkout" = "df4cb1c069e1874edd31b4311f1884172cec0e10"
 "actions/upload-artifact" = "043fb46d1a93c77aae656e7c1c64a875d1fc6a0a"
 "actions/download-artifact" = "3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c"
+
+# Exact upstream sources with manifest-only paste -> pastey migration.
+# security/rust-vendor.json binds the original archives and modified trees.
+[patch.crates-io]
+gemm-017 = { package = "gemm", path = "vendor/gemm-0.17.1" }
+gemm-018 = { package = "gemm", path = "vendor/gemm-0.18.2" }
+gemm-c32-017 = { package = "gemm-c32", path = "vendor/gemm-c32-0.17.1" }
+gemm-c32-018 = { package = "gemm-c32", path = "vendor/gemm-c32-0.18.2" }
+gemm-c64-017 = { package = "gemm-c64", path = "vendor/gemm-c64-0.17.1" }
+gemm-c64-018 = { package = "gemm-c64", path = "vendor/gemm-c64-0.18.2" }
+gemm-common-017 = { package = "gemm-common", path = "vendor/gemm-common-0.17.1" }
+gemm-common-018 = { package = "gemm-common", path = "vendor/gemm-common-0.18.2" }
+gemm-f16-017 = { package = "gemm-f16", path = "vendor/gemm-f16-0.17.1" }
+gemm-f16-018 = { package = "gemm-f16", path = "vendor/gemm-f16-0.18.2" }
+gemm-f32-017 = { package = "gemm-f32", path = "vendor/gemm-f32-0.17.1" }
+gemm-f32-018 = { package = "gemm-f32", path = "vendor/gemm-f32-0.18.2" }
+gemm-f64-017 = { package = "gemm-f64", path = "vendor/gemm-f64-0.17.1" }
+gemm-f64-018 = { package = "gemm-f64", path = "vendor/gemm-f64-0.18.2" }
+metal-027 = { package = "metal", path = "vendor/metal-0.27.0" }
+metal-029 = { package = "metal", path = "vendor/metal-0.29.0" }
+tokenizers = { path = "vendor/tokenizers-0.20.4" }

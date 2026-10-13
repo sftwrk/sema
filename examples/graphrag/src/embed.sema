@@ -29,19 +29,14 @@ def proj_entry(i: int, j: int, kdim: int):
     return (u * 2.0 - 1.0) / math.sqrt(float(kdim))
 
 pub def build_proj(kdim: int, dim: int) -> list[list[f64]] !{}:
-    p = []
-    for i in range(kdim):
-        row = []
-        for j in range(dim):
-            row.append(proj_entry(i, j, kdim))
-        p.append(row)
-    return p
+    return [[proj_entry(i, j, kdim) for j in range(dim)] for i in range(kdim)]
 
-# Interpreted reference projection (kept for benchmarking vs the native path).
-def project_loop(v: list[f64], proj: list[list[f64]], kdim: int, dim: int):
+# Interpreted reference projection (kept for benchmarking vs the native path):
+# the explicit accumulator loop is the point, so `s` is a `mut` binding.
+def project_loop(v: list[f64], proj: list[list[f64]], kdim: int, dim: int) -> list[f64] !{}:
     out = []
     for i in range(kdim):
-        s = 0.0
+        mut s = 0.0
         row = proj[i]
         for j in range(dim):
             s = s + row[j] * v[j]

@@ -60,89 +60,96 @@ pub(crate) struct BridgeTimeoutDirectiveError {
 }
 
 const C_ABI_TIMEOUT_UNSUPPORTED: &str =
-    "`timeout_ms` is unsupported for `c.abi` bridges because in-process native calls are not interruptible";
+    "`timeout` is unsupported for `c.abi` bridges because in-process native calls are not interruptible";
 
-fn expression_begins_with_timeout_ms(expression: &Expr) -> bool {
+fn expression_begins_with(expression: &Expr, word: &str) -> bool {
     match &expression.kind {
-        ExprKind::Name(name) => name == "timeout_ms",
+        ExprKind::Name(name) => name == word,
         ExprKind::Attr { obj, .. }
         | ExprKind::Index { obj, .. }
         | ExprKind::Slice { obj, .. }
         | ExprKind::SemIndex { obj, .. }
-        | ExprKind::Call { func: obj, .. } => expression_begins_with_timeout_ms(obj),
-        ExprKind::Unary { expr, .. } | ExprKind::Try(expr) => {
-            expression_begins_with_timeout_ms(expr)
-        }
+        | ExprKind::Call { func: obj, .. } => expression_begins_with(obj, word),
+        ExprKind::Unary { expr, .. } | ExprKind::Try(expr) => expression_begins_with(expr, word),
         ExprKind::Binary { left, .. }
         | ExprKind::Sim { left, .. }
-        | ExprKind::Tap { value: left, .. } => expression_begins_with_timeout_ms(left),
-        ExprKind::Cond { then, .. } => expression_begins_with_timeout_ms(then),
-        ExprKind::Is { value, .. } => expression_begins_with_timeout_ms(value),
+        | ExprKind::Tap { value: left, .. } => expression_begins_with(left, word),
+        ExprKind::Cond { then, .. } => expression_begins_with(then, word),
+        ExprKind::Is { value, .. } => expression_begins_with(value, word),
         _ => false,
     }
 }
 
-fn assignment_targets_timeout_ms(target: &AssignTarget) -> bool {
+fn assignment_targets(target: &AssignTarget, word: &str) -> bool {
     match target {
-        AssignTarget::Name(name) => name == "timeout_ms",
-        AssignTarget::Expr(expression) => expression_begins_with_timeout_ms(expression),
-        AssignTarget::Pattern(pattern) => pattern_targets_timeout_ms(pattern),
+        AssignTarget::Name(name) => name == word,
+        AssignTarget::Expr(expression) => expression_begins_with(expression, word),
+        AssignTarget::Pattern(pattern) => pattern_targets(pattern, word),
     }
 }
 
-fn pattern_targets_timeout_ms(pattern: &sema_core::ast::Pattern) -> bool {
+fn pattern_targets(pattern: &sema_core::ast::Pattern, word: &str) -> bool {
     match &pattern.kind {
-        sema_core::ast::PatternKind::Bind(name) => name == "timeout_ms",
+        sema_core::ast::PatternKind::Bind(name) => name == word,
         sema_core::ast::PatternKind::Ctor { path, args, fields } => {
-            path.iter().any(|name| name == "timeout_ms")
-                || args.iter().any(pattern_targets_timeout_ms)
-                || fields.iter().any(|(name, pattern)| {
-                    name == "timeout_ms" || pattern_targets_timeout_ms(pattern)
-                })
+            path.iter().any(|name| name == word)
+                || args.iter().any(|pattern| pattern_targets(pattern, word))
+                || fields
+                    .iter()
+                    .any(|(name, pattern)| name == word || pattern_targets(pattern, word))
         }
         sema_core::ast::PatternKind::Tuple(items) | sema_core::ast::PatternKind::Or(items) => {
-            items.iter().any(pattern_targets_timeout_ms)
+            items.iter().any(|pattern| pattern_targets(pattern, word))
         }
         _ => false,
     }
 }
 
-/// Parse the optional bridge request ceiling without allowing a malformed
-/// directive to collapse to the default. Static checking and runtime lowering
-/// both use this function so their accepted syntax and bounds cannot diverge.
+/// Parse the optional bridge request ceiling `timeout <duration>` (§5.10,
+/// §5.55) without allowing a malformed directive to collapse to the default.
+/// Static checking and runtime lowering both use this function so their
+/// accepted syntax and bounds cannot diverge.
 pub(crate) fn bridge_request_timeout(
     decl: &BridgeDecl,
 ) -> Result<Option<Duration>, BridgeTimeoutDirectiveError> {
     let mut directive = None;
     for statement in &decl.items {
+        let misuse = |message: &str| BridgeTimeoutDirectiveError {
+            span: statement.span,
+            message: message.into(),
+        };
         match &statement.kind {
-            StmtKind::Directive { name, .. } if name == &Directive::TimeoutMs => {
+            StmtKind::Directive { name, args, .. } if matches!(name, Directive::Custom(word) if word == "timeout_ms") =>
+            {
+                let fix = match args.first().map(|arg| &arg.kind) {
+                    Some(ExprKind::Lit(Lit::Int(ms))) => format!("`timeout {ms}ms`"),
+                    Some(ExprKind::Lit(Lit::Str(ms))) => format!("`timeout {ms}ms`"),
+                    _ => "`timeout 5s`".into(),
+                };
+                return Err(misuse(&format!(
+                    "`timeout_ms` was renamed: write {fix} (the timeout is a duration literal)"
+                )));
+            }
+            StmtKind::Directive { name, .. } if name == &Directive::Timeout => {
                 if directive.is_some() {
-                    return Err(BridgeTimeoutDirectiveError {
-                        span: statement.span,
-                        message: "`timeout_ms` may appear at most once in a bridge".into(),
-                    });
+                    return Err(misuse("`timeout` may appear at most once in a bridge"));
                 }
                 directive = Some(statement);
             }
-            StmtKind::Expr(expression) if expression_begins_with_timeout_ms(expression) => {
-                return Err(BridgeTimeoutDirectiveError {
-                    span: statement.span,
-                    message: "`timeout_ms` must use bridge directive syntax without parentheses or operators".into(),
-                });
+            StmtKind::Expr(expression) if expression_begins_with(expression, "timeout") => {
+                return Err(misuse(
+                    "`timeout` must use bridge directive syntax (`timeout 5s`) without parentheses or operators",
+                ));
             }
-            StmtKind::Assign { target, .. } if assignment_targets_timeout_ms(target) => {
-                return Err(BridgeTimeoutDirectiveError {
-                    span: statement.span,
-                    message: "`timeout_ms` must use bridge directive syntax and cannot be assigned"
-                        .into(),
-                });
+            StmtKind::Assign { target, .. } if assignment_targets(target, "timeout") => {
+                return Err(misuse(
+                    "`timeout` must use bridge directive syntax (`timeout 5s`) and cannot be assigned",
+                ));
             }
-            StmtKind::Field(field) if field.name == "timeout_ms" => {
-                return Err(BridgeTimeoutDirectiveError {
-                    span: statement.span,
-                    message: "`timeout_ms` must use bridge directive syntax and cannot be declared as a field".into(),
-                });
+            StmtKind::Field(field) if field.name == "timeout" => {
+                return Err(misuse(
+                    "`timeout` must use bridge directive syntax (`timeout 5s`) and cannot be declared as a field",
+                ));
             }
             _ => {}
         }
@@ -160,47 +167,24 @@ pub(crate) fn bridge_request_timeout(
     if args.len() != 1 || !kwargs.is_empty() || body.is_some() {
         return Err(BridgeTimeoutDirectiveError {
             span: statement.span,
-            message: "`timeout_ms` requires exactly one positional base-10 integer or quoted decimal string argument and no keyword arguments or body".into(),
+            message: "`timeout` takes exactly one duration literal (`timeout 5s`) and no keyword arguments or body".into(),
         });
     }
-
-    let maximum = crate::pybridge::process_limits::MAX_WORKER_REQUEST_TIMEOUT.as_millis() as u64;
-    let milliseconds = match &args[0].kind {
-        ExprKind::Lit(Lit::Str(raw)) => {
-            if raw.is_empty() || !raw.bytes().all(|byte| byte.is_ascii_digit()) {
-                return Err(BridgeTimeoutDirectiveError {
-                    span: args[0].span,
-                    message: "`timeout_ms` string must contain only base-10 digits".into(),
-                });
-            }
-            raw.parse::<u64>().map_err(|_| ())
-        }
-        ExprKind::Lit(Lit::Int(value)) => u64::try_from(*value).map_err(|_| ()),
-        ExprKind::Lit(Lit::BigInt(raw)) => raw.parse::<u64>().map_err(|_| ()),
-        _ => return Err(BridgeTimeoutDirectiveError {
-            span: args[0].span,
-            message:
-                "`timeout_ms` argument must be a base-10 integer or a quoted string containing one"
-                    .into(),
-        }),
-    }
-    .map_err(|_| BridgeTimeoutDirectiveError {
+    let timeout = crate::budget::duration_millis(
+        &args[0],
+        crate::pybridge::process_limits::MAX_WORKER_REQUEST_TIMEOUT,
+    )
+    .map_err(|message| BridgeTimeoutDirectiveError {
         span: args[0].span,
-        message: format!("`timeout_ms` must be within 1..={maximum} milliseconds"),
+        message: format!("`timeout` {message}"),
     })?;
-    if !(1..=maximum).contains(&milliseconds) {
-        return Err(BridgeTimeoutDirectiveError {
-            span: args[0].span,
-            message: format!("`timeout_ms` must be within 1..={maximum} milliseconds"),
-        });
-    }
     if decl.mode == "c.abi" {
         return Err(BridgeTimeoutDirectiveError {
             span: statement.span,
             message: C_ABI_TIMEOUT_UNSUPPORTED.into(),
         });
     }
-    Ok(Some(Duration::from_millis(milliseconds)))
+    Ok(Some(timeout))
 }
 
 impl LiveBridgeFamily {
@@ -690,6 +674,8 @@ impl Interp {
                 }
                 other => Err(format!("expected quaternion, got {}", other.type_name())),
             },
+            "quantity" | "Quantity" => coerce_quantity(v, args),
+            "duration" => coerce_dimension(v, Some(("duration".into(), sema_core::units::TIME))),
             "modint" | "ModInt" => match v {
                 Value::Domain(domain) if crate::domains::type_name(&domain) == "modint" => {
                     Ok(Value::Domain(domain))
@@ -718,6 +704,10 @@ impl Interp {
             "str" | "String" => match v {
                 value @ Value::Str(_) => Ok(value),
                 other => Err(format!("expected {name}, got {}", other.type_name())),
+            },
+            "bytes" => match v {
+                value @ Value::Bytes(_) => Ok(value),
+                other => Err(format!("expected bytes, got {}", other.type_name())),
             },
             "Signal" => {
                 if args.len() != 1 {
@@ -837,6 +827,32 @@ impl Interp {
                 }
             }
             "tuple" | "Tuple" => self.coerce_external_tuple(v, args),
+            "Result" if args.len() != 2 => {
+                Err("Result expects exactly two type arguments".to_string())
+            }
+            "Result" => {
+                let Value::Enum(result) = v else {
+                    return Err("expected native Result.Ok or Result.Err".to_string());
+                };
+                if result.enum_name != "Result" || result.payload.len() != 1 {
+                    return Err(
+                        "expected native Result.Ok or Result.Err with exactly one payload"
+                            .to_string(),
+                    );
+                }
+                let payload_type = match result.variant.as_str() {
+                    "Ok" => &args[0],
+                    "Err" => &args[1],
+                    _ => return Err("expected native Result.Ok or Result.Err".to_string()),
+                };
+                let original = &result.payload[0];
+                let coerced = self.coerce_to_type(original.clone(), payload_type)?;
+                if same_runtime_representation(original, &coerced) {
+                    Ok(Value::Enum(result))
+                } else {
+                    Ok(Value::enum_val("Result", &result.variant, vec![coerced]))
+                }
+            }
             "Option" if args.len() != 1 => {
                 Err("Option expects exactly one type argument".to_string())
             }
@@ -990,11 +1006,30 @@ impl Interp {
     }
 
     fn coerce_external_tuple(&self, value: Value, types: &[Type]) -> Result<Value, String> {
-        let values = match value {
-            Value::List(values) => values.borrow().clone(),
-            Value::Tuple(values) => values.as_ref().clone(),
-            other => return Err(format!("expected tuple, got {}", other.type_name())),
-        };
+        match value {
+            Value::Tuple(values) => match self.coerce_tuple_values(&values, types)? {
+                Some(converted) => Ok(Value::tuple(converted)),
+                None => Ok(Value::Tuple(values)),
+            },
+            Value::List(values) => {
+                let values = values.borrow();
+                let converted = self
+                    .coerce_tuple_values(&values, types)?
+                    .unwrap_or_else(|| values.clone());
+                Ok(Value::tuple(converted))
+            }
+            other => Err(format!("expected tuple, got {}", other.type_name())),
+        }
+    }
+
+    /// Preserve the tuple's identity when annotations only validate it. Otherwise
+    /// a tuple nested in a mutable list/struct falsely marks its owner changed and
+    /// silently detaches later mutations. Allocate only after a real conversion.
+    fn coerce_tuple_values(
+        &self,
+        values: &[Value],
+        types: &[Type],
+    ) -> Result<Option<Vec<Value>>, String> {
         if !types.is_empty() && values.len() != types.len() {
             return Err(format!(
                 "expected tuple of length {}, got {}",
@@ -1002,16 +1037,19 @@ impl Interp {
                 values.len()
             ));
         }
-        let values = if types.is_empty() {
-            values
-        } else {
-            values
-                .into_iter()
-                .zip(types)
-                .map(|(value, ty)| self.coerce_to_type(value, ty))
-                .collect::<Result<Vec<_>, _>>()?
-        };
-        Ok(Value::tuple(values))
+        let mut converted = None::<Vec<Value>>;
+        for (index, (value, ty)) in values.iter().zip(types).enumerate() {
+            let next = self.coerce_to_type(value.clone(), ty)?;
+            if let Some(items) = &mut converted {
+                items.push(next);
+            } else if !same_runtime_representation(value, &next) {
+                let mut items = Vec::with_capacity(values.len());
+                items.extend_from_slice(&values[..index]);
+                items.push(next);
+                converted = Some(items);
+            }
+        }
+        Ok(converted)
     }
 }
 
@@ -1118,6 +1156,32 @@ fn same_runtime_representation(left: &Value, right: &Value) -> bool {
         (Value::Struct(left), Value::Struct(right)) => Rc::ptr_eq(left, right),
         (Value::Enum(left), Value::Enum(right)) => Rc::ptr_eq(left, right),
         (Value::Tensor(left), Value::Tensor(right)) => Rc::ptr_eq(left, right),
+        (Value::Bytes(left), Value::Bytes(right)) => Rc::ptr_eq(left, right),
+        (Value::FiniteSet(left), Value::FiniteSet(right)) => Rc::ptr_eq(left, right),
+        (Value::Truth(left), Value::Truth(right)) => left == right,
+        (Value::Fn(left), Value::Fn(right)) => Rc::ptr_eq(left, right),
+        (Value::Lambda(left), Value::Lambda(right)) => Rc::ptr_eq(left, right),
+        (Value::Builtin(left), Value::Builtin(right)) => Rc::ptr_eq(left, right),
+        (Value::Bound(left), Value::Bound(right)) => Rc::ptr_eq(left, right),
+        (Value::Model(left), Value::Model(right)) => Rc::ptr_eq(left, right),
+        (Value::Policy(left), Value::Policy(right)) => Rc::ptr_eq(left, right),
+        (Value::Sim(left), Value::Sim(right)) => left.to_bits() == right.to_bits(),
+        (Value::Embedding(left), Value::Embedding(right)) => Rc::ptr_eq(left, right),
+        (Value::SparseMatrix(left), Value::SparseMatrix(right)) => Rc::ptr_eq(left, right),
+        (Value::Task(left), Value::Task(right)) => Rc::ptr_eq(left, right),
+        (Value::Agent(left), Value::Agent(right)) => Rc::ptr_eq(left, right),
+        (Value::Circuit(left), Value::Circuit(right)) => Rc::ptr_eq(left, right),
+        (Value::Code(left), Value::Code(right)) => Rc::ptr_eq(left, right),
+        (Value::Prompt(left), Value::Prompt(right)) => Rc::ptr_eq(left, right),
+        (Value::Type(left), Value::Type(right)) => Rc::ptr_eq(left, right),
+        (Value::Module(left), Value::Module(right)) => Rc::ptr_eq(left, right),
+        (Value::Suite(left), Value::Suite(right)) => Rc::ptr_eq(left, right),
+        (Value::Bridge(left), Value::Bridge(right)) => Rc::ptr_eq(left, right),
+        (Value::Error(left), Value::Error(right)) => Rc::ptr_eq(left, right),
+        (Value::Equation(left), Value::Equation(right)) => Rc::ptr_eq(left, right),
+        (Value::Decorated(left), Value::Decorated(right)) => Rc::ptr_eq(left, right),
+        (Value::Proceed(left), Value::Proceed(right)) => Rc::ptr_eq(left, right),
+        (Value::Physics(left), Value::Physics(right)) => Rc::ptr_eq(left, right),
         _ => false,
     }
 }
@@ -1496,5 +1560,72 @@ mod approval_resource_tests {
         assert!(resource.contains(":symbol=run:abi=F64Scalars%281%29"));
         assert!(!resource.contains(":compiler_"));
         assert!(resource.ends_with(":phase=discover"));
+    }
+}
+
+/// Marks an annotation failure caused by a dimension mismatch, so call
+/// boundaries raise `DimensionError` (not `TypeError`) with the blame.
+pub(crate) const DIMENSION_REASON: &str = "dimension mismatch: ";
+
+/// The error kind an annotation-coercion failure raises.
+pub(crate) fn annotation_error_kind(reason: &str) -> &'static str {
+    if reason.contains(DIMENSION_REASON) {
+        "DimensionError"
+    } else {
+        "TypeError"
+    }
+}
+
+/// `Quantity` accepts any quantity; `Quantity[<unit expr>]` (§5.55) only one
+/// of that dimension. `Quantity[1]` is dimensionless, i.e. a plain number.
+fn coerce_quantity(value: Value, args: &[Type]) -> Result<Value, String> {
+    let expected = match args.first().map(|arg| &arg.kind) {
+        None => None,
+        Some(TypeKind::Named { path, .. }) if path.len() == 1 => Some((
+            format!("Quantity[{}]", path[0]),
+            sema_core::units::dims_of(&path[0]).map_err(|error| error.to_string())?,
+        )),
+        Some(_) => return Err("Quantity takes one unit expression, e.g. Quantity[m/s]".into()),
+    };
+    coerce_dimension(value, expected)
+}
+
+/// The one quantity boundary check behind `Quantity`, `Quantity[u]`, and
+/// `duration` (≡ `Quantity[s]`): `expected` is the annotation as written plus
+/// its dimensions, or `None` for any quantity.
+fn coerce_dimension(
+    value: Value,
+    expected: Option<(String, sema_core::units::Dims)>,
+) -> Result<Value, String> {
+    let actual = crate::domains::as_quantity_val(&value).map(|quantity| quantity.dimensions());
+    match (expected, actual) {
+        (None, Some(_)) => Ok(value),
+        (Some((_, dims)), Some(actual)) if dims == actual => Ok(value),
+        (Some((_, dims)), None)
+            if dims == sema_core::units::DIMENSIONLESS
+                && matches!(value, Value::Int(_) | Value::Float(_)) =>
+        {
+            Ok(Value::Float(value.as_f64().unwrap_or_default()))
+        }
+        (Some((spelling, dims)), actual) => Err(format!(
+            "{DIMENSION_REASON}expected {spelling} — {}, got {}",
+            sema_core::units::describe_dims(dims),
+            match (actual, &value) {
+                (Some(actual), _) => format!(
+                    "{} ({})",
+                    sema_core::units::describe_dims(actual),
+                    value.display()
+                ),
+                (None, Value::Str(text)) => format!(
+                    "str \"{text}\"; quantities are literals: write `{text}` without quotes"
+                ),
+                (None, _) => format!(
+                    "{} ({}), which has no dimension",
+                    value.type_name(),
+                    value.display()
+                ),
+            }
+        )),
+        (None, None) => Err(format!("expected Quantity, got {}", value.type_name())),
     }
 }

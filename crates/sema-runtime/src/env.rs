@@ -204,6 +204,29 @@ impl Env {
         self.frame.borrow().contains_key(name)
     }
 
+    /// Whether this frame binds `name` with a plain immutable `NAME = expr`
+    /// (not `mut`, not a declared def/import/parameter).
+    pub fn binds_immutably(&self, name: &str) -> bool {
+        self.frame.borrow().contains_key(name) && self.immutable.borrow().contains_key(name)
+    }
+
+    /// Whether `name` is bound in a frame of this chain that lies below
+    /// `root` — a parameter or local shadowing `root`'s binding. Only a chain
+    /// that actually descends from `root` can shadow it.
+    pub fn shadows(&self, root: &Env, name: &str) -> bool {
+        let mut found = false;
+        let mut cur = self;
+        loop {
+            if Rc::ptr_eq(&cur.frame, &root.frame) {
+                return found;
+            }
+            found |= cur.frame.borrow().contains_key(name);
+            match &cur.parent {
+                Some(parent) => cur = parent,
+                None => return false,
+            }
+        }
+    }
 
     /// The bindings in this frame only (not the parent chain) — the debugger's
     /// "Locals" scope for a call frame (§5.48).
@@ -229,7 +252,12 @@ pub(crate) struct EnvSnapshot {
     dicts: Vec<(Rc<RefCell<crate::dict::DictVal>>, crate::dict::DictVal)>,
     structs: Vec<(Rc<crate::value::StructVal>, BTreeMap<String, Value>)>,
     models: Vec<(Rc<crate::value::ModelVal>, Option<Value>)>,
-    tasks: Vec<(Rc<crate::value::TaskVal>, crate::value::TaskState)>,
+    tasks: Vec<(
+        Rc<crate::value::TaskVal>,
+        crate::value::TaskState,
+        bool,
+        bool,
+    )>,
 }
 
 impl EnvSnapshot {
@@ -267,8 +295,10 @@ impl EnvSnapshot {
         for (model, config) in &self.models {
             *model.config.borrow_mut() = config.clone();
         }
-        for (task, state) in &self.tasks {
+        for (task, state, observed, tainted) in &self.tasks {
             *task.state.borrow_mut() = state.clone();
+            task.observed.set(*observed);
+            task.output_tainted.set(*tainted);
         }
         for (frame, values) in &self.frames {
             *frame.borrow_mut() = values.clone();
@@ -302,7 +332,12 @@ struct SnapshotCollector {
     dicts: Vec<(Rc<RefCell<crate::dict::DictVal>>, crate::dict::DictVal)>,
     structs: Vec<(Rc<crate::value::StructVal>, BTreeMap<String, Value>)>,
     models: Vec<(Rc<crate::value::ModelVal>, Option<Value>)>,
-    tasks: Vec<(Rc<crate::value::TaskVal>, crate::value::TaskState)>,
+    tasks: Vec<(
+        Rc<crate::value::TaskVal>,
+        crate::value::TaskState,
+        bool,
+        bool,
+    )>,
 }
 
 impl SnapshotCollector {
@@ -407,7 +442,12 @@ impl SnapshotCollector {
                         }
                         crate::value::TaskState::Cancelled => {}
                     }
-                    self.tasks.push((value.clone(), state));
+                    self.tasks.push((
+                        value.clone(),
+                        state,
+                        value.observed.get(),
+                        value.output_tainted.get(),
+                    ));
                 }
             }
             Value::Agent(value) => {
@@ -431,6 +471,12 @@ impl SnapshotCollector {
                 self.capture_value(&value.decorator)?;
                 for argument in &value.dec_args {
                     self.capture_value(argument)?;
+                }
+            }
+            Value::Proceed(value) => {
+                self.capture_value(&value.inner)?;
+                if let Some(captured) = &value.owner.captured {
+                    self.capture_env(captured)?;
                 }
             }
             _ => {}

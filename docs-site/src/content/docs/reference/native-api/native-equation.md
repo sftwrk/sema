@@ -8,7 +8,7 @@ sidebar:
 
 # equation operators
 
-Differential operators available inside `equation:` blocks (LANGUAGE §5.28) — not `math.` members.
+Operators available inside `equation:` blocks — not ordinary runtime members.
 
 # constants
 
@@ -19,6 +19,7 @@ Unicode equation alias of pi.
 - domain: immutable equation-scope constant; not callable
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `π`
 
 ## `ℯ: float`
@@ -28,6 +29,7 @@ Unicode equation alias of e.
 - domain: immutable equation-scope constant; not callable
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `ℯ`
 
 ## `τ: float`
@@ -37,6 +39,7 @@ Unicode equation alias of tau.
 - domain: immutable equation-scope constant; not callable
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `τ`
 
 ## `imaginary_unit: float | complex`
@@ -46,6 +49,7 @@ Finite complex unit i.
 - domain: immutable equation-scope constant; not callable
 - shape: scalar
 - returns: `float | complex`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `imaginary_unit`
 
 ## `ⅈ: float | complex`
@@ -55,6 +59,7 @@ Unicode equation alias of imaginary_unit.
 - domain: immutable equation-scope constant; not callable
 - shape: scalar
 - returns: `float | complex`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `ⅈ`
 
 ## `infinity: float`
@@ -64,6 +69,7 @@ Named equation alias of positive infinity.
 - domain: immutable equation-scope constant; not callable
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `infinity`
 
 ## `∞: float`
@@ -73,6 +79,7 @@ Mathematical positive-infinity literal.
 - domain: immutable equation-scope constant; not callable
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `∞`
 
 # elementary
@@ -84,6 +91,7 @@ Bounded elementary equation function with typed non-finite failure.
 - domain: one finite numeric, symbolic, or supported dense/domain value
 - shape: elementwise
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `exp(1.0)`
 
 ## `expm1(value) -> any`
@@ -93,6 +101,7 @@ Bounded elementary equation function with typed non-finite failure.
 - domain: one finite numeric, symbolic, or supported dense/domain value
 - shape: elementwise
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `expm1(0.25)`
 
 ## `log(value) -> any`
@@ -102,6 +111,7 @@ Bounded elementary equation function with typed non-finite failure.
 - domain: one finite numeric, symbolic, or supported dense/domain value
 - shape: elementwise
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `log(e)`
 
 ## `ln(value) -> any`
@@ -111,6 +121,7 @@ Bounded elementary equation function with typed non-finite failure.
 - domain: one finite numeric, symbolic, or supported dense/domain value
 - shape: elementwise
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `ln(e)`
 
 ## `log1p(value) -> any`
@@ -120,6 +131,7 @@ Bounded elementary equation function with typed non-finite failure.
 - domain: one finite numeric, symbolic, or supported dense/domain value
 - shape: elementwise
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `log1p(0.25)`
 
 ## `log2(value) -> any`
@@ -129,6 +141,7 @@ Bounded elementary equation function with typed non-finite failure.
 - domain: one finite numeric, symbolic, or supported dense/domain value
 - shape: elementwise
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `log2(8.0)`
 
 ## `log10(value) -> any`
@@ -138,6 +151,7 @@ Bounded elementary equation function with typed non-finite failure.
 - domain: one finite numeric, symbolic, or supported dense/domain value
 - shape: elementwise
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `log10(100.0)`
 
 ## `sin(value) -> any`
@@ -147,6 +161,7 @@ Bounded elementary equation function with typed non-finite failure.
 - domain: one finite numeric, symbolic, or supported dense/domain value
 - shape: elementwise
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `sin(pi / 2.0)`
 
 ## `cos(value) -> any`
@@ -156,6 +171,7 @@ Bounded elementary equation function with typed non-finite failure.
 - domain: one finite numeric, symbolic, or supported dense/domain value
 - shape: elementwise
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `cos(0.0)`
 
 ## `tan(value) -> any`
@@ -165,6 +181,7 @@ Bounded elementary equation function with typed non-finite failure.
 - domain: one finite numeric, symbolic, or supported dense/domain value
 - shape: elementwise
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `tan(0.0)`
 
 ## `asin(value) -> any`
@@ -174,6 +191,7 @@ Bounded elementary equation function with typed non-finite failure.
 - domain: one finite numeric, symbolic, or supported dense/domain value
 - shape: elementwise
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `asin(0.5)`
 
 ## `acos(value) -> any`
@@ -183,6 +201,7 @@ Bounded elementary equation function with typed non-finite failure.
 - domain: one finite numeric, symbolic, or supported dense/domain value
 - shape: elementwise
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `acos(0.5)`
 
 ## `atan(value) -> any`
@@ -192,6 +211,7 @@ Bounded elementary equation function with typed non-finite failure.
 - domain: one finite numeric, symbolic, or supported dense/domain value
 - shape: elementwise
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `atan(1.0)`
 
 ## `atan2(left, right) -> float`
@@ -201,6 +221,7 @@ Bounded binary elementary equation function with typed non-finite failure.
 - domain: two finite real numeric scalars
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `atan2(1.0, 1.0)`
 
 ## `sinh(value) -> any`
@@ -210,6 +231,7 @@ Bounded elementary equation function with typed non-finite failure.
 - domain: one finite numeric, symbolic, or supported dense/domain value
 - shape: elementwise
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `sinh(0.5)`
 
 ## `cosh(value) -> any`
@@ -219,6 +241,7 @@ Bounded elementary equation function with typed non-finite failure.
 - domain: one finite numeric, symbolic, or supported dense/domain value
 - shape: elementwise
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `cosh(0.5)`
 
 ## `tanh(value) -> any`
@@ -228,6 +251,7 @@ Bounded elementary equation function with typed non-finite failure.
 - domain: one finite numeric, symbolic, or supported dense/domain value
 - shape: elementwise
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `tanh(0.5)`
 
 ## `asinh(value) -> any`
@@ -237,6 +261,7 @@ Bounded elementary equation function with typed non-finite failure.
 - domain: one finite numeric, symbolic, or supported dense/domain value
 - shape: elementwise
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `asinh(0.5)`
 
 ## `acosh(value) -> any`
@@ -246,6 +271,7 @@ Bounded elementary equation function with typed non-finite failure.
 - domain: one finite numeric, symbolic, or supported dense/domain value
 - shape: elementwise
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `acosh(2.0)`
 
 ## `atanh(value) -> any`
@@ -255,6 +281,7 @@ Bounded elementary equation function with typed non-finite failure.
 - domain: one finite numeric, symbolic, or supported dense/domain value
 - shape: elementwise
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `atanh(0.5)`
 
 ## `hypot(left, right) -> float`
@@ -264,6 +291,7 @@ Bounded binary elementary equation function with typed non-finite failure.
 - domain: two finite real numeric scalars
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `hypot(3.0, 4.0)`
 
 ## `degrees(value) -> any`
@@ -273,6 +301,7 @@ Bounded elementary equation function with typed non-finite failure.
 - domain: one finite numeric, symbolic, or supported dense/domain value
 - shape: elementwise
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `degrees(pi)`
 
 ## `radians(value) -> any`
@@ -282,6 +311,7 @@ Bounded elementary equation function with typed non-finite failure.
 - domain: one finite numeric, symbolic, or supported dense/domain value
 - shape: elementwise
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `radians(180.0)`
 
 ## `conjugate(value) -> any`
@@ -291,6 +321,7 @@ Complex conjugation, preserving real values and dense shape.
 - domain: finite real/complex/symbolic scalar or rank-1/rank-2 dense real/complex value
 - shape: elementwise
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `conjugate(imaginary_unit)`
 
 ## `conj(value) -> any`
@@ -300,6 +331,7 @@ Compact alias of conjugate.
 - domain: same finite scalar and dense-container contract as conjugate
 - shape: elementwise
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `conj(imaginary_unit)`
 
 ## `overbar(value) -> any`
@@ -309,6 +341,7 @@ Textual alias of complex conjugation.
 - domain: same finite scalar and dense-container contract as conjugate
 - shape: elementwise
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `overbar(imaginary_unit)`
 
 ## `real_part(value) -> any`
@@ -318,6 +351,7 @@ Real-part projection preserving dense shape.
 - domain: finite real/complex/symbolic scalar or rank-1/rank-2 dense real/complex value
 - shape: elementwise
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `real_part(imaginary_unit)`
 
 ## `Re(value) -> any`
@@ -327,6 +361,7 @@ Conventional alias of real_part.
 - domain: same finite scalar and dense-container contract as real_part
 - shape: elementwise
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `Re(imaginary_unit)`
 
 ## `imag_part(value) -> any`
@@ -336,6 +371,7 @@ Imaginary-part projection preserving dense shape; real inputs yield exact or sha
 - domain: finite real/complex/symbolic scalar or rank-1/rank-2 dense real/complex value
 - shape: elementwise
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `imag_part(imaginary_unit)`
 
 ## `Im(value) -> any`
@@ -345,6 +381,7 @@ Conventional alias of imag_part.
 - domain: same finite scalar and dense-container contract as imag_part
 - shape: elementwise
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `Im(imaginary_unit)`
 
 ## `polar(value) -> any`
@@ -354,6 +391,7 @@ Principal polar pair (radius, angle) with angle in [-pi, pi].
 - domain: one finite real or complex scalar; radius must remain finite
 - shape: scalar
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `polar(imaginary_unit)`
 
 # rounding
@@ -365,6 +403,7 @@ Greatest-integer rounding, applied recursively to numeric containers.
 - domain: finite exact/float scalars, symbolic expressions, same-evaluation Approx evidence, recursively numeric list/tuple, rank-1/rank-2 dense-real Tensor, or Embedding coerced to rank-1 Tensor; at most 1,000,000 visited values and nesting depth 128; rank-0/higher-rank tensors, non-finite lanes, and non-numeric containers fail typed
 - shape: elementwise
 - returns: `int | rational | float | list | tuple | Tensor | Sym | Approx`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `floor(7 / 2)`
 
 ## `ceil(value) -> int | rational | float | list | tuple | Tensor | Sym | Approx`
@@ -374,6 +413,7 @@ Least-integer rounding, applied recursively to numeric containers.
 - domain: finite exact/float scalars, symbolic expressions, same-evaluation Approx evidence, recursively numeric list/tuple, rank-1/rank-2 dense-real Tensor, or Embedding coerced to rank-1 Tensor; at most 1,000,000 visited values and nesting depth 128; rank-0/higher-rank tensors, non-finite lanes, and non-numeric containers fail typed
 - shape: elementwise
 - returns: `int | rational | float | list | tuple | Tensor | Sym | Approx`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `ceil(-7 / 2)`
 
 ## `round(value) -> int | rational | float | list | tuple | Tensor | Sym | Approx`
@@ -383,6 +423,7 @@ Nearest-integer round-half-to-even, applied recursively to numeric containers.
 - domain: finite exact/float scalars, symbolic expressions, same-evaluation Approx evidence, recursively numeric list/tuple, rank-1/rank-2 dense-real Tensor, or Embedding coerced to rank-1 Tensor; at most 1,000,000 visited values and nesting depth 128; rank-0/higher-rank tensors, non-finite lanes, and non-numeric containers fail typed
 - shape: elementwise
 - returns: `int | rational | float | list | tuple | Tensor | Sym | Approx`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `round(5 / 2)`
 
 ## `trunc(value) -> int | rational | float | list | tuple | Tensor | Sym | Approx`
@@ -392,6 +433,7 @@ Round toward zero, applied recursively to numeric containers.
 - domain: finite exact/float scalars, symbolic expressions, same-evaluation Approx evidence, recursively numeric list/tuple, rank-1/rank-2 dense-real Tensor, or Embedding coerced to rank-1 Tensor; at most 1,000,000 visited values and nesting depth 128; rank-0/higher-rank tensors, non-finite lanes, and non-numeric containers fail typed
 - shape: elementwise
 - returns: `int | rational | float | list | tuple | Tensor | Sym | Approx`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `trunc(-7 / 2)`
 
 ## `fract(value) -> int | rational | float | list | tuple | Tensor | Sym | Approx`
@@ -401,6 +443,7 @@ Signed fractional part x - trunc(x), applied recursively to numeric containers.
 - domain: finite exact/float scalars, symbolic expressions, same-evaluation Approx evidence, recursively numeric list/tuple, rank-1/rank-2 dense-real Tensor, or Embedding coerced to rank-1 Tensor; at most 1,000,000 visited values and nesting depth 128; rank-0/higher-rank tensors, non-finite lanes, and non-numeric containers fail typed
 - shape: elementwise
 - returns: `int | rational | float | list | tuple | Tensor | Sym | Approx`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `fract(-7 / 2)`
 
 # symbolic
@@ -412,6 +455,7 @@ Canonical expanded multivariate polynomial in deterministic lexicographic variab
 - domain: bounded exact multivariate polynomial over QQ with at most 8 variables, degree 64, and 4096 terms
 - shape: symbolic
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `normalize(("x" + "y")^2)`
 
 ## `collect(expression, variable) -> any`
@@ -421,6 +465,7 @@ Collect an exact multivariate polynomial by descending powers of one variable.
 - domain: bounded exact multivariate polynomial over QQ and one symbolic collection variable
 - shape: symbolic
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `collect(("x" + "y")^2, "x")`
 
 ## `resultant(left, right, variable) -> any`
@@ -430,6 +475,7 @@ Exact multivariate resultant using a bounded division-free Sylvester determinant
 - domain: two bounded exact multivariate polynomials over QQ; Sylvester dimension at most 12
 - shape: symbolic
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `resultant("x"^2 - "y", "x" - 1, "x")`
 
 ## `groebner(polynomials, variables) -> any`
@@ -439,6 +485,7 @@ Reduced monic lexicographic Groebner basis from a bounded exact Buchberger compu
 - domain: 1..16 exact polynomials over QQ, 1..8 ordered variables, basis size at most 32 and at most 2048 Buchberger pairs
 - shape: symbolic
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `groebner(["x"^2 - "y", "x" * "y" - 1], ["x", "y"])`
 
 ## `normal_form(expression, basis, variables) -> any`
@@ -448,6 +495,7 @@ Deterministic exact multivariate remainder modulo an ordered polynomial basis.
 - domain: one exact polynomial, at most 32 exact basis polynomials, and 1..8 ordered variables
 - shape: symbolic
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `normal_form("x"^2, ["x"^2 - "y"], ["x", "y"])`
 
 ## `assumptions(expression) -> any`
@@ -457,6 +505,7 @@ Return the normalized explicit domain assumptions required by a symbolic express
 - domain: bounded real symbolic expression with representable nonzero, nonnegative, or positive definedness conditions
 - shape: symbolic
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `assumptions(1 / "x")`
 
 ## `cancel(expression) -> tuple[Sym, list[Sym]]`
@@ -466,6 +515,7 @@ Condition-aware cancellation returning the simplified expression and every requi
 - domain: bounded real symbolic expressions with explicit representable side conditions
 - shape: symbolic
 - returns: `tuple[Sym, list[Sym]]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `cancel("x" / "x")`
 
 ## `integrate(expression, variable, lower?, upper?) -> tuple[Sym, list[Sym]]`
@@ -475,6 +525,7 @@ Exact conditional antiderivative for the bounded polynomial, rational-power, and
 - domain: bounded exact rational powers plus affine exp/sin/cos/sinh/cosh/ln/sqrt/reciprocal forms; optional exact bounds must satisfy every side condition
 - shape: symbolic
 - returns: `tuple[Sym, list[Sym]]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `integrate("x"^2, "x")`
 
 ## `limit(expression, variable, point, side?) -> tuple[Sym, list[Sym]]`
@@ -484,6 +535,7 @@ Exact rational-function limit with one-sided pole behavior or substitution-check
 - domain: bounded exact univariate rational functions or domain-valid continuous elementary expressions at an exact finite point; side is both, left, or right
 - shape: symbolic
 - returns: `tuple[Sym, list[Sym]]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `limit(("x"^2 - 1) / ("x" - 1), "x", 1)`
 
 ## `series(expression, variable, point, order) -> tuple[Sym, list[Sym]]`
@@ -493,6 +545,7 @@ Exact rational-recurrence or derivative-generated Taylor polynomial through the 
 - domain: bounded exact univariate rational or differentiable elementary Taylor series at an exact finite point, order 0..=12; Laurent poles unsupported
 - shape: symbolic
 - returns: `tuple[Sym, list[Sym]]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `series(1 / (1 - "x"), "x", 0, 3)`
 
 ## `partial(expression, variable) -> any`
@@ -502,6 +555,7 @@ Symbolic partial derivative using the checked product, chain, and power rules.
 - domain: bounded exact/formal symbolic expression and one explicit differentiation variable
 - shape: symbolic
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `partial(sin("x") * "x", "x")`
 
 ## `taylor(expression, variable, point, order) -> tuple[Sym, list[Sym]]`
@@ -511,6 +565,7 @@ Alias of the checked bounded Taylor-series kernel.
 - domain: bounded exact univariate rational or differentiable elementary Taylor series at an exact finite point, order 0..=12
 - shape: symbolic
 - returns: `tuple[Sym, list[Sym]]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `taylor(exp("x"), "x", 0, 4)`
 
 ## `symbolic.sum(expression, variable, lower, upper) -> any`
@@ -520,6 +575,7 @@ Exact bounded inclusive symbolic summation by checked substitution.
 - domain: exact symbolic expression over an inclusive finite i64 interval of at most 1024 terms
 - shape: reduction
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `symbolic.sum("k"^2, "k", 1, 4)`
 
 ## `symbolic.product(expression, variable, lower, upper) -> any`
@@ -529,6 +585,7 @@ Exact bounded inclusive symbolic product by checked substitution.
 - domain: exact symbolic expression over an inclusive finite i64 interval of at most 1024 terms
 - shape: reduction
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `symbolic.product("k", "k", 1, 5)`
 
 # formal
@@ -540,6 +597,7 @@ Produce and independently replay an exact polynomial identity certificate author
 - domain: bounded exact ZZ polynomial identity: at most 8 variables, degree 32, 4096 terms, and i128 coefficients
 - shape: constructor
 - returns: `ProofResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `rewrite(("x" + 1)^2, "x"^2 + 2*"x" + 1)`
 
 ## `prove_bezout(left, right) -> ProofResult`
@@ -549,6 +607,7 @@ Produce and independently replay an exact ZZ certificate that left*x + right*y e
 - domain: exact integers of at most 4,096 bits; producer and independent checker each allow at most 10,000 Euclidean steps
 - shape: constructor
 - returns: `ProofResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `prove_bezout(-240, 46)`
 
 ## `verify_bezout(left, right, gcd, left_coefficient, right_coefficient) -> ProofResult`
@@ -558,6 +617,7 @@ Independently replay caller-supplied certificate fields; corruption and resource
 - domain: caller-supplied v1/ZZ Bézout fields, each at most 4,096 bits; independent checker allows at most 10,000 Euclidean steps
 - shape: constructor
 - returns: `ProofResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `verify_bezout(-240, 46, 2, 9, 47)`
 
 # number_theory
@@ -569,6 +629,7 @@ Deterministic bounded primality predicate; larger integers return typed NotImple
 - domain: exact non-negative integer through 2^32-1; deterministic bounded trial division
 - shape: scalar
 - returns: `bool`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `is_prime(104729)`
 
 ## `factorint(value) -> list[tuple[int, int]]`
@@ -578,6 +639,7 @@ Exact prime factorization as sorted (prime, exponent) pairs; zero and negatives 
 - domain: exact positive integer through 2^32-1; deterministic bounded trial division
 - shape: constructor
 - returns: `list[tuple[int, int]]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `factorint(360)`
 
 ## `next_prime(value) -> int`
@@ -587,6 +649,7 @@ Least prime strictly greater than value under a bounded deterministic candidate 
 - domain: exact non-negative integer through 2^32-1; result must remain inside the bounded profile
 - shape: scalar
 - returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `next_prime(100)`
 
 ## `prev_prime(value) -> int`
@@ -596,6 +659,7 @@ Greatest prime strictly less than value; integers &lt;= 2 fail with DomainError.
 - domain: exact integer in 3..=2^32-1; deterministic bounded candidate search
 - shape: scalar
 - returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `prev_prime(100)`
 
 ## `totient(value) -> int`
@@ -605,6 +669,7 @@ Exact Euler totient; zero, negatives, and integers above the bounded profile fai
 - domain: exact positive integer through 2^32-1; deterministic bounded factorization
 - shape: scalar
 - returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `totient(36)`
 
 ## `divisors(value) -> list[int]`
@@ -614,6 +679,7 @@ All positive divisors in strictly increasing canonical order.
 - domain: exact positive integer through 2^32-1; deterministic bounded factorization
 - shape: constructor
 - returns: `list[int]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `divisors(36)`
 
 ## `divisor_count(value) -> int`
@@ -623,6 +689,7 @@ Exact count of positive divisors from the canonical prime factorization.
 - domain: exact positive integer through 2^32-1; deterministic bounded factorization
 - shape: scalar
 - returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `divisor_count(360)`
 
 ## `mobius(value) -> int`
@@ -632,6 +699,7 @@ Exact Möbius function in {-1, 0, 1}; repeated prime factors map to zero.
 - domain: exact positive integer through 2^32-1; deterministic bounded factorization
 - shape: scalar
 - returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `mobius(30)`
 
 ## `mod_inverse(value, modulus) -> int`
@@ -641,6 +709,7 @@ Canonical modular inverse in 0..modulus via bounded extended Euclid.
 - domain: exact integers under the 16,384-bit ceiling, modulus &gt;= 2, and gcd(value, modulus) = 1
 - shape: scalar
 - returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `mod_inverse(-3, 11)`
 
 ## `crt(moduli, residues) -> tuple[int, int]`
@@ -650,6 +719,7 @@ Generalized Chinese remainder merge returning the least nonnegative solution and
 - domain: equal-length exact integer lists with 0..=256 positive moduli and a consistent generalized CRT system; combined modulus &lt;= 16,384 bits
 - shape: constructor
 - returns: `tuple[int, int]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `crt([3, 5, 7], [2, 3, 2])`
 
 ## `chinese_remainder(moduli, residues) -> tuple[int, int]`
@@ -659,6 +729,7 @@ Alias of crt, returning the canonical solution and combined modulus.
 - domain: equal-length exact integer lists with 0..=256 positive moduli and a consistent generalized CRT system; combined modulus &lt;= 16,384 bits
 - shape: constructor
 - returns: `tuple[int, int]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `chinese_remainder([6, 8], [4, 4])`
 
 ## `integer_nth_root(value, degree) -> int`
@@ -668,6 +739,7 @@ Floor exact integer root using bounded overflow-aware binary search.
 - domain: nonnegative exact value through 2^32-1 and integer degree in 1..=64
 - shape: scalar
 - returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `integer_nth_root(28, 3)`
 
 ## `continued_fraction(value) -> list[int]`
@@ -677,6 +749,7 @@ Canonical finite simple continued fraction using bounded Euclidean division.
 - domain: one exact rational under the scalar bit ceiling
 - shape: constructor
 - returns: `list[int]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `continued_fraction(415 / 93)`
 
 ## `diophantine(left, right, target) -> tuple[int, int]`
@@ -686,6 +759,7 @@ One deterministic exact solution to left*x + right*y = target from bounded exten
 - domain: three exact integers under the scalar bit ceiling with target divisible by gcd(left, right)
 - shape: constructor
 - returns: `tuple[int, int]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `diophantine(15, 21, 6)`
 
 ## `quadratic_residues(modulus) -> list[int]`
@@ -695,6 +769,7 @@ Sorted distinct quadratic residues from a bounded exhaustive modular enumeration
 - domain: positive exact modulus at most 65,536
 - shape: constructor
 - returns: `list[int]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `quadratic_residues(11)`
 
 ## `discrete_log(base, target, modulus) -> int`
@@ -704,6 +779,7 @@ Least nonnegative modular exponent from a bounded exhaustive orbit search.
 - domain: exact integer residues with modulus in 2..=65,536 and target in the generated orbit
 - shape: scalar
 - returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `discrete_log(2, 8, 13)`
 
 ## `primitive_root(modulus) -> int`
@@ -713,6 +789,7 @@ Least primitive root of a bounded prime modulus, qualified against the prime fac
 - domain: prime exact modulus in 2..=65,536
 - shape: scalar
 - returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `primitive_root(17)`
 
 ## `prime_nth(index) -> int`
@@ -722,6 +799,7 @@ The index-th prime, 1-indexed (prime_nth(1) = 2), from a preflighted determinist
 - domain: exact integer index in 1..=100,000; deterministic bounded sieve
 - shape: scalar
 - returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `prime_nth(25)`
 
 ## `prime(index) -> int`
@@ -731,6 +809,7 @@ Alias of prime_nth.
 - domain: exact integer index in 1..=100,000; deterministic bounded sieve
 - shape: scalar
 - returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `prime(25)`
 
 ## `prime_count(value) -> int`
@@ -740,6 +819,7 @@ Exact prime-counting function pi(value) over the bounded sieve profile.
 - domain: exact non-negative integer through 2,000,000; deterministic bounded sieve
 - shape: scalar
 - returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `prime_count(100)`
 
 ## `primepi(value) -> int`
@@ -749,6 +829,7 @@ Alias of prime_count.
 - domain: exact non-negative integer through 2,000,000; deterministic bounded sieve
 - shape: scalar
 - returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `primepi(541)`
 
 # interpolation
@@ -760,6 +841,7 @@ Evaluate the unique degree &lt;= n-1 interpolating polynomial (Newton form) at t
 - domain: 1..=64 distinct knots with equal-length values and a scalar query; all-exact inputs stay exact under the 16,384-bit ceiling, any float input evaluates in strict finite f64
 - shape: reduction
 - returns: `int | rational | float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `interpolate([0, 1, 2], [1, 3, 7], 4)`
 
 ## `polynomial_interpolate(xs, ys) -> list[int | rational | float]`
@@ -769,6 +851,7 @@ Ascending monomial coefficients (exactly one per sample point) of the unique int
 - domain: 1..=64 distinct knots with equal-length values; all-exact inputs stay exact under the 16,384-bit ceiling, any float input evaluates in strict finite f64
 - shape: constructor
 - returns: `list[int | rational | float]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `polynomial_interpolate([0, 1, 2], [1, 3, 7])`
 
 ## `linear_interpolate(xs, ys, x) -> float`
@@ -778,6 +861,7 @@ Piecewise-linear interpolation without implicit extrapolation.
 - domain: 1..=64 equal finite samples with strictly increasing knots and a finite query inside the closed knot range
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `linear_interpolate([0.0, 1.0], [2.0, 4.0], 0.25)`
 
 ## `nearest_interpolate(xs, ys, x) -> float`
@@ -787,6 +871,7 @@ Nearest-neighbor interpolation; exact midpoint ties choose the lower knot.
 - domain: 1..=64 equal finite samples with strictly increasing knots and a finite query inside the closed knot range
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `nearest_interpolate([0.0, 1.0], [2.0, 4.0], 0.5)`
 
 ## `spline(xs, ys, x) -> float`
@@ -796,6 +881,7 @@ Natural cubic spline interpolation without implicit extrapolation.
 - domain: 2..=64 equal finite samples with strictly increasing knots and a finite query inside the closed knot range
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `spline([0.0, 1.0, 2.0], [0.0, 1.0, 0.0], 0.5)`
 
 ## `cubic_spline(xs, ys, x) -> float`
@@ -805,6 +891,7 @@ Explicit alias of the natural cubic spline evaluator.
 - domain: same bounded natural-cubic contract as spline
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `cubic_spline([0.0, 1.0, 2.0], [0.0, 1.0, 0.0], 0.5)`
 
 ## `bspline(control_points, degree, parameter) -> float`
@@ -814,6 +901,7 @@ Open-uniform scalar B-spline evaluated by bounded de Boor recursion.
 - domain: 1..=64 finite scalar control points, degree in 0..control_points.len(), and finite parameter in [0, 1]
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `bspline([0.0, 1.0, 0.0], 2, 0.5)`
 
 ## `resample(values, count) -> Vec`
@@ -823,6 +911,7 @@ Endpoint-preserving piecewise-linear resampling on a uniform index grid.
 - domain: 1..=1,000,000 finite real values and output count in the same range
 - shape: constructor
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `resample([0.0, 2.0], 5)`
 
 ## `rbf_interpolate(points, values, query, epsilon) -> float`
@@ -832,6 +921,7 @@ Gaussian radial-basis interpolation with an explicit shape parameter and checked
 - domain: 1..=64 distinct finite points of matching dimension 1..=64, equal finite values, finite query, and epsilon &gt; 0; Gaussian kernel system must pass checked dense solve
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `rbf_interpolate([[0.0], [1.0]], [0.0, 1.0], [0.5], 1.0)`
 
 # statistics
@@ -843,6 +933,7 @@ Empirical expectation, identical to the bounded population mean.
 - domain: 1..=1,000,000 finite real values in flat lists, tuples, or rank-1 vectors; population statistics use ddof=0; information statistics require strict simplexes and return nats
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `expectation([1.0, 2.0, 3.0])`
 
 ## `E(values) -> float`
@@ -852,6 +943,7 @@ Alias of expectation.
 - domain: 1..=1,000,000 finite real values in flat lists, tuples, or rank-1 vectors; population statistics use ddof=0; information statistics require strict simplexes and return nats
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `E([1.0, 2.0, 3.0])`
 
 ## `mean(values) -> float`
@@ -861,6 +953,7 @@ Population mean using scaled compensated accumulation.
 - domain: 1..=1,000,000 finite real values in flat lists, tuples, or rank-1 vectors; population statistics use ddof=0; information statistics require strict simplexes and return nats
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `mean([1.0, 2.0, 3.0])`
 
 ## `variance(values) -> float`
@@ -870,6 +963,7 @@ Population variance with ddof=0 using a two-pass scaled centered moment.
 - domain: 1..=1,000,000 finite real values in flat lists, tuples, or rank-1 vectors; population statistics use ddof=0; information statistics require strict simplexes and return nats
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `variance([1.0, 2.0, 3.0])`
 
 ## `Var(values) -> float`
@@ -879,6 +973,7 @@ Alias of population variance.
 - domain: 1..=1,000,000 finite real values in flat lists, tuples, or rank-1 vectors; population statistics use ddof=0; information statistics require strict simplexes and return nats
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `Var([1.0, 2.0, 3.0])`
 
 ## `std(values) -> float`
@@ -888,6 +983,7 @@ Population standard deviation with ddof=0.
 - domain: 1..=1,000,000 finite real values in flat lists, tuples, or rank-1 vectors; population statistics use ddof=0; information statistics require strict simplexes and return nats
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `std([1.0, 2.0, 3.0])`
 
 ## `covariance(left, right) -> float`
@@ -897,6 +993,7 @@ Population covariance with ddof=0 over equal-length samples.
 - domain: 1..=1,000,000 finite real values in flat lists, tuples, or rank-1 vectors; population statistics use ddof=0; information statistics require strict simplexes and return nats
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `covariance([1.0, 2.0], [2.0, 4.0])`
 
 ## `Cov(left, right) -> float`
@@ -906,6 +1003,7 @@ Alias of population covariance.
 - domain: 1..=1,000,000 finite real values in flat lists, tuples, or rank-1 vectors; population statistics use ddof=0; information statistics require strict simplexes and return nats
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `Cov([1.0, 2.0], [2.0, 4.0])`
 
 ## `correlation(left, right) -> float`
@@ -915,6 +1013,7 @@ Pearson population correlation; zero-variance samples fail typed.
 - domain: 1..=1,000,000 finite real values in flat lists, tuples, or rank-1 vectors; population statistics use ddof=0; information statistics require strict simplexes and return nats
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `correlation([1.0, 2.0], [2.0, 4.0])`
 
 ## `Corr(left, right) -> float`
@@ -924,6 +1023,7 @@ Alias of Pearson population correlation.
 - domain: 1..=1,000,000 finite real values in flat lists, tuples, or rank-1 vectors; population statistics use ddof=0; information statistics require strict simplexes and return nats
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `Corr([1.0, 2.0], [2.0, 4.0])`
 
 ## `entropy(values) -> float`
@@ -933,6 +1033,7 @@ Shannon entropy in nats over a strict probability simplex.
 - domain: 1..=1,000,000 finite real values in flat lists, tuples, or rank-1 vectors; population statistics use ddof=0; information statistics require strict simplexes and return nats
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `entropy([0.25, 0.75])`
 
 ## `H(values) -> float`
@@ -942,6 +1043,7 @@ Alias of Shannon entropy in nats.
 - domain: 1..=1,000,000 finite real values in flat lists, tuples, or rank-1 vectors; population statistics use ddof=0; information statistics require strict simplexes and return nats
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `H([0.25, 0.75])`
 
 ## `cross_entropy(left, right) -> float`
@@ -951,6 +1053,7 @@ Cross entropy in nats under a strict finite-result simplex contract.
 - domain: 1..=1,000,000 finite real values in flat lists, tuples, or rank-1 vectors; population statistics use ddof=0; information statistics require strict simplexes and return nats
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `cross_entropy([0.25, 0.75], [0.5, 0.5])`
 
 ## `kl_divergence(left, right) -> float`
@@ -960,6 +1063,7 @@ Kullback-Leibler divergence in nats under a strict finite-result simplex contrac
 - domain: 1..=1,000,000 finite real values in flat lists, tuples, or rank-1 vectors; population statistics use ddof=0; information statistics require strict simplexes and return nats
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `kl_divergence([0.25, 0.75], [0.5, 0.5])`
 
 ## `D_KL(left, right) -> float`
@@ -969,6 +1073,7 @@ Alias of Kullback-Leibler divergence in nats.
 - domain: 1..=1,000,000 finite real values in flat lists, tuples, or rank-1 vectors; population statistics use ddof=0; information statistics require strict simplexes and return nats
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `D_KL([0.25, 0.75], [0.5, 0.5])`
 
 ## `js_divergence(left, right) -> float`
@@ -978,6 +1083,7 @@ Symmetric Jensen-Shannon divergence in nats.
 - domain: 1..=1,000,000 finite real values in flat lists, tuples, or rank-1 vectors; population statistics use ddof=0; information statistics require strict simplexes and return nats
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `js_divergence([0.25, 0.75], [0.5, 0.5])`
 
 ## `JS(left, right) -> float`
@@ -987,6 +1093,7 @@ Alias of Jensen-Shannon divergence in nats.
 - domain: 1..=1,000,000 finite real values in flat lists, tuples, or rank-1 vectors; population statistics use ddof=0; information statistics require strict simplexes and return nats
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `JS([0.25, 0.75], [0.5, 0.5])`
 
 ## `probability(indicators) -> float`
@@ -996,6 +1103,7 @@ Empirical probability as the bounded mean of an explicit indicator sample.
 - domain: one nonempty finite 0/1 indicator sample of length at most 1,000,000
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `probability([1, 0, 1])`
 
 ## `P(indicators) -> float`
@@ -1005,6 +1113,7 @@ Compact alias of empirical probability.
 - domain: same explicit indicator-sample contract as probability
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `P([1, 0, 1])`
 
 ## `conditional_probability(event, condition) -> float`
@@ -1014,6 +1123,7 @@ Empirical P(event | condition) from paired explicit indicators.
 - domain: equal nonempty finite 0/1 indicator samples of length at most 1,000,000 with at least one true condition
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `conditional_probability([1, 0, 1], [1, 1, 0])`
 
 ## `moment(values, order) -> float`
@@ -1023,6 +1133,7 @@ Raw empirical moment E[X^order] with compensated accumulation.
 - domain: one nonempty finite-real sample of length at most 1,000,000 and raw integer order in 0..=64; result must remain finite
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `moment([1.0, 2.0, 3.0], 2)`
 
 ## `quantile(values, probability) -> float`
@@ -1032,6 +1143,7 @@ Deterministic linear empirical quantile after total-order sorting.
 - domain: one nonempty finite-real sample of length at most 1,000,000 and finite probability in [0, 1]
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `quantile([1.0, 2.0, 4.0], 0.5)`
 
 ## `histogram(values, bins) -> any`
@@ -1041,6 +1153,7 @@ Pair of exact bin counts and finite edges over an automatic endpoint-inclusive r
 - domain: one nonempty finite-real sample of length at most 1,000,000 and 1..=65,536 equal-width bins
 - shape: reduction
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `histogram([0.0, 0.5, 1.0], 2)`
 
 ## `mutual_information(joint) -> float`
@@ -1050,6 +1163,7 @@ Discrete mutual information in nats from an explicit joint-probability matrix.
 - domain: one nonempty rank-2 nonnegative joint simplex summing to one within 1e-12
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `mutual_information([[0.5, 0.0], [0.0, 0.5]])`
 
 ## `MI(joint) -> float`
@@ -1059,6 +1173,7 @@ Compact alias of mutual_information.
 - domain: same explicit joint-simplex contract as mutual_information
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `MI([[0.5, 0.0], [0.0, 0.5]])`
 
 ## `bayes_update(prior, likelihood) -> Vec`
@@ -1068,6 +1183,7 @@ Normalized categorical posterior from an explicit prior and likelihood vector.
 - domain: equal nonempty finite vectors of length at most 1,000,000; prior is a simplex, likelihoods are nonnegative, and evidence is positive finite
 - shape: constructor
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `bayes_update([0.5, 0.5], [0.8, 0.2])`
 
 # transforms
@@ -1079,6 +1195,7 @@ Deterministic rank-1 full linear convolution with compensated accumulation and t
 - domain: two non-empty finite real lists, tuples, or rank-1 vectors whose full output has at most 1,000,000 elements and direct work at most 10,000,000 multiply-adds
 - shape: contraction
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `convolve([1.0, 2.0], [3.0, 4.0])`
 
 ## `convolve(left, right) -> Vec`
@@ -1088,6 +1205,7 @@ Deterministic rank-1 full linear convolution with compensated accumulation and t
 - domain: two non-empty finite real lists, tuples, or rank-1 vectors whose full output has at most 1,000,000 elements and direct work at most 10,000,000 multiply-adds
 - shape: contraction
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `convolve([1.0, 2.0], [3.0, 4.0])`
 
 ## `cross_correlation(left, right) -> Vec`
@@ -1097,6 +1215,7 @@ Deterministic rank-1 full cross-correlation in ascending lag order with compensa
 - domain: two non-empty finite real lists, tuples, or rank-1 vectors whose full lag output has at most 1,000,000 elements and direct work at most 10,000,000 multiply-adds
 - shape: contraction
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `correlate([1.0, 2.0, 3.0], [4.0, 5.0])`
 
 ## `correlate(left, right) -> Vec`
@@ -1106,6 +1225,7 @@ Deterministic rank-1 full cross-correlation in ascending lag order with compensa
 - domain: two non-empty finite real lists, tuples, or rank-1 vectors whose full lag output has at most 1,000,000 elements and direct work at most 10,000,000 multiply-adds
 - shape: contraction
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `correlate([1.0, 2.0, 3.0], [4.0, 5.0])`
 
 ## `dft(signal) -> Vec[float | complex]`
@@ -1115,6 +1235,7 @@ Deterministic forward discrete Fourier transform with the negative-exponent conv
 - domain: nonempty finite real/complex rank-1 signal of at most 16,384 points; direct work is capped at 4,194,304 terms
 - shape: transform
 - returns: `Vec[float | complex]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `dft([1.0, 0.0, -1.0, 0.0])`
 
 ## `DFT(signal) -> Vec[float | complex]`
@@ -1124,6 +1245,7 @@ Uppercase alias of dft.
 - domain: same bounded signal contract as dft
 - shape: transform
 - returns: `Vec[float | complex]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `DFT([1.0, 0.0, -1.0, 0.0])`
 
 ## `fft(signal) -> Vec[float | complex]`
@@ -1133,6 +1255,7 @@ Deterministic forward FFT with the DFT convention; arbitrary bounded lengths are
 - domain: nonempty finite real/complex rank-1 signal of at most 16,384 points; power-of-two inputs use radix-2 and other lengths use the bounded direct transform
 - shape: transform
 - returns: `Vec[float | complex]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `fft([1.0, 0.0, -1.0, 0.0])`
 
 ## `FFT(signal) -> Vec[float | complex]`
@@ -1142,6 +1265,7 @@ Uppercase alias of fft.
 - domain: same bounded signal contract as fft
 - shape: transform
 - returns: `Vec[float | complex]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `FFT([1.0, 0.0, -1.0, 0.0])`
 
 ## `ifft(signal) -> Vec[float | complex]`
@@ -1151,6 +1275,7 @@ Inverse DFT/FFT using positive exponent and exact 1/n normalization.
 - domain: nonempty finite real/complex rank-1 spectrum of at most 16,384 points under the same work ceilings as fft
 - shape: transform
 - returns: `Vec[float | complex]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `ifft(fft([1.0, 2.0, 3.0, 4.0]))`
 
 ## `IFFT(signal) -> Vec[float | complex]`
@@ -1160,6 +1285,7 @@ Uppercase alias of ifft.
 - domain: same bounded spectrum contract as ifft
 - shape: transform
 - returns: `Vec[float | complex]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `IFFT(FFT([1.0, 2.0, 3.0, 4.0]))`
 
 ## `autocorrelation(signal) -> Vec[float | complex]`
@@ -1169,6 +1295,7 @@ Full Hermitian autocorrelation in ascending lag order from -(n-1) through n-1.
 - domain: nonempty finite real/complex rank-1 signal whose direct n^2 work is at most 4,194,304 terms
 - shape: transform
 - returns: `Vec[float | complex]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `autocorrelation([1.0, 2.0, 3.0])`
 
 ## `stft(signal, window_size, hop_size) -> Matrix[float | complex]`
@@ -1178,6 +1305,7 @@ Short-time Fourier transform returning a frame-by-frequency complex matrix with 
 - domain: nonempty finite real/complex rank-1 signal; 1 &lt;= hop_size &lt;= window_size &lt;= signal length; complete frames only, periodic Hann window, at most 32,000,000 bounded transform-work units
 - shape: transform
 - returns: `Matrix[float | complex]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `stft([1.0, 2.0, 3.0, 4.0], 2, 1)`
 
 ## `STFT(signal, window_size, hop_size) -> Matrix[float | complex]`
@@ -1187,6 +1315,7 @@ Short-time Fourier transform returning a frame-by-frequency complex matrix with 
 - domain: nonempty finite real/complex rank-1 signal; 1 &lt;= hop_size &lt;= window_size &lt;= signal length; complete frames only, periodic Hann window, at most 32,000,000 bounded transform-work units
 - shape: transform
 - returns: `Matrix[float | complex]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `stft([1.0, 2.0, 3.0, 4.0], 2, 1)`
 
 ## `hilbert_transform(signal) -> Vec[float | complex]`
@@ -1196,6 +1325,7 @@ Analytic signal formed by the standard one-sided DFT multiplier; the real part r
 - domain: nonempty finite-real rank-1 signal of at most 16,384 points under the fft work contract
 - shape: transform
 - returns: `Vec[float | complex]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `hilbert_transform([1.0, 0.0, -1.0, 0.0])`
 
 ## `wavelet(signal, levels) -> Vec[float | complex]`
@@ -1205,6 +1335,7 @@ Orthonormal Haar discrete wavelet transform with recursively packed approximatio
 - domain: nonempty finite real/complex power-of-two rank-1 signal through 16,384 points; levels is in 1..=log2(length)
 - shape: transform
 - returns: `Vec[float | complex]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `wavelet([1.0, 1.0, -1.0, -1.0], 2)`
 
 ## `radon_transform(image, angles) -> Matrix`
@@ -1214,6 +1345,7 @@ Deterministic pixel-driven parallel-beam Radon transform using linear detector-b
 - domain: nonempty finite rank-2 real image and 1..=720 finite angles in radians; detector count spans the odd diagonal and pixel/angle work is capped at 32,000,000
 - shape: transform
 - returns: `Matrix`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `radon_transform([[1.0, 0.0], [0.0, 1.0]], [0.0, 1.5707963267948966])`
 
 # distributions
@@ -1225,6 +1357,7 @@ Normal probability density; finite tail underflow returns canonical +0.0.
 - domain: finite real x and loc with finite scale &gt; 0; scalar only; pdf may underflow to +0.0, cdf/sf may saturate within [0, 1], and unrepresentable results fail typed
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `normal_pdf(1.0, 0.0, 1.0)`
 
 ## `normal_logpdf(x, loc, scale) -> float`
@@ -1234,6 +1367,7 @@ Normal log-density computed directly without taking the logarithm of an underflo
 - domain: finite real x and loc with finite scale &gt; 0; scalar only; pdf may underflow to +0.0, cdf/sf may saturate within [0, 1], and unrepresentable results fail typed
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `normal_logpdf(1.0, 0.0, 1.0)`
 
 ## `normal_cdf(x, loc, scale) -> float`
@@ -1243,6 +1377,7 @@ Normal cumulative distribution with stable finite-tail evaluation and closed [0,
 - domain: finite real x and loc with finite scale &gt; 0; scalar only; pdf may underflow to +0.0, cdf/sf may saturate within [0, 1], and unrepresentable results fail typed
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `normal_cdf(1.0, 0.0, 1.0)`
 
 ## `normal_sf(x, loc, scale) -> float`
@@ -1252,6 +1387,7 @@ Normal survival function evaluated directly rather than as 1 - cdf, preserving u
 - domain: finite real x and loc with finite scale &gt; 0; scalar only; pdf may underflow to +0.0, cdf/sf may saturate within [0, 1], and unrepresentable results fail typed
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `normal_sf(1.0, 0.0, 1.0)`
 
 ## `normal_logcdf(x, loc, scale) -> float`
@@ -1261,6 +1397,7 @@ Normal log-CDF evaluated directly with stable lower-tail precision.
 - domain: finite real x and loc with finite scale &gt; 0; scalar only; pdf may underflow to +0.0, cdf/sf may saturate within [0, 1], and unrepresentable results fail typed
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `normal_logcdf(1.0, 0.0, 1.0)`
 
 ## `normal_logsf(x, loc, scale) -> float`
@@ -1270,6 +1407,7 @@ Normal log-survival evaluated directly with stable upper-tail precision.
 - domain: finite real x and loc with finite scale &gt; 0; scalar only; pdf may underflow to +0.0, cdf/sf may saturate within [0, 1], and unrepresentable results fail typed
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `normal_logsf(1.0, 0.0, 1.0)`
 
 ## `normal_ppf(p, loc, scale) -> float`
@@ -1279,6 +1417,7 @@ Normal quantile for a strict interior probability, with location and scale trans
 - domain: finite real p, loc, and scale with 0 &lt; p &lt; 1 and scale &gt; 0; scalar only; unrepresentable results fail typed
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `normal_ppf(0.975, 0.0, 1.0)`
 
 ## `normal_logppf(log_p, loc, scale) -> float`
@@ -1288,6 +1427,7 @@ Normal quantile from a strict negative log-probability, preserving underflowed a
 - domain: finite real log_p, loc, and scale with log_p &lt; 0 and scale &gt; 0; scalar only; unrepresentable results fail typed
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `normal_logppf(-800.0, 0.0, 1.0)`
 
 ## `normal_sample(loc, scale, count, seed) -> Vec`
@@ -1297,6 +1437,7 @@ Deterministic explicit-seed Normal sampling via SplitMix64 and Box-Muller; no am
 - domain: finite loc, scale &gt; 0, count in 1..=1,000,000, and a nonnegative 64-bit explicit seed
 - shape: constructor
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `normal_sample(0.0, 1.0, 4, 42)`
 
 ## `normal_moments(loc, scale) -> Vec`
@@ -1306,6 +1447,7 @@ Normal [mean, variance, skewness, excess_kurtosis].
 - domain: finite loc and scale &gt; 0
 - shape: constructor
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `normal_moments(2.0, 3.0)`
 
 ## `normal_fit(samples) -> Vec`
@@ -1315,6 +1457,7 @@ Bounded Normal maximum-likelihood [location, scale] fit using stable online mome
 - domain: 2..=1,000,000 finite real samples with positive MLE variance
 - shape: reduction
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `normal_fit([-1.0, 1.0])`
 
 ## `normal_log_likelihood(samples, loc, scale) -> float`
@@ -1324,6 +1467,7 @@ Compensated finite Normal log-likelihood.
 - domain: 1..=1,000,000 finite real samples, finite loc, and scale &gt; 0
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `normal_log_likelihood([-1.0, 1.0], 0.0, 1.0)`
 
 ## `bernoulli_pmf(outcome, probability) -> float`
@@ -1333,6 +1477,7 @@ Bernoulli probability mass, returning zero outside outcomes {0, 1}.
 - domain: exact integer outcome and finite 0 &lt; probability &lt; 1
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `bernoulli_pmf(1, 0.25)`
 
 ## `bernoulli_cdf(outcome, probability) -> float`
@@ -1342,6 +1487,7 @@ Bernoulli cumulative distribution.
 - domain: exact integer outcome and finite 0 &lt; probability &lt; 1
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `bernoulli_cdf(0, 0.25)`
 
 ## `bernoulli_ppf(quantile, probability) -> int`
@@ -1351,6 +1497,7 @@ Bernoulli inverse cumulative distribution.
 - domain: finite strict-interior quantile and 0 &lt; probability &lt; 1
 - shape: scalar
 - returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `bernoulli_ppf(0.8, 0.25)`
 
 ## `bernoulli_sample(probability, count, seed) -> list[int]`
@@ -1360,6 +1507,7 @@ Deterministic explicit-seed Bernoulli samples.
 - domain: finite 0 &lt; probability &lt; 1, count in 1..=1,000,000, and a nonnegative 64-bit explicit seed
 - shape: constructor
 - returns: `list[int]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `bernoulli_sample(0.25, 4, 42)`
 
 ## `bernoulli_moments(probability) -> Vec`
@@ -1369,6 +1517,7 @@ Bernoulli [mean, variance, skewness, excess_kurtosis].
 - domain: finite 0 &lt; probability &lt; 1
 - shape: constructor
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `bernoulli_moments(0.25)`
 
 ## `bernoulli_fit(samples) -> float`
@@ -1378,6 +1527,7 @@ Bernoulli maximum-likelihood probability fit.
 - domain: 1..=1,000,000 exact samples in {0, 1}
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `bernoulli_fit([0, 1, 1, 0])`
 
 ## `bernoulli_log_likelihood(samples, probability) -> float`
@@ -1387,6 +1537,7 @@ Finite Bernoulli log-likelihood.
 - domain: 1..=1,000,000 exact samples in {0, 1} and finite 0 &lt; probability &lt; 1
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `bernoulli_log_likelihood([0, 1], 0.5)`
 
 ## `uniform_pdf(value, low, high) -> float`
@@ -1396,6 +1547,7 @@ Continuous uniform density on the closed support.
 - domain: finite value and finite high &gt; low
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `uniform_pdf(0.0, -1.0, 1.0)`
 
 ## `uniform_cdf(value, low, high) -> float`
@@ -1405,6 +1557,7 @@ Continuous uniform cumulative distribution.
 - domain: finite value and finite high &gt; low
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `uniform_cdf(0.0, -1.0, 1.0)`
 
 ## `uniform_ppf(quantile, low, high) -> float`
@@ -1414,6 +1567,7 @@ Continuous uniform inverse cumulative distribution.
 - domain: finite 0 &lt; quantile &lt; 1 and finite high &gt; low
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `uniform_ppf(0.75, -1.0, 1.0)`
 
 ## `uniform_sample(low, high, count, seed) -> Vec`
@@ -1423,6 +1577,7 @@ Deterministic explicit-seed continuous uniform samples.
 - domain: finite high &gt; low, count in 1..=1,000,000, and a nonnegative 64-bit explicit seed
 - shape: constructor
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `uniform_sample(-1.0, 1.0, 4, 42)`
 
 ## `uniform_moments(low, high) -> Vec`
@@ -1432,6 +1587,7 @@ Continuous uniform [mean, variance, skewness, excess_kurtosis].
 - domain: finite high &gt; low
 - shape: constructor
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `uniform_moments(-1.0, 1.0)`
 
 ## `uniform_fit(samples) -> Vec`
@@ -1441,6 +1597,7 @@ Continuous uniform [low, high] maximum-likelihood support fit.
 - domain: 1..=1,000,000 finite real samples with distinct extrema
 - shape: reduction
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `uniform_fit([-2.0, 1.0, 4.0])`
 
 ## `uniform_log_likelihood(samples, low, high) -> float`
@@ -1450,6 +1607,7 @@ Finite continuous uniform log-likelihood; out-of-support samples fail typed.
 - domain: 1..=1,000,000 finite real samples all inside finite high &gt; low
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `uniform_log_likelihood([-1.0, 1.0], -2.0, 2.0)`
 
 ## `exponential_pdf(value, rate) -> float`
@@ -1459,6 +1617,7 @@ Exponential density, zero below its support.
 - domain: finite value and finite rate &gt; 0
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `exponential_pdf(1.0, 2.0)`
 
 ## `exponential_cdf(value, rate) -> float`
@@ -1468,6 +1627,7 @@ Stable exponential cumulative distribution.
 - domain: finite value and finite rate &gt; 0
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `exponential_cdf(1.0, 2.0)`
 
 ## `exponential_ppf(quantile, rate) -> float`
@@ -1477,6 +1637,7 @@ Exponential inverse cumulative distribution using log1p.
 - domain: finite 0 &lt; quantile &lt; 1 and finite rate &gt; 0
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `exponential_ppf(0.8, 2.0)`
 
 ## `exponential_sample(rate, count, seed) -> Vec`
@@ -1486,6 +1647,7 @@ Deterministic explicit-seed exponential samples by inverse transform.
 - domain: finite rate &gt; 0, count in 1..=1,000,000, and a nonnegative 64-bit explicit seed
 - shape: constructor
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `exponential_sample(2.0, 4, 42)`
 
 ## `exponential_moments(rate) -> Vec`
@@ -1495,6 +1657,7 @@ Exponential [mean, variance, skewness, excess_kurtosis].
 - domain: finite rate &gt; 0
 - shape: constructor
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `exponential_moments(2.0)`
 
 ## `exponential_fit(samples) -> float`
@@ -1504,6 +1667,7 @@ Exponential maximum-likelihood rate fit.
 - domain: 1..=1,000,000 finite nonnegative samples with positive sum
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `exponential_fit([0.25, 0.75])`
 
 ## `exponential_log_likelihood(samples, rate) -> float`
@@ -1513,6 +1677,7 @@ Compensated finite exponential log-likelihood.
 - domain: 1..=1,000,000 finite nonnegative samples and finite rate &gt; 0
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `exponential_log_likelihood([0.25, 0.75], 2.0)`
 
 ## `poisson_pmf(outcome, rate) -> float`
@@ -1522,6 +1687,7 @@ Poisson probability mass with log-gamma scaling; negative outcomes return zero.
 - domain: exact integer outcome and finite 0 &lt; rate &lt;= 64
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `poisson_pmf(4, 4.0)`
 
 ## `poisson_cdf(outcome, rate) -> float`
@@ -1531,6 +1697,7 @@ Poisson cumulative distribution by bounded compensated recurrence.
 - domain: exact integer outcome, finite 0 &lt; rate &lt;= 64, and at most 1,000,000 recurrence steps
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `poisson_cdf(4, 4.0)`
 
 ## `poisson_ppf(quantile, rate) -> int`
@@ -1540,6 +1707,7 @@ Poisson inverse cumulative distribution by bounded recurrence.
 - domain: finite 0 &lt; quantile &lt; 1, finite 0 &lt; rate &lt;= 64, and at most 1,000,000 recurrence steps
 - shape: scalar
 - returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `poisson_ppf(0.5, 4.0)`
 
 ## `poisson_sample(rate, count, seed) -> list[int]`
@@ -1549,6 +1717,7 @@ Deterministic explicit-seed Poisson samples using bounded Knuth draws.
 - domain: finite 0 &lt; rate &lt;= 64, count in 1..=1,000,000, a nonnegative 64-bit explicit seed, and at most 32,000,000 draws
 - shape: constructor
 - returns: `list[int]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `poisson_sample(4.0, 4, 42)`
 
 ## `poisson_moments(rate) -> Vec`
@@ -1558,6 +1727,7 @@ Poisson [mean, variance, skewness, excess_kurtosis].
 - domain: finite 0 &lt; rate &lt;= 64
 - shape: constructor
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `poisson_moments(4.0)`
 
 ## `poisson_fit(samples) -> float`
@@ -1567,6 +1737,7 @@ Poisson maximum-likelihood rate fit.
 - domain: 1..=1,000,000 exact nonnegative samples
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `poisson_fit([2, 4, 6])`
 
 ## `poisson_log_likelihood(samples, rate) -> float`
@@ -1576,6 +1747,7 @@ Compensated finite Poisson log-likelihood.
 - domain: 1..=1,000,000 exact nonnegative samples and finite 0 &lt; rate &lt;= 64
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `poisson_log_likelihood([2, 4, 6], 4.0)`
 
 # inference
@@ -1587,6 +1759,7 @@ Simple ordinary least squares returning [slope, intercept, Pearson r, two-sided 
 - domain: equal finite vectors of length 3..=1,000,000 with nonconstant xs; finite ordinary least-squares outputs
 - shape: reduction
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `linear_regression([1.0, 2.0, 3.0], [2.0, 4.0, 5.0])`
 
 ## `regression(xs, ys) -> Vec`
@@ -1596,6 +1769,7 @@ Descriptive alias of linear_regression with the same six-field evidence vector.
 - domain: same bounded simple ordinary least-squares contract as linear_regression
 - shape: reduction
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `regression([1.0, 2.0, 3.0], [2.0, 4.0, 5.0])`
 
 ## `pearson_test(left, right) -> Vec`
@@ -1605,6 +1779,7 @@ Pearson product-moment correlation and finite two-sided Student-t p-value.
 - domain: equal finite vectors of length 3..=1,000,000 with positive variance on both sides
 - shape: reduction
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `pearson_test([1.0, 2.0, 3.0], [1.0, 2.0, 4.0])`
 
 ## `spearman_test(left, right) -> Vec`
@@ -1614,6 +1789,7 @@ Spearman average-tie rank correlation with asymptotic two-sided p-value.
 - domain: equal finite vectors of length 3..=100,000 with nonconstant average-tie ranks
 - shape: reduction
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `spearman_test([1.0, 2.0, 2.0, 4.0], [4.0, 1.0, 2.0, 3.0])`
 
 ## `t_test_1samp(samples, expected_mean) -> Vec`
@@ -1623,6 +1799,7 @@ One-sample Student t statistic, two-sided p-value, and degrees of freedom.
 - domain: 2..=1,000,000 finite samples with positive variance and a finite expected mean
 - shape: reduction
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `t_test_1samp([1.0, 2.0, 4.0], 2.0)`
 
 ## `t_test_ind(left, right) -> Vec`
@@ -1632,6 +1809,7 @@ Welch independent-samples t statistic, two-sided p-value, and effective degrees 
 - domain: two finite samples of length 2..=1,000,000 with positive combined Welch variance
 - shape: reduction
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `t_test_ind([1.0, 2.0, 3.0], [3.0, 4.0, 6.0])`
 
 ## `t_test_rel(left, right) -> Vec`
@@ -1641,6 +1819,7 @@ Paired-samples t statistic, two-sided p-value, and degrees of freedom.
 - domain: equal finite vectors of length 2..=1,000,000 with positive paired-difference variance
 - shape: reduction
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `t_test_rel([1.0, 2.0, 4.0], [1.5, 1.5, 2.0])`
 
 ## `chi_square_test(observed, expected) -> Vec`
@@ -1650,6 +1829,7 @@ Pearson chi-square goodness-of-fit statistic, survival probability, and degrees 
 - domain: equal finite vectors of length 2..=1,000,000; observed &gt;= 0, expected &gt; 0, and totals equal within 64 eps
 - shape: reduction
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `chi_square_test([12.0, 18.0, 30.0], [15.0, 15.0, 30.0])`
 
 ## `anova_oneway(groups) -> Vec`
@@ -1659,6 +1839,7 @@ Classical one-way ANOVA F statistic, survival probability, numerator degrees of 
 - domain: a list or tuple of at least two nonempty finite-real groups, at most 1,000,000 total observations, positive within-group variance, and total observations &gt; groups
 - shape: reduction
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `anova_oneway([[1.0, 2.0, 3.0], [3.0, 4.0, 6.0]])`
 
 ## `mann_whitney_u(left, right) -> Vec`
@@ -1668,6 +1849,7 @@ Mann-Whitney U for the first sample with tie correction, continuity correction, 
 - domain: two nonempty finite samples with at most 100,000 combined sortable observations and positive tie-corrected variance
 - shape: reduction
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `mann_whitney_u([1.0, 2.0, 3.0], [3.0, 4.0, 6.0])`
 
 ## `ks_normal_test(samples, loc, scale) -> Vec`
@@ -1677,6 +1859,7 @@ One-sample Kolmogorov-Smirnov statistic against a Normal CDF with bounded asympt
 - domain: 1..=100,000 finite sortable observations, finite loc, and finite scale &gt; 0
 - shape: reduction
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `ks_normal_test([-1.0, 0.0, 1.0], 0.0, 1.0)`
 
 # arithmetic
@@ -1688,6 +1871,7 @@ Exact binomial coefficient; descriptive alias of C(n, k).
 - domain: exact machine integers with n &gt;= 0 and 0 &lt;= k &lt;= n
 - shape: scalar
 - returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `choose(8, 3)`
 
 ## `mod(left, right) -> any`
@@ -1697,6 +1881,7 @@ Python-compatible modulo as a callable alias of the % operator.
 - domain: two compatible exact, finite-real, symbolic, vector, or matrix numeric operands under ordinary equation broadcasting rules; divisor must be nonzero
 - shape: elementwise
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `mod(17, 5)`
 
 # special
@@ -1708,6 +1893,7 @@ Finite-real beta function evaluated through a stable log-gamma quotient.
 - domain: two positive finite real scalars with a finite log-gamma result
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `beta(2.0, 3.0)`
 
 ## `bessel_j(order, value) -> float`
@@ -1717,6 +1903,7 @@ Integer-order Bessel function of the first kind through the pinned libm kernel.
 - domain: integer order fitting i32 and a finite real scalar whose result remains finite
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `bessel_j(0, 1.0)`
 
 ## `bessel_y(order, value) -> float`
@@ -1726,6 +1913,7 @@ Integer-order Bessel function of the second kind through the pinned libm kernel.
 - domain: integer order fitting i32 and a positive finite real scalar whose result remains finite
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `bessel_y(0, 1.0)`
 
 ## `zeta(value) -> float`
@@ -1735,6 +1923,7 @@ Bounded finite-real Riemann zeta using a fixed Euler-Maclaurin evaluation.
 - domain: finite real s &gt; 0 except the pole at s = 1
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `zeta(2.0)`
 
 ## `polylog(order, argument) -> float`
@@ -1744,6 +1933,7 @@ Bounded finite-real polylogarithm from its defining convergent series.
 - domain: finite real order and argument |z| &lt; 1, converging within 100,000 compensated series terms
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `polylog(2.0, 0.5)`
 
 ## `legendre(order, value) -> float`
@@ -1753,6 +1943,7 @@ Legendre polynomial evaluated by its checked three-term recurrence.
 - domain: integer order 0..=10,000 and finite real scalar with finite recurrence intermediates
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `legendre(3, 0.5)`
 
 ## `hermite(order, value) -> float`
@@ -1762,6 +1953,7 @@ Physicists' Hermite polynomial evaluated by its checked three-term recurrence.
 - domain: integer order 0..=10,000 and finite real scalar with finite recurrence intermediates
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `hermite(3, 0.5)`
 
 ## `lgamma(value) -> float`
@@ -1771,6 +1963,7 @@ Natural logarithm of absolute gamma through the pinned finite libm kernel.
 - domain: one finite real scalar whose log-gamma result remains finite
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `lgamma(5.0)`
 
 ## `erf(value) -> float`
@@ -1780,6 +1973,7 @@ Error function through the pinned finite libm kernel.
 - domain: one finite real scalar
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `erf(0.5)`
 
 ## `erfc(value) -> float`
@@ -1789,6 +1983,7 @@ Complementary error function through the pinned finite libm kernel.
 - domain: one finite real scalar
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `erfc(0.5)`
 
 ## `Γ(value) -> float | Tensor`
@@ -1798,6 +1993,7 @@ Unicode alias of the checked gamma function.
 - domain: same bounded finite scalar/tensor domain as gamma
 - shape: elementwise
 - returns: `float | Tensor`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `Γ(4.0)`
 
 ## `Β(left, right) -> float`
@@ -1807,6 +2003,7 @@ Unicode alias of the checked beta function.
 - domain: same positive finite-real domain as beta
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `Β(2.0, 3.0)`
 
 ## `Jν(order, value) -> float`
@@ -1816,6 +2013,7 @@ Unicode alias of the checked integer-order Bessel J function.
 - domain: same bounded integer-order finite-real domain as bessel_j
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `Jν(0, 1.0)`
 
 ## `Yν(order, value) -> float`
@@ -1825,6 +2023,7 @@ Unicode alias of the checked integer-order Bessel Y function.
 - domain: same bounded integer-order positive-real domain as bessel_y
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `Yν(0, 1.0)`
 
 ## `ζ(value) -> float`
@@ -1834,6 +2033,7 @@ Unicode alias of the bounded Riemann zeta function.
 - domain: same finite-real domain as zeta
 - shape: scalar
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `ζ(2.0)`
 
 # sets_logic
@@ -1845,6 +2045,7 @@ Strict numeric greater-than predicate with exact comparison before any float bou
 - domain: two ordered finite real or exact rational scalars
 - shape: scalar
 - returns: `bool`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `greater(3, 2)`
 
 ## `supremum(values) -> float`
@@ -1854,6 +2055,7 @@ Maximum of an explicit bounded finite numeric iterable.
 - domain: one nonempty flat iterable of at most 1,000,000 finite real values
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `supremum([1.0, 4.0, 2.0])`
 
 ## `sup(values) -> float`
@@ -1863,6 +2065,7 @@ Compact alias of supremum.
 - domain: same bounded finite-iterable contract as supremum
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `sup([1.0, 4.0, 2.0])`
 
 ## `infimum(values) -> float`
@@ -1872,6 +2075,7 @@ Minimum of an explicit bounded finite numeric iterable.
 - domain: one nonempty flat iterable of at most 1,000,000 finite real values
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `infimum([1.0, 4.0, 2.0])`
 
 ## `inf(values) -> float`
@@ -1881,6 +2085,7 @@ Compact alias of infimum.
 - domain: same bounded finite-iterable contract as infimum
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `inf([1.0, 4.0, 2.0])`
 
 # geometry
@@ -1892,6 +2097,7 @@ Euclidean distance with checked shape, dimension, and finite-result bounds.
 - domain: matching nonempty finite-real vectors of dimension 1..=64
 - shape: bounded geometry / manifold
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `distance([0.0, 0.0], [3.0, 4.0])`
 
 ## `d(left, right) -> float`
@@ -1901,6 +2107,7 @@ Compact alias of distance.
 - domain: same bounded Euclidean-vector contract as distance
 - shape: bounded geometry / manifold
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `d([0.0, 0.0], [3.0, 4.0])`
 
 ## `angle(left, right) -> float`
@@ -1910,6 +2117,7 @@ Principal Euclidean vector angle in [0, pi], with clamped roundoff and typed zer
 - domain: matching nonzero finite-real vectors of dimension 1..=64
 - shape: bounded geometry / manifold
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `angle([1.0, 0.0], [0.0, 1.0])`
 
 ## `coordinate_transform(matrix, point, offset) -> Vec`
@@ -1919,6 +2127,7 @@ Explicit affine coordinate transform matrix * point + offset.
 - domain: finite dense-real matrix with 1..=64 rows, columns equal to point dimension, and offset length equal to rows
 - shape: bounded geometry / manifold
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `coordinate_transform([[0.0, -1.0], [1.0, 0.0]], [2.0, 3.0], [1.0, -1.0])`
 
 ## `field.gradient(field, point, step) -> Vec`
@@ -1928,6 +2137,7 @@ Bounded central-difference gradient of a scalar field.
 - domain: one-argument scalar field, finite point of dimension 1..=64, finite step &gt; 0, and at most 1,024 central-difference evaluations
 - shape: bounded geometry / manifold
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `field.gradient(scalar_field, [1.0, 2.0, 3.0], 0.0001)`
 
 ## `divergence(field, point, step) -> float`
@@ -1937,6 +2147,7 @@ Bounded central-difference divergence of a vector field.
 - domain: one-argument vector field returning the point dimension, finite point dimension 1..=64, finite step &gt; 0, and at most 1,024 evaluations
 - shape: bounded geometry / manifold
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `divergence(vector_field, [1.0, 2.0, 3.0], 0.0001)`
 
 ## `div(field, point, step) -> float`
@@ -1946,6 +2157,7 @@ Compact alias of divergence.
 - domain: same bounded vector-field contract as divergence
 - shape: bounded geometry / manifold
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `div(vector_field, [1.0, 2.0, 3.0], 0.0001)`
 
 ## `curl(field, point, step) -> Vec`
@@ -1955,6 +2167,7 @@ Bounded central-difference curl in three dimensions.
 - domain: one-argument three-dimensional finite vector field and finite step &gt; 0 under six evaluations
 - shape: bounded geometry / manifold
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `curl(vector_field, [1.0, 2.0, 3.0], 0.0001)`
 
 ## `laplacian(field, point, step) -> float`
@@ -1964,6 +2177,7 @@ Bounded central-difference scalar Laplacian.
 - domain: one-argument scalar field, finite point dimension 1..=64, finite step &gt; 0, and at most 1,024 evaluations
 - shape: bounded geometry / manifold
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `laplacian(scalar_field, [1.0, 2.0, 3.0], 0.0001)`
 
 ## `convex_hull(points) -> Matrix`
@@ -1973,6 +2187,7 @@ Deterministic monotone-chain planar convex hull without a repeated closing point
 - domain: 1..=4,096 finite two-dimensional points
 - shape: bounded geometry / manifold
 - returns: `Matrix`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `convex_hull([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.5, 0.5]])`
 
 ## `conv(points) -> Matrix`
@@ -1982,6 +2197,7 @@ Compact alias of convex_hull.
 - domain: same bounded planar point contract as convex_hull
 - shape: bounded geometry / manifold
 - returns: `Matrix`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `conv([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]])`
 
 ## `affine_hull(points) -> Matrix`
@@ -1991,6 +2207,7 @@ Affine-hull origin followed by a deterministic orthonormal basis from modified G
 - domain: 1..=4,096 matching finite-real points of dimension 1..=64
 - shape: bounded geometry / manifold
 - returns: `Matrix`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `affine_hull([[1.0, 2.0], [2.0, 2.0], [1.0, 4.0]])`
 
 ## `aff(points) -> Matrix`
@@ -2000,6 +2217,7 @@ Compact alias of affine_hull.
 - domain: same bounded finite point contract as affine_hull
 - shape: bounded geometry / manifold
 - returns: `Matrix`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `aff([[1.0, 2.0], [2.0, 2.0], [1.0, 4.0]])`
 
 ## `volume(vertices) -> float`
@@ -2009,6 +2227,7 @@ Absolute simplex determinant divided by dimension factorial.
 - domain: exactly dimension + 1 finite-real simplex vertices in dimension 1..=16
 - shape: bounded geometry / manifold
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `volume([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]])`
 
 ## `vol(vertices) -> float`
@@ -2018,6 +2237,7 @@ Compact alias of volume.
 - domain: same bounded simplex contract as volume
 - shape: bounded geometry / manifold
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `vol([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]])`
 
 # manifolds
@@ -2029,6 +2249,7 @@ Sampled shortest round-sphere geodesic through logarithmic and exponential maps,
 - domain: non-antipodal matching points on a finite positive-radius round sphere, dimension 1..=64, and segments in 1..=4095
 - shape: bounded geometry / manifold
 - returns: `Matrix`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `geodesic([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 1.0, 4)`
 
 ## `sphere.project(point, radius) -> Vec`
@@ -2038,6 +2259,7 @@ Radial projection onto a round sphere.
 - domain: nonzero finite-real point of dimension 1..=64 and finite radius &gt; 0
 - shape: bounded geometry / manifold
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `sphere.project([2.0, 0.0, 0.0], 1.0)`
 
 ## `sphere.tangent(point, vector, radius) -> Vec`
@@ -2047,6 +2269,7 @@ Orthogonal projection of an ambient vector into a round-sphere tangent space.
 - domain: matching finite vectors of dimension 1..=64, point on the positive-radius sphere
 - shape: bounded geometry / manifold
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `sphere.tangent([1.0, 0.0, 0.0], [1.0, 1.0, 0.0], 1.0)`
 
 ## `sphere.exp(point, tangent, radius) -> Vec`
@@ -2056,6 +2279,7 @@ Closed-form round-sphere exponential map after checked tangent projection.
 - domain: point on a finite positive-radius sphere and matching finite ambient tangent vector, dimension 1..=64
 - shape: bounded geometry / manifold
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `sphere.exp([1.0, 0.0, 0.0], [0.0, 1.5707963267948966, 0.0], 1.0)`
 
 ## `sphere.log(point, target, radius) -> Vec`
@@ -2065,6 +2289,7 @@ Principal round-sphere logarithmic map; antipodal ambiguity fails typed.
 - domain: matching non-antipodal points on a finite positive-radius sphere, dimension 1..=64
 - shape: bounded geometry / manifold
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `sphere.log([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 1.0)`
 
 ## `sphere.distance(point, target, radius) -> float`
@@ -2074,6 +2299,7 @@ Principal round-sphere geodesic distance.
 - domain: matching points on a finite positive-radius sphere, dimension 1..=64
 - shape: bounded geometry / manifold
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `sphere.distance([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 1.0)`
 
 # topology
@@ -2085,6 +2311,7 @@ Exact F2 Betti numbers of the complete downward closure of finite maximal simpli
 - domain: 1..=4,096 maximal nonempty simplices with nonnegative exact vertices, at most 13 vertices per facet, 4,096 distinct vertices, 32,768 closure simplices, 4,000,000 boundary words, and 100,000,000 elimination XORs
 - shape: finite simplicial topology
 - returns: `list[int]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `betti_numbers([[0, 1], [1, 2], [0, 2]])`
 
 ## `euler_characteristic(facets) -> int`
@@ -2094,6 +2321,7 @@ Exact alternating simplex-count Euler characteristic.
 - domain: same bounded finite simplicial-complex contract as betti_numbers
 - shape: finite simplicial topology
 - returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `euler_characteristic([[0, 1, 2]])`
 
 ## `simplicial_topology(facets) -> tuple[list[int], list[int], int]`
@@ -2103,6 +2331,7 @@ Exact tuple of Betti numbers, simplex counts by dimension, and Euler characteris
 - domain: same bounded finite simplicial-complex contract as betti_numbers
 - shape: finite simplicial topology
 - returns: `tuple[list[int], list[int], int]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `simplicial_topology([[0, 1, 2]])`
 
 # discrete
@@ -2114,6 +2343,7 @@ Exact forward finite differences at the requested order.
 - domain: 1..=4,096 exact integers, order nonnegative and smaller than the input length, exact intermediates at most 16,384 bits
 - shape: bounded discrete / graph
 - returns: `list[int]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `finite_difference([1, 4, 9, 16], 2)`
 
 ## `recurrence(initial, coefficients, count) -> list[int]`
@@ -2123,6 +2353,7 @@ Exact constant-coefficient recurrence where coefficient j multiplies the j-th pr
 - domain: matching initial/coefficient lengths in 1..=64, count from the order through 100,000, exact values at most 16,384 bits, and at most 100,000,000 multiply-adds
 - shape: bounded discrete / graph
 - returns: `list[int]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `recurrence([0, 1], [1, 1], 8)`
 
 ## `combinations(values, choose) -> list[list[int]]`
@@ -2132,6 +2363,7 @@ Lexicographically indexed combinations preserving input order and position multi
 - domain: 1..=128 exact integers, choose in 0..=length, and at most 100,000 position-distinct outputs
 - shape: bounded discrete / graph
 - returns: `list[list[int]]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `combinations([1, 2, 3], 2)`
 
 ## `permutations(values, length) -> list[list[int]]`
@@ -2141,6 +2373,7 @@ Deterministic partial permutations preserving input position identity.
 - domain: 1..=128 exact integers, length in 0..=input length, and at most 100,000 position-distinct outputs
 - shape: bounded discrete / graph
 - returns: `list[list[int]]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `permutations([1, 2, 3], 2)`
 
 ## `integer_partitions(value) -> list[list[int]]`
@@ -2150,6 +2383,7 @@ Exact integer partitions in descending lexicographic part order.
 - domain: positive exact integer at most 128 and at most 100,000 outputs
 - shape: bounded discrete / graph
 - returns: `list[list[int]]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `integer_partitions(5)`
 
 ## `stirling_numbers(n, k, kind) -> int`
@@ -2159,6 +2393,7 @@ Unsigned Stirling number of the first kind or set-partition Stirling number of t
 - domain: 0 &lt;= k &lt;= n &lt;= 256, kind exactly 1 or 2, and exact intermediates at most 16,384 bits
 - shape: bounded discrete / graph
 - returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `stirling_numbers(5, 2, 2)`
 
 ## `mobius_inversion(values) -> list[int]`
@@ -2168,6 +2403,7 @@ Exact divisor-poset Möbius inversion returning f(1)..f(n).
 - domain: 1..=4,096 exact values g(1)..g(n), interpreted as g(n)=sum over divisors d of f(d), with 16,384-bit results
 - shape: bounded discrete / graph
 - returns: `list[int]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `mobius_inversion([1, 3, 4, 7])`
 
 ## `shortest_path(adjacency, source, target) -> tuple[float, list[int]]`
@@ -2177,6 +2413,7 @@ Deterministic Dijkstra distance and vertex path for a directed nonnegative graph
 - domain: finite nonnegative square weighted adjacency of size 1..=512, zero meaning no edge, in-range vertices, reachable target, and finite path sums
 - shape: bounded discrete / graph
 - returns: `tuple[float, list[int]]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `shortest_path([[0.0, 2.0, 5.0], [0.0, 0.0, 1.0], [0.0, 0.0, 0.0]], 0, 2)`
 
 ## `connected_components(adjacency) -> list[list[int]]`
@@ -2186,6 +2423,7 @@ Canonical ascending weakly connected components.
 - domain: finite nonnegative square adjacency of size 1..=512; directed edges are interpreted by weak connectivity
 - shape: bounded discrete / graph
 - returns: `list[list[int]]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `connected_components([[0.0, 1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 0.0]])`
 
 ## `max_flow(capacity, source, sink) -> float`
@@ -2195,6 +2433,7 @@ Deterministic Edmonds-Karp maximum-flow value with bounded residual work.
 - domain: finite nonnegative square capacities of size 1..=128, distinct in-range source/sink, at most 100,000,000 residual-edge visits, and finite totals
 - shape: bounded discrete / graph
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `max_flow([[0.0, 3.0, 2.0, 0.0], [0.0, 0.0, 1.0, 2.0], [0.0, 0.0, 0.0, 3.0], [0.0, 0.0, 0.0, 0.0]], 0, 3)`
 
 ## `matching(adjacency) -> list[list[int]]`
@@ -2204,6 +2443,7 @@ Deterministic maximum-cardinality bipartite matching as sorted [left, right] pai
 - domain: finite nonnegative rectangular bipartite adjacency with each side in 1..=512
 - shape: bounded discrete / graph
 - returns: `list[list[int]]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `matching([[1.0, 1.0, 0.0], [0.0, 1.0, 1.0]])`
 
 ## `coloring(adjacency) -> list[int]`
@@ -2213,6 +2453,7 @@ Deterministic vertex-order greedy proper coloring; color ids are zero-based and 
 - domain: finite nonnegative symmetric loop-free adjacency of size 1..=512
 - shape: bounded discrete / graph
 - returns: `list[int]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `coloring([[0.0, 1.0, 1.0], [1.0, 0.0, 1.0], [1.0, 1.0, 0.0]])`
 
 ## `graph_laplacian(adjacency) -> Matrix`
@@ -2222,6 +2463,7 @@ Unnormalized weighted graph Laplacian D - A.
 - domain: finite nonnegative symmetric loop-free weighted adjacency of size 1..=512 with finite degree sums
 - shape: bounded discrete / graph
 - returns: `Matrix`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `graph_laplacian([[0.0, 2.0], [2.0, 0.0]])`
 
 ## `orbit(update, initial, steps) -> Matrix`
@@ -2231,6 +2473,7 @@ Explicit discrete-time orbit including the initial state and every callback-prod
 - domain: one-argument state update preserving a finite dense-real dimension in 1..=64, steps in 0..=100,000, and bounded output storage
 - shape: bounded discrete / graph
 - returns: `Matrix`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `orbit(discrete_update, [0.0], 3)`
 
 # constraints
@@ -2242,6 +2485,7 @@ Exhaustively solve a bounded pure finite table-CSP in canonical lexicographic or
 - domain: 1..=12 explicit finite exact-integer domains; pure [variable_indices, allowed_tuples] table relations; at most 1,000,000 assignments, 20,000,000 relation cells, and an exact 1..=4,096 model output ceiling
 - shape: bounded discrete / graph
 - returns: `list[list[int]]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `csp([[0, 1, 2], [0, 1, 2]], [[[0, 1], [[0, 2], [1, 1], [2, 0]]]], 8)`
 
 ## `solve_constraints(domains, relations, max_solutions) -> list[list[int]]`
@@ -2251,6 +2495,7 @@ Enumerate the complete bounded finite model set without invoking user callbacks 
 - domain: same exact bounded finite table-CSP contract as csp
 - shape: bounded discrete / graph
 - returns: `list[list[int]]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `solve_constraints([[0, 1]], [[[0], [[1]]]], 4)`
 
 ## `sat(domains, relations) -> bool`
@@ -2260,6 +2505,7 @@ Decide satisfiability for a bounded finite table-CSP; false is backed by exhaust
 - domain: same exact bounded finite table-CSP contract as csp; decision may stop at the first canonical model
 - shape: bounded discrete / graph
 - returns: `bool`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `sat([[0, 1]], [[[0], [[1]]]])`
 
 # category_type
@@ -2271,6 +2517,7 @@ Validate endpoint closure, composition totality on composable pairs, identities,
 - domain: finite category encoded as [object_count, sources, targets, identities, composition], with 1..=64 objects, 1..=128 morphisms, exact in-range indices, -1 only for non-composable pairs, and bounded exhaustive law checks
 - shape: bounded discrete / graph
 - returns: `bool`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `category_validate([2, [0, 1, 0], [0, 1, 1], [0, 1], [[0, -1, -1], [-1, 1, 2], [2, -1, -1]]])`
 
 ## `category_compose(category, after, before) -> int`
@@ -2280,6 +2527,7 @@ Compose two morphisms only after replaying the complete finite-category laws.
 - domain: valid bounded finite category and two in-range composable morphism indices; composition orientation is after o before
 - shape: bounded discrete / graph
 - returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `category_compose([2, [0, 1, 0], [0, 1, 1], [0, 1], [[0, -1, -1], [-1, 1, 2], [2, -1, -1]]], 1, 2)`
 
 ## `category_hom(category, source, target) -> list[int]`
@@ -2289,6 +2537,7 @@ Return canonical ascending morphism indices in the requested finite hom-set.
 - domain: valid bounded finite category and two in-range object indices
 - shape: bounded discrete / graph
 - returns: `list[int]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `category_hom([2, [0, 1, 0], [0, 1, 1], [0, 1], [[0, -1, -1], [-1, 1, 2], [2, -1, -1]]], 0, 1)`
 
 ## `category_isomorphisms(category) -> list[list[int]]`
@@ -2298,6 +2547,7 @@ Return canonical [morphism, inverse] pairs whose two compositions are the corres
 - domain: valid bounded finite category
 - shape: bounded discrete / graph
 - returns: `list[list[int]]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `category_isomorphisms([2, [0, 1, 0], [0, 1, 1], [0, 1], [[0, -1, -1], [-1, 1, 2], [2, -1, -1]]])`
 
 ## `functor_validate(source, target, object_map, morphism_map) -> bool`
@@ -2307,6 +2557,7 @@ Check endpoint, identity, and composition preservation for a total finite functo
 - domain: two valid bounded finite categories and complete in-range object/morphism maps
 - shape: bounded discrete / graph
 - returns: `bool`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `functor_validate([2, [0, 1, 0], [0, 1, 1], [0, 1], [[0, -1, -1], [-1, 1, 2], [2, -1, -1]]], [2, [0, 1, 0], [0, 1, 1], [0, 1], [[0, -1, -1], [-1, 1, 2], [2, -1, -1]]], [0, 1], [0, 1, 2])`
 
 ## `natural_transformation_validate(source, target, left_objects, left_morphisms, right_objects, right_morphisms, components) -> bool`
@@ -2316,6 +2567,7 @@ Check component endpoints and every naturality square for two bounded finite fun
 - domain: two valid bounded finite categories, two valid functor maps, and one in-range component morphism per source object
 - shape: bounded discrete / graph
 - returns: `bool`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `natural_transformation_validate([2, [0, 1, 0], [0, 1, 1], [0, 1], [[0, -1, -1], [-1, 1, 2], [2, -1, -1]]], [2, [0, 1, 0], [0, 1, 1], [0, 1], [[0, -1, -1], [-1, 1, 2], [2, -1, -1]]], [0, 1], [0, 1, 2], [0, 1], [0, 1, 2], [0, 1])`
 
 ## `stlc_type(term, context) -> any`
@@ -2325,6 +2577,7 @@ Infer the exact type of a bounded STLC term; unbound variables and ill-typed eli
 - domain: tagged simply typed lambda-calculus term with de Bruijn indices, Unit/Bool/Nat/function/product/sum types, at most 256 context entries, depth 128, 4,096 combined term/annotation nodes, and 4,096 context type nodes
 - shape: symbolic
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `stlc_type(["lam", "Nat", ["var", 0]], [])`
 
 ## `stlc_check(term, context, expected) -> bool`
@@ -2334,6 +2587,7 @@ Compare bounded STLC inference with an explicit well-formed expected type.
 - domain: same bounded STLC term/context contract as stlc_type and one well-formed expected type
 - shape: symbolic
 - returns: `bool`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `stlc_check(["app", ["lam", "Nat", ["var", 0]], ["nat", 7]], [], "Nat")`
 
 ## `stlc_normalize(term, max_steps) -> any`
@@ -2343,6 +2597,7 @@ Compute capture-avoiding leftmost-outermost beta/product/sum/boolean/Nat normal 
 - domain: closed well-typed bounded STLC term, reduction budget 0..=10,000, and normalized output at most 100,000 combined term/annotation nodes
 - shape: symbolic
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `stlc_normalize(["app", ["lam", "Nat", ["var", 0]], ["nat", 7]], 1)`
 
 ## `stlc_definitional_equal(left, right, max_steps) -> bool`
@@ -2352,6 +2607,7 @@ Decide bounded STLC definitional equality only between terms of the same inferre
 - domain: two closed well-typed bounded STLC terms and a per-term reduction budget 0..=10,000
 - shape: symbolic
 - returns: `bool`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `stlc_definitional_equal(["app", ["lam", "Nat", ["var", 0]], ["nat", 7]], ["nat", 7], 1)`
 
 # numerics
@@ -2363,6 +2619,7 @@ Bounded ODE solver selected by its final method argument: `rk45` is adaptive Dor
 - domain: finite dense real state; `rk45` supports dimension 1..=256, while `backward_euler` supports 1..=32 with bounded finite-difference Newton work; finite rtol &gt; 0, atol &gt;= 0, max_steps in 1..=1,000,000, finite real parameter vector of length 0..=64, and a final supported literal solver id
 - shape: time evolution
 - returns: `tuple[Approx[Vec], int, int]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `ode(ode_rhs, 0.0, [1.0], 1.0, 1e-9, 1e-12, 10000, [], "rk45")`
 
 # dae
@@ -2374,6 +2631,7 @@ Bounded residual-form index-1 DAE integration by implicit Euler with adaptive st
 - domain: consistent residual-form index-1 finite dense-real DAE F(t, y, ydot)=0 of dimension 1..=32; bounded finite-difference Newton work, finite tolerances, 1..=1,000,000 steps, 0..=64 parameters, and final literal method `backward_euler`
 - shape: time evolution
 - returns: `tuple[Approx[Vec], int, int]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `dae(dae_residual_system, 0.0, [1.0, 1.0], [-1.0, -2.0], 0.1, 1e-5, 1e-8, 10000, [], "backward_euler")`
 
 # pde
@@ -2385,6 +2643,7 @@ Solve -u''=source on a bounded uniform one-dimensional grid by a centered second
 - domain: one-dimensional uniform grid, 1..=4,094 finite interior source samples, finite x1 &gt; x0, and fixed finite Dirichlet boundaries
 - shape: time evolution
 - returns: `Approx[Vec]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `poisson([2.0, 2.0, 2.0], 0.0, 1.0, 0.0, 0.0)`
 
 ## `heat_equation(initial, diffusivity, dx, dt, steps, left, right) -> Approx[Vec]`
@@ -2394,6 +2653,7 @@ Evolve the one-dimensional heat equation by unconditionally stable Crank-Nicolso
 - domain: one-dimensional uniform grid of 3..=4,096 finite points with matching fixed Dirichlet endpoints, finite diffusivity &gt; 0, dx &gt; 0, dt &gt;= 0, and at most 32,000,000 bounded point-steps
 - shape: time evolution
 - returns: `Approx[Vec]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `heat_equation([0.0, 1.0, 0.0], 0.1, 0.5, 0.01, 2, 0.0, 0.0)`
 
 ## `wave_equation(initial, velocity, wave_speed, dx, dt, steps, left, right) -> Approx[Vec]`
@@ -2403,6 +2663,7 @@ Evolve the one-dimensional wave equation by a centered CFL-checked leapfrog sche
 - domain: one-dimensional uniform grid of 3..=4,096 finite points and matching finite velocity, fixed Dirichlet endpoints with zero endpoint velocity, finite wave_speed &gt; 0, dx &gt; 0, dt &gt;= 0, CFL &lt;= 1, and at most 32,000,000 bounded point-steps
 - shape: time evolution
 - returns: `Approx[Vec]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `wave_equation([0.0, 1.0, 0.0], [0.0, 0.0, 0.0], 1.0, 0.5, 0.01, 2, 0.0, 0.0)`
 
 # optimization
@@ -2414,6 +2675,7 @@ Deterministic two-phase dense-real simplex with Bland pivots; returns Optimal, I
 - domain: finite dense real standard form max c·x subject to A x &lt;= b and x &gt;= 0; 1..=64 variables, 1..=128 constraints, bounded tableau and 1..=100,000 iterations
 - shape: optimization
 - returns: `LinearProgramResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `linear_program([3.0, 2.0], [[1.0, 1.0], [1.0, 0.0], [0.0, 1.0]], [4.0, 2.0, 3.0])`
 
 ## `lp(objective, coefficients, rhs, max_iterations?) -> LinearProgramResult`
@@ -2423,6 +2685,7 @@ Alias of linear_program with identical status, residual, bounds, and determinist
 - domain: alias of linear_program over the same bounded finite dense-real standard form
 - shape: optimization
 - returns: `LinearProgramResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `lp([1.0], [[1.0]], [2.0])`
 
 ## `quadratic_program(quadratic, linear, coefficients, rhs, max_active_sets?) -> OptimizationResult`
@@ -2432,6 +2695,7 @@ Strictly-convex dense-real QP solved by bounded exhaustive active-set KKT enumer
 - domain: minimize 0.5 x'Qx + c'x subject to A x &lt;= b and x &gt;= 0; finite symmetric positive-definite Q, 1..=8 variables/constraints, and at most 100,000 exhaustively preflighted active sets
 - shape: optimization
 - returns: `OptimizationResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `quadratic_program([[2.0, 0.0], [0.0, 2.0]], [-2.0, -4.0], [[1.0, 1.0], [1.0, 0.0], [0.0, 1.0]], [2.5, 2.0, 2.0])`
 
 ## `qp(quadratic, linear, coefficients, rhs, max_active_sets?) -> OptimizationResult`
@@ -2441,6 +2705,7 @@ Alias of quadratic_program with identical convexity, KKT enumeration, status, re
 - domain: alias of quadratic_program over the same bounded strictly-convex dense-real standard form
 - shape: optimization
 - returns: `OptimizationResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `qp([[2.0]], [-4.0], [[1.0]], [3.0])`
 
 ## `nonlinear_program(objective, initial, lower, upper, max_iterations, tolerance, method) -> OptimizationResult`
@@ -2450,6 +2715,7 @@ Deterministic box-projected finite-difference gradient descent with Armijo searc
 - domain: finite scalar callback over a 1..=32-dimensional finite box, bounded finite-difference/line-search work, max_iterations in 1..=10,000, tolerance in 1e-12..=1e-2, and final literal method `projected_gradient_fd`
 - shape: optimization
 - returns: `OptimizationResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `nonlinear_program(optimization_objective, [0.0, 0.0], [-2.0, -2.0], [2.0, 2.0], 1000, 1e-7, "projected_gradient_fd")`
 
 ## `nlp(objective, initial, lower, upper, max_iterations, tolerance, method) -> OptimizationResult`
@@ -2459,6 +2725,7 @@ Alias of nonlinear_program; preserves the explicit method, local scope, projecte
 - domain: alias of nonlinear_program over the same bounded finite box and local-first-order method contract
 - shape: optimization
 - returns: `OptimizationResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `nlp(optimization_objective, [0.0, 0.0], [-2.0, -2.0], [2.0, 2.0], 1000, 1e-7, "projected_gradient_fd")`
 
 ## `mixed_integer_program(objective, coefficients, rhs, integer_indices, max_nodes?) -> OptimizationResult`
@@ -2468,6 +2735,7 @@ Depth-first mixed-integer branch-and-bound over replay-checked Bland-pivot LP re
 - domain: maximize c'x subject to A x &lt;= b and x &gt;= 0 with 1..=32 sorted unique integer-variable indices; finite dense LP limits and 1..=10,000 deterministic branch nodes
 - shape: optimization
 - returns: `OptimizationResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `mixed_integer_program([5.0, 4.0], [[6.0, 4.0], [1.0, 2.0], [-1.0, 1.0]], [24.0, 6.0, 1.0], [0, 1])`
 
 ## `mip(objective, coefficients, rhs, integer_indices, max_nodes?) -> OptimizationResult`
@@ -2477,6 +2745,7 @@ Alias of mixed_integer_program with identical branch order, LP relaxation, statu
 - domain: alias of mixed_integer_program over the same bounded finite dense mixed-integer standard form
 - shape: optimization
 - returns: `OptimizationResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `mip([1.0], [[1.0]], [2.5], [0])`
 
 # linalg
@@ -2488,6 +2757,7 @@ Determinant via checked partial-pivot LU; singular matrices return numeric zero 
 - domain: finite non-empty square dense real or complex matrix within the bounded pivoted-LU work profile
 - shape: reduction
 - returns: `float | complex`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `det([[1.0, 2.0], [3.0, 4.0]])`
 
 ## `solve(matrix, rhs) -> Vec[float | complex]`
@@ -2497,6 +2767,7 @@ Solve A x = b with checked LU, conditioning, and residual validation; any comple
 - domain: finite non-singular square dense real or complex matrix and equal-length vector; complex operands use the checked complex LU with the shared residual gate
 - shape: contraction
 - returns: `Vec[float | complex]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `solve([[2.0, 0.0], [0.0, 4.0]], [2.0, 8.0])`
 
 ## `inv(matrix) -> Matrix[float | complex]`
@@ -2506,6 +2777,7 @@ Checked dense real or complex matrix inverse with conditioning and residual vali
 - domain: finite non-singular square dense real or complex matrix within the bounded pivoted-LU work profile
 - shape: decomposition
 - returns: `Matrix[float | complex]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `inv([[4.0, 7.0], [2.0, 6.0]])`
 
 ## `qr(matrix) -> tuple[Matrix[float | complex], Matrix[float | complex]]`
@@ -2515,6 +2787,7 @@ Checked Householder QR returning (Q, R); complex inputs use phase-correct reflec
 - domain: finite non-empty dense real or complex matrix within the bounded Householder work profile
 - shape: decomposition
 - returns: `tuple[Matrix[float | complex], Matrix[float | complex]]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `qr([[1.0, 0.0], [0.0, 2.0]])`
 
 ## `lu(matrix) -> tuple[Matrix[float | complex], Matrix[float | complex], list[int]]`
@@ -2524,6 +2797,7 @@ Checked partial-pivot LU returning (L, U, permutation) with P A = L U; real oper
 - domain: finite non-empty square dense real or complex matrix within the bounded checked partial-pivot LU work profile
 - shape: decomposition
 - returns: `tuple[Matrix[float | complex], Matrix[float | complex], list[int]]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `lu([[2.0, 1.0], [1.0, 3.0]])`
 
 ## `cholesky(matrix) -> Matrix[float | complex]`
@@ -2533,6 +2807,7 @@ Lower-triangular Cholesky factor with Hermitian, positive-definite, and reconstr
 - domain: finite non-empty Hermitian positive-definite dense real or complex matrix within the bounded cubic work profile
 - shape: decomposition
 - returns: `Matrix[float | complex]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `cholesky([[4.0, 2.0], [2.0, 5.0]])`
 
 ## `trace(matrix) -> float | complex`
@@ -2542,6 +2817,7 @@ Checked diagonal sum preserving real or complex dtype.
 - domain: finite non-empty square dense real or complex matrix
 - shape: reduction
 - returns: `float | complex`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `trace([[1.0, 0.0], [0.0, 2.0]])`
 
 ## `tr(matrix) -> float | complex`
@@ -2551,6 +2827,7 @@ Alias of trace with identical checked diagonal-sum semantics.
 - domain: alias of trace over the same finite non-empty square dense real or complex matrix domain
 - shape: reduction
 - returns: `float | complex`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `tr([[1.0, 0.0], [0.0, 2.0]])`
 
 ## `matrix_exp(matrix) -> Matrix[float | complex]`
@@ -2560,6 +2837,7 @@ Principal matrix exponential with aggregate work and convergence gates.
 - domain: finite non-empty square dense real or complex matrix; bounded scaling-and-squaring Taylor profile
 - shape: decomposition
 - returns: `Matrix[float | complex]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `matrix_exp([[0.0, 1.0], [-1.0, 0.0]])`
 
 ## `matrix_sqrt(matrix) -> Matrix[float | complex]`
@@ -2569,6 +2847,7 @@ Principal matrix square root with iteration, aggregate-work, and reconstruction-
 - domain: finite non-singular square dense real or complex matrix in the convergent bounded Denman-Beavers profile
 - shape: decomposition
 - returns: `Matrix[float | complex]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `matrix_sqrt([[4.0, 0.0], [0.0, 9.0]])`
 
 ## `matrix_log(matrix) -> Matrix[float | complex]`
@@ -2578,6 +2857,7 @@ Principal matrix logarithm with bounded root reduction, aggregate work, and seri
 - domain: finite non-singular square dense real or complex matrix in the bounded principal-root and atanh-series profile
 - shape: decomposition
 - returns: `Matrix[float | complex]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `matrix_log([[1.0, 0.0], [0.0, 2.0]])`
 
 ## `svd(matrix) -> tuple[Matrix[float | complex], Vec[float], Matrix[float | complex]]`
@@ -2587,6 +2867,7 @@ Reduced real/complex singular-value decomposition returning (U, descending real 
 - domain: finite nonempty rank-2 dense real or complex matrix; reduced outputs and bounded scale-normalized Hermitian Jacobi work
 - shape: decomposition
 - returns: `tuple[Matrix[float | complex], Vec[float], Matrix[float | complex]]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `svd([[3.0, 0.0], [0.0, 2.0]])`
 
 ## `pseudoinverse(matrix) -> Matrix[float | complex]`
@@ -2596,6 +2877,7 @@ Moore-Penrose pseudoinverse derived from the checked reduced real/complex SVD wi
 - domain: finite nonempty rank-2 dense real or complex matrix; SVD cutoff s_max * max(rows, cols) * f64::EPSILON; output shape cols x rows; bounded derived work
 - shape: decomposition
 - returns: `Matrix[float | complex]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `pinv([[1.0, 0.0], [0.0, 2.0]])`
 
 ## `pinv(matrix) -> Matrix[float | complex]`
@@ -2605,6 +2887,7 @@ Moore-Penrose pseudoinverse derived from the checked reduced real/complex SVD wi
 - domain: finite nonempty rank-2 dense real or complex matrix; SVD cutoff s_max * max(rows, cols) * f64::EPSILON; output shape cols x rows; bounded derived work
 - shape: decomposition
 - returns: `Matrix[float | complex]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `pinv([[1.0, 0.0], [0.0, 2.0]])`
 
 ## `least_squares(matrix, rhs) -> tuple[Vec[float | complex], float, int, Vec[float]]`
@@ -2614,6 +2897,7 @@ Minimum-norm real/complex SVD least-squares result as (solution, residual norm, 
 - domain: finite nonempty rank-2 dense real or complex matrix and finite real or complex right-hand side of length rows; same SVD cutoff as rank/pinv; bounded derived work
 - shape: decomposition
 - returns: `tuple[Vec[float | complex], float, int, Vec[float]]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `lstsq([[1.0], [1.0]], [1.0, 2.0])`
 
 ## `lstsq(matrix, rhs) -> tuple[Vec[float | complex], float, int, Vec[float]]`
@@ -2623,6 +2907,7 @@ Minimum-norm real/complex SVD least-squares result as (solution, residual norm, 
 - domain: finite nonempty rank-2 dense real or complex matrix and finite real or complex right-hand side of length rows; same SVD cutoff as rank/pinv; bounded derived work
 - shape: decomposition
 - returns: `tuple[Vec[float | complex], float, int, Vec[float]]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `lstsq([[1.0], [1.0]], [1.0, 2.0])`
 
 ## `condition_number(matrix) -> float`
@@ -2632,6 +2917,7 @@ Spectral condition number from checked real/complex singular values; infinity ex
 - domain: finite nonempty rank-2 dense real or complex matrix; spectral 2-norm condition using the public SVD cutoff; numerically rank-deficient matrices return infinity
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `cond([[1.0, 0.0], [0.0, 2.0]])`
 
 ## `cond(matrix) -> float`
@@ -2641,6 +2927,7 @@ Spectral condition number from checked real/complex singular values; infinity ex
 - domain: finite nonempty rank-2 dense real or complex matrix; spectral 2-norm condition using the public SVD cutoff; numerically rank-deficient matrices return infinity
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `cond([[1.0, 0.0], [0.0, 2.0]])`
 
 ## `rank(matrix) -> int`
@@ -2650,6 +2937,7 @@ Scale-relative numerical matrix rank using the same real singular values as the 
 - domain: finite nonempty rank-2 dense real or complex reduced-SVD domain; threshold s_max * max(rows, cols) * f64::EPSILON
 - shape: reduction
 - returns: `int`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `rank([[1.0, 0.0], [0.0, 0.0]])`
 
 ## `eigh(matrix) -> tuple[Vec[float], Matrix[float | complex]]`
@@ -2659,6 +2947,7 @@ Symmetric/Hermitian eigendecomposition with ascending real eigenvalues, normaliz
 - domain: finite Hermitian non-empty square dense real or complex matrix within the bounded real-symmetric Jacobi profile
 - shape: decomposition
 - returns: `tuple[Vec[float], Matrix[float | complex]]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `eigh([[2.0, 1.0], [1.0, 3.0]])`
 
 ## `eig(matrix) -> tuple[Vec[float], Matrix[float | complex]]`
@@ -2668,6 +2957,7 @@ General spelling currently qualified to the symmetric/Hermitian eigendecompositi
 - domain: finite Hermitian non-empty square dense real or complex matrix in the same bounded checked domain as eigh
 - shape: decomposition
 - returns: `tuple[Vec[float], Matrix[float | complex]]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `eig([[2.0, 1.0], [1.0, 3.0]])`
 
 ## `eigenvalues(matrix) -> Vec`
@@ -2677,6 +2967,7 @@ Ascending real eigenvalues from the checked symmetric/Hermitian eigendecompositi
 - domain: finite Hermitian non-empty square dense real or complex matrix in the same bounded checked domain as eigh
 - shape: decomposition
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `eigenvalues([[2.0, 1.0], [1.0, 3.0]])`
 
 ## `eigenvectors(matrix) -> Matrix[float | complex]`
@@ -2686,6 +2977,7 @@ Normalized eigenvector columns from the checked symmetric/Hermitian eigendecompo
 - domain: finite Hermitian non-empty square dense real or complex matrix in the same bounded checked domain as eigh
 - shape: decomposition
 - returns: `Matrix[float | complex]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `eigenvectors([[2.0, 1.0], [1.0, 3.0]])`
 
 ## `spectrum(matrix) -> Vec`
@@ -2695,6 +2987,7 @@ Alias of eigenvalues over the qualified symmetric/Hermitian domain.
 - domain: same checked symmetric/Hermitian matrix domain as eigenvalues
 - shape: decomposition
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `spectrum([[2.0, 1.0], [1.0, 3.0]])`
 
 ## `spec(matrix) -> Vec`
@@ -2704,6 +2997,7 @@ Compact alias of eigenvalues over the qualified symmetric/Hermitian domain.
 - domain: same checked symmetric/Hermitian matrix domain as eigenvalues
 - shape: decomposition
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `spec([[2.0, 1.0], [1.0, 3.0]])`
 
 ## `image(matrix) -> Matrix[float | complex]`
@@ -2713,6 +3007,7 @@ Orthonormal column-space basis selected with the same scale-relative threshold a
 - domain: finite nonempty rank-2 dense real or complex matrix in the bounded reduced-SVD domain
 - shape: decomposition
 - returns: `Matrix[float | complex]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `image([[1.0, 2.0], [2.0, 4.0]])`
 
 ## `im(matrix) -> Matrix[float | complex]`
@@ -2722,6 +3017,7 @@ Compact alias of image.
 - domain: same checked reduced-SVD column-space domain as image
 - shape: decomposition
 - returns: `Matrix[float | complex]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `im([[1.0, 2.0], [2.0, 4.0]])`
 
 ## `span(vectors) -> Matrix[float | complex]`
@@ -2731,6 +3027,7 @@ Orthonormal basis for the span of the supplied matrix columns.
 - domain: finite vectors supplied as columns of one nonempty rank-2 dense real or complex matrix
 - shape: decomposition
 - returns: `Matrix[float | complex]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `span([[1.0, 2.0], [2.0, 4.0]])`
 
 ## `nullspace(matrix) -> Matrix[float | complex]`
@@ -2740,6 +3037,7 @@ Orthonormal kernel basis from right singular vectors; wide matrices fail typed u
 - domain: finite nonempty square or tall dense real or complex matrix in the bounded reduced-SVD domain
 - shape: decomposition
 - returns: `Matrix[float | complex]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `nullspace([[1.0, 2.0], [2.0, 4.0]])`
 
 ## `ker(matrix) -> Matrix[float | complex]`
@@ -2749,6 +3047,7 @@ Compact alias of nullspace.
 - domain: same checked square-or-tall reduced-SVD domain as nullspace
 - shape: decomposition
 - returns: `Matrix[float | complex]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `ker([[1.0, 2.0], [2.0, 4.0]])`
 
 ## `matmul(a, b) -> Matrix[float | complex]`
@@ -2758,6 +3057,7 @@ Strict matrix-matrix product over dense real or complex operands; the result dty
 - domain: finite nonempty rank-2 dense real or complex matrices with agreeing inner dimensions; mixed operands promote the real side exactly; checked finite accumulation under exact element/work ceilings
 - shape: contraction
 - returns: `Matrix[float | complex]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `matmul([[1.0, 2.0], [3.0, 4.0]], [[1.0, 0.0], [0.0, 1.0]])`
 
 ## `matvec(a, x) -> Vec[float | complex]`
@@ -2767,6 +3067,7 @@ Strict matrix-vector product over dense real or complex operands; the result dty
 - domain: finite nonempty rank-2 dense real or complex matrix and length-matching rank-1 vector; mixed operands promote the real side exactly; checked finite accumulation under exact work ceilings
 - shape: contraction
 - returns: `Vec[float | complex]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `matvec([[1.0, 0.0], [0.0, 2.0]], [3.0, 4.0])`
 
 ## `determinant(matrix) -> float | complex`
@@ -2776,6 +3077,7 @@ Descriptive alias of det with identical checked pivoting, dtype, and singular-ze
 - domain: alias of det over the same checked finite real or complex square-matrix domain
 - shape: reduction
 - returns: `float | complex`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `determinant([[1.0, 2.0], [3.0, 4.0]])`
 
 ## `inverse(matrix) -> Matrix[float | complex]`
@@ -2785,6 +3087,7 @@ Descriptive alias of inv with identical conditioning and reconstruction gates.
 - domain: alias of inv over the same checked finite real or complex non-singular square-matrix domain
 - shape: decomposition
 - returns: `Matrix[float | complex]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `inverse([[4.0, 7.0], [2.0, 6.0]])`
 
 ## `linalg.solve(matrix, rhs) -> Vec[float | complex]`
@@ -2794,6 +3097,7 @@ Qualified alias of solve with identical pivoting, conditioning, and residual gat
 - domain: alias of solve over the same checked finite real or complex square system
 - shape: contraction
 - returns: `Vec[float | complex]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `linalg.solve([[2.0, 0.0], [0.0, 4.0]], [2.0, 8.0])`
 
 ## `transpose(matrix) -> Matrix`
@@ -2803,6 +3107,7 @@ Transpose a bounded dense real matrix; rank-one vectors retain their one-dimensi
 - domain: finite dense real matrix or vector under the bounded matrix-element ceiling
 - shape: decomposition
 - returns: `Matrix`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `transpose([[1.0, 2.0], [3.0, 4.0]])`
 
 ## `adjoint(matrix) -> Matrix`
@@ -2812,6 +3117,7 @@ Conjugate-transpose spelling for the bounded real lane; complex adjoints remain 
 - domain: finite dense real matrix or vector; on this bounded real lane the adjoint equals the transpose
 - shape: decomposition
 - returns: `Matrix`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `adjoint([[1.0, 2.0], [3.0, 4.0]])`
 
 ## `norm(values, p?) -> float`
@@ -2821,6 +3127,7 @@ Function spelling of the checked equation vector norm; omitted p selects the Euc
 - domain: finite non-empty dense real vector and optional finite p norm supported by the equation norm kernel
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `norm([3.0, 4.0])`
 
 ## `inner(left, right) -> float`
@@ -2830,6 +3137,7 @@ Function spelling of the bounded dense-real inner product.
 - domain: equal-length finite dense real vectors under the bounded vector-element ceiling
 - shape: reduction
 - returns: `float`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `inner([1.0, 2.0], [3.0, 4.0])`
 
 ## `outer(left, right) -> Matrix`
@@ -2839,6 +3147,7 @@ Bounded dense-real outer product.
 - domain: finite dense real vectors whose output shape and multiplication work fit the matrix ceilings
 - shape: constructor
 - returns: `Matrix`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `outer([1.0, 2.0], [3.0, 4.0])`
 
 ## `kron(left, right) -> Matrix`
@@ -2848,6 +3157,7 @@ Function spelling of the bounded dense-real Kronecker product.
 - domain: finite dense real matrices whose Kronecker shape and multiplication work fit the matrix ceilings
 - shape: constructor
 - returns: `Matrix`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `kron([[1.0, 2.0]], [[3.0], [4.0]])`
 
 ## `hadamard(left, right) -> Matrix`
@@ -2857,6 +3167,7 @@ Function spelling of the bounded dense-real elementwise matrix product.
 - domain: equal-shape finite dense real matrices under the bounded matrix-element ceiling
 - shape: elementwise (binary broadcast)
 - returns: `Matrix`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `hadamard([[1.0, 2.0]], [[3.0, 4.0]])`
 
 # sparse_linalg
@@ -2868,6 +3179,7 @@ Validated CSR construction from COO triplets; duplicates are a typed ShapeError,
 - domain: COO triplets over a nonempty shape: in-bounds indices, finite f64 values, no duplicate coordinates, and exact shape/nnz ceilings; canonicalized to sorted CSR
 - shape: constructor
 - returns: `SparseMatrix`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `sparse(2, 2, [0, 1], [0, 1], [1.0, 2.0])`
 
 ## `sparse.matmul(matrix, operand) -> SparseMatrix | Vec | Matrix`
@@ -2877,6 +3189,7 @@ Checked sparse or sparse-dense product; sparse right operands preserve CSR stora
 - domain: CSR times CSR, a dense real vector, or a dense real matrix under exact work, fill-in, and result-size ceilings; sparse products preserve canonical CSR
 - shape: contraction
 - returns: `SparseMatrix | Vec | Matrix`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `sparse.matmul(sparse(2, 2, [0, 1], [0, 1], [1.0, 2.0]), [3.0, 4.0])`
 
 ## `sparse.solve(matrix, rhs) -> Vec`
@@ -2886,6 +3199,7 @@ Solve sparse A x = b through bounded sparse LU without densification.
 - domain: square CSR system solved through pivoted sparse LU under explicit work and factor fill-in ceilings, with finite arithmetic and a backward-residual gate
 - shape: contraction
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `sparse.solve(sparse(2, 2, [0, 1], [0, 1], [2.0, 4.0]), [2.0, 8.0])`
 
 ## `sparse.transpose(matrix) -> SparseMatrix`
@@ -2895,6 +3209,7 @@ Transpose a sparse matrix while preserving canonical CSR storage.
 - domain: canonical CSR matrix under the public shape and nnz ceilings
 - shape: decomposition
 - returns: `SparseMatrix`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `sparse.transpose(sparse(2, 3, [0, 1], [1, 2], [1.0, 2.0]))`
 
 ## `sparse.lstsq(matrix, rhs) -> Vec`
@@ -2904,6 +3219,7 @@ Bounded sparse normal-equation least squares with typed rank-deficiency.
 - domain: finite real CSR matrix and length-matching dense real right-hand side; normal equations, products, and solve remain sparse under work/fill ceilings
 - shape: contraction
 - returns: `Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `sparse.lstsq(sparse(3, 2, [0, 1, 2], [0, 1, 1], [1.0, 1.0, 1.0]), [1.0, 2.0, 2.0])`
 
 ## `sparse.lu(matrix) -> tuple[SparseMatrix, SparseMatrix, list[int]]`
@@ -2913,6 +3229,7 @@ Pivoted sparse LU returning canonical CSR L and U plus the row permutation.
 - domain: square finite real CSR matrix under explicit pivot-search, elimination-work, and factor-fill ceilings
 - shape: decomposition
 - returns: `tuple[SparseMatrix, SparseMatrix, list[int]]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `sparse.lu(sparse(2, 2, [0, 0, 1], [0, 1, 1], [2.0, 1.0, 3.0]))`
 
 ## `sparse.eigs(matrix) -> tuple[float, Vec, float, int, bool]`
@@ -2922,6 +3239,7 @@ Dominant-magnitude sparse eigenpair with explicit residual, iteration count, and
 - domain: square finite real CSR matrix; bounded power iteration (1000 iterations, 1e-10 residual tolerance)
 - shape: decomposition
 - returns: `tuple[float, Vec, float, int, bool]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `sparse.eigs(sparse(2, 2, [0, 1], [0, 1], [3.0, 1.0]))`
 
 # equation
@@ -2933,6 +3251,7 @@ Forward-mode Jacobian-vector product without materializing the Jacobian; variabl
 - domain: scalar or flat vector target over &gt;=1 sorted free real scalar variable; one-dimensional finite real tangent of exactly matching length (bounded forward work)
 - shape: differential
 - returns: `float | Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `jvp([x^2, x * y], [1.0, -0.5])`
 
 ## `vjp(target, cotangent) -> float | Vec`
@@ -2942,6 +3261,7 @@ Vector-Jacobian product. The bounded reference lane contracts the exact forward-
 - domain: scalar or flat-vector result over a user function's first real scalar/flat-vector argument, or sorted free real scalar variables; finite one-dimensional cotangent with exactly one lane per result (bounded dual-Jacobian contraction)
 - shape: differential
 - returns: `float | Vec`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `vjp([x^2, x * y], [0.5, -1.0])`
 
 ## `wirtinger(target) -> Vec[float | complex]`
@@ -2951,6 +3271,7 @@ Returns complex [∂f/∂z, ∂f/∂z̄]; a zero second lane is the explicit hol
 - domain: two real outputs [u,v] over exactly two real coordinates [x,y], interpreted as f(x+i*y)=u+i*v; finite differentiable path
 - shape: differential
 - returns: `Vec[float | complex]`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `wirtinger([x^2 - y^2, 2*x*y])`
 
 ## `jacobian(target) -> Matrix`
@@ -2960,6 +3281,7 @@ Jacobian matrix ∂f_i/∂x_j via forward-mode dual numbers.
 - domain: vector-valued expression over free scalar variables (bounded seed/work)
 - shape: differential
 - returns: `Matrix`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `jacobian([x^2, x * y])`
 
 ## `hessian(target) -> Matrix`
@@ -2969,6 +3291,7 @@ Hessian matrix via central differences of the exact dual gradient.
 - domain: scalar expression with &gt;= 1 free variable (bounded cubic work)
 - shape: differential
 - returns: `Matrix`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `hessian(x^2 + y^2)`
 
 

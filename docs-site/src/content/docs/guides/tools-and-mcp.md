@@ -22,15 +22,21 @@ typed **parameters**, and a leading **`sem "…"`** as the description — into 
 schema, drives the agentic loop, executes the *real* functions, and returns the
 answer plus a trace:
 
+**Complete executable project — [`guides-tools-and-mcp-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
+
 ```sema
 import tools
 
-def get_weather(city: str) -> str !{net.connect}:
-    sem "Get the current weather for a city"
-    return fetch_weather(city)
+def add(a: int, b: int) -> int !{}:
+    sem "Add two integers exactly"
+    return a + b
 
-result = tools.run("what's the weather in Berlin?", [get_weather, add], max_steps=6)
-# result.answer, result.steps, result.status, result.trace
+def main() -> None !{model.invoke, ffi.call, observe.record}:
+    response = tools.run("add 0 and 0", [add], max_steps=2)
+    ensure response.get("status") == "final"
+    ensure response.get("steps") == 1
+    ensure len(response.get("trace")) == 1
+    print(response.get("answer"))
 ```
 
 No separate schema DSL: the function already declares its name, params, and
@@ -63,11 +69,17 @@ Skills load from Markdown with YAML frontmatter (`name`, `description`, body =
 instructions) — exactly the format today's tools ship, so existing skill
 libraries work unchanged. Import `skills` and load a folder or a file:
 
+**Complete executable project — [`guides-tools-and-mcp-2`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+
 ```sema
 import skills
 
-docs_skills = skills.dir("skills")               # a folder of .md skills
-one         = skills.load("skills/summarize.md")
+def main() -> None !{fs.read, observe.record}:
+    docs_skills = skills.dir("skills")
+    one = skills.load("skills/summarize.md")
+    ensure len(docs_skills) == 1
+    ensure "Summarize only the supplied text." in skills.context([one])
+    print("one real skill loaded")
 ```
 
 `skills.context([...])` merges several skills into one instruction block;
@@ -86,7 +98,9 @@ and intent without the source bloat.
 `import mcp` gives you a real stdio JSON-RPC client. The one-shot form spawns a
 server per call — fine for a single lookup:
 
-```sema
+**Non-runnable sketch.** External MCP deployment sketch, not runnable as written: replace the illustrative weather command with an installed real server and configure its data root and authority.
+
+```text
 import mcp
 
 tools = mcp.tools("npx @modelcontextprotocol/server-filesystem /data")
@@ -102,7 +116,9 @@ Spawning per call is wasteful in a loop. `mcp.connect` opens a **persistent
 session** and returns a handle; subsequent calls reuse the one live process, and
 `mcp.close` ends it (any still-open sessions are killed at program exit):
 
-```sema
+**Non-runnable sketch.** External MCP session sketch, not runnable alone: install the real filesystem server and supply an authorized data root containing a.txt and b.txt; the command is not a bundled fixture server.
+
+```text
 import mcp
 s = mcp.connect("npx @modelcontextprotocol/server-filesystem /data")
 mcp.tools(s)                          # list once
@@ -122,7 +138,9 @@ exposes an MCP server's tools as skill dicts, so Markdown skills and MCP tools
 merge with `+` and attach in one call — the model doesn't care where a capability
 came from:
 
-```sema
+**Non-runnable sketch.** Skill-registration sketch, not runnable: model, docs_skills and the illustrative weather server are application configuration; no model or MCP server is installed by this expression.
+
+```text
 agent = skills.register(model, docs_skills + mcp.as_skills("npx ...server-weather"))
 ```
 
@@ -134,6 +152,8 @@ model through one governed mechanism.
 
 Tools, skills, and MCP are stdlib modules, so any project using them checks the
 same way:
+
+**Foreign/configuration example — not standalone Sema.** Shell command example, not standalone Sema; substitute project/run identifiers and satisfy the stated prerequisites before running.
 
 ```bash
 sema check <your-project>

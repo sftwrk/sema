@@ -107,7 +107,16 @@ impl Interp {
             );
         }
         crate::prelude::authorize_configured_model(self, ctx, span, "generate", "generate")?;
-        self.preflight_batch_budget(ctx, span, prompts, max_tokens)?;
+        // Pre-flight the whole batch before dispatch (§5.54) and clamp every
+        // member's completion so the batch together fits the remaining tokens.
+        let prompt_tokens = prompts
+            .iter()
+            .map(|prompt| self.count_model_prompt_tokens(prompt).max(0) as u64)
+            .sum::<u64>();
+        let requested_max = max_tokens;
+        let max_tokens = self
+            .preflight_model_calls(prompts.len() as u64, prompt_tokens, max_tokens)
+            .map_err(|breach| self.breach_at(ctx, span, &breach))?;
         let endpoints = match self.remote_endpoints() {
             Ok(endpoints) => endpoints,
             Err(error) => return self.model_err_at(ctx, span, &error),
@@ -173,7 +182,12 @@ impl Interp {
                 let gi = idxs[bi];
                 let prompt = prompts[gi].clone();
                 match self.agent_generate(&prompt, max_tokens, || {
-                    crate::prelude::deterministic_completion(&prompt)
+                    let text = crate::prelude::deterministic_completion(&prompt);
+                    if max_tokens < requested_max {
+                        crate::budget::truncate_to_tokens(text, max_tokens)
+                    } else {
+                        text
+                    }
                 }) {
                     Ok(text) => out[gi] = text,
                     Err(error) => {
@@ -268,57 +282,6 @@ impl Interp {
             }
         }
         Ok(out)
-    }
-
-    fn preflight_batch_budget(
-        &self,
-        ctx: &Ctx,
-        span: Span,
-        prompts: &[String],
-        max_tokens: usize,
-    ) -> ExecResult<()> {
-        let requested_calls = prompts.len() as i64;
-        let prompt_tokens = prompts
-            .iter()
-            .map(|prompt| prompt.split_whitespace().count() as i64)
-            .sum::<i64>();
-        let completion_tokens = (max_tokens as i64).saturating_mul(requested_calls);
-        for budget in &self.budget_stack {
-            let fields = budget.acc.fields.borrow();
-            let spent_calls = fields
-                .get("total_calls")
-                .and_then(Value::as_f64)
-                .unwrap_or(0.0) as i64;
-            let spent_tokens = fields
-                .get("total_tokens")
-                .and_then(Value::as_f64)
-                .unwrap_or(0.0) as i64;
-            if budget
-                .cap_calls
-                .is_some_and(|cap| spent_calls.saturating_add(requested_calls) > cap)
-            {
-                return self.err_at(
-                    ctx,
-                    span,
-                    "BudgetExceeded",
-                    "batch call budget would be exceeded before dispatch",
-                );
-            }
-            if budget.cap_tokens.is_some_and(|cap| {
-                spent_tokens
-                    .saturating_add(prompt_tokens)
-                    .saturating_add(completion_tokens)
-                    > cap
-            }) {
-                return self.err_at(
-                    ctx,
-                    span,
-                    "BudgetExceeded",
-                    "batch token budget would be exceeded before dispatch",
-                );
-            }
-        }
-        Ok(())
     }
 }
 

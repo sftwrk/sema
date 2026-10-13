@@ -123,7 +123,7 @@ fn simulate_def_is_exempt_at_gold() {
     // A `simulate def` derives its row from the body — no explicit row needed.
     let diags = project(
         "erow_simulate",
-        "assure gold\n\nsimulate def summarize(a: str) -> str by writer:\n    sem \"summarize\"\n",
+        "assure gold\n\nmodel writer = model(\"writer\")\nsimulate def summarize(a: str) -> str by writer:\n    sem \"summarize\"\n",
     );
     assert!(
         errors(&diags).is_empty(),
@@ -174,6 +174,7 @@ fn per_agent_grade_requires_a_model_call_budget() {
         "erow_agent_floor",
         concat!(
             "assure bronze\n\n",
+            "model research_model = model(\"research_model\")\n",
             "@assure(gold)\n",
             "agent researcher(question: str) -> str by research_model:\n",
             "    sem \"answer\"\n",
@@ -300,11 +301,8 @@ fn file_and_project_checks_enforce_identical_contract_positions() {
 /// gate ran effect inference against an empty return-type map and rejected
 /// `label()` for having no effect row. Both now go through the same pipeline.
 ///
-/// Only this direction is observable end to end — `run_assure` refuses to start
-/// on a project with static errors, so a gate that demanded *more* than `check`
-/// is the only disagreement that can reach a user. The other direction is
-/// pinned by `assure::tests::assure_matches_check`, which calls the gate
-/// directly.
+/// The integration path must execute the user's checks rather than only compare
+/// checker and grade-gate diagnostic wording.
 #[test]
 fn check_and_assure_agree_when_a_row_depends_on_an_inferred_return_type() {
     let source = concat!(
@@ -338,6 +336,64 @@ fn check_and_assure_agree_when_a_row_depends_on_an_inferred_return_type() {
 }
 
 #[test]
+fn assure_resolves_package_qualified_import_aliases_before_demanding_rows() {
+    let root = project_root(
+        "erow_imported_pure",
+        concat!(
+            "assure silver\n",
+            "from erow_imported_pure.helper import increment as increase\n\n",
+            "def adjusted(value: int) -> int:\n",
+            "    return increase(value) * 2\n\n",
+            "pub def main() -> int !{}:\n",
+            "    return adjusted(3)\n\n",
+            "test \"imported arithmetic keeps its semantics\":\n",
+            "    ensure adjusted(3) == 8\n",
+            "    ensure adjusted(-2) == -2\n",
+        ),
+        None,
+    );
+    fs::write(
+        root.join("src/helper.sema"),
+        "pub def increment(value: int) -> int !{}:\n    return value + 1\n",
+    )
+    .unwrap();
+    let report = sema_runtime::run_assure(&root, Some(sema_runtime::Grade::Silver)).unwrap();
+    assert!(report.pass, "assure: {} {:?}", report.status, report.tests);
+    let outcome = sema_runtime::run_project(&root).unwrap();
+    assert_eq!(outcome.main_result.display(), "8");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn imported_effectful_helpers_still_require_an_explicit_caller_row() {
+    let root = project_root(
+        "erow_imported_effect",
+        concat!(
+            "assure bronze\n",
+            "from erow_imported_effect.helper import read_value as fetch\n\n",
+            "def load(path: str) -> str:\n",
+            "    return fetch(path)\n\n",
+            "pub def main() -> str !{fs.read}:\n",
+            "    return load(\"input.txt\")\n",
+        ),
+        None,
+    );
+    fs::write(
+        root.join("src/helper.sema"),
+        "pub def read_value(path: str) -> str !{fs.read}:\n    return fs.read(path)\n",
+    )
+    .unwrap();
+    // The CLI grade upgrade, not the project's preliminary bronze check,
+    // must discover and reject the imported capability in the caller's row.
+    assert!(errors(&check_project(&root).unwrap()).is_empty());
+    let error = sema_runtime::run_assure(&root, Some(sema_runtime::Grade::Silver))
+        .err()
+        .expect("the caller must declare its imported fs.read capability");
+    assert!(error.contains("fs.read"), "{error}");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn noncallable_requires_are_rejected_but_heal_contracts_are_legal() {
     let diags = project(
         "contract_noncallable_require",
@@ -350,7 +406,7 @@ fn noncallable_requires_are_rejected_but_heal_contracts_are_legal() {
             "    require true\n\n",
             "def supervised() -> int !{}:\n",
             "    supervise batch:\n",
-            "        heal budget=1, window=\"1h\", scope=patch:\n",
+            "        heal attempts=1, window=1h, scope=patch:\n",
             "            require true\n",
             "    return 1\n",
         ),
@@ -421,7 +477,7 @@ fn executable_directive_bodies_preserve_contract_position_rules() {
             "    ensure result == value\n",
             "    supervise phase:\n",
             "        restart limit=1\n",
-            "        heal budget=1:\n",
+            "        heal attempts=1:\n",
             "            require true\n",
             "        require value >= 0\n",
             "        result = value\n",
@@ -453,7 +509,10 @@ fn executable_directive_bodies_preserve_contract_position_rules() {
 }
 
 #[test]
-fn differential_metadata_keeps_following_contracts_in_the_signature() {
+fn differential_in_a_ported_def_is_rejected() {
+    // `differential` was documented translation metadata that no runtime or
+    // assurance path reads (D152): in a ported def's contract preamble it is
+    // an error, while the contract after it still checks clean.
     let diags = project(
         "contract_differential_preamble",
         concat!(
@@ -462,11 +521,11 @@ fn differential_metadata_keeps_following_contracts_in_the_signature() {
             "    ensure result >= 0\n",
         ),
     );
-
+    let errs = errors(&diags);
+    assert_eq!(errs.len(), 1, "{errs:?}");
     assert!(
-        errors(&diags).is_empty(),
-        "differential metadata is declarative: {:?}",
-        errors(&diags)
+        errs[0].contains("`differential` is not implemented"),
+        "{errs:?}"
     );
 }
 
@@ -475,6 +534,7 @@ fn external_implementations_reject_executable_sema_bodies() {
     let diags = project(
         "contract_declarative_bodies",
         concat!(
+            "model fixture_model = model(\"fixture_model\")\n",
             "simulate def generated(value: int) -> int by fixture_model:\n",
             "    copied = value\n",
             "    ensure true\n\n",

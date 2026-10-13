@@ -19,10 +19,6 @@ use crate::errors::ExecResult;
 use crate::interp::{Ctx, Interp};
 use crate::value::Value;
 
-fn est_tokens(s: &str) -> usize {
-    s.len() / 4 + 1
-}
-
 /// Truncate a string to at most `max_bytes`, snapping DOWN to the nearest UTF-8
 /// char boundary. `String::truncate` panics on a non-boundary — this never does.
 /// Robustness first: a mis-estimated budget must degrade, not crash (§5.40).
@@ -116,11 +112,15 @@ fn compact(digest: &str, budget: usize) -> String {
     truncate_chars(&out, cap)
 }
 
+/// Counts tokens in the one budget unit ([`Interp::count_tokens`]).
+type TokenCounter<'a> = &'a dyn Fn(&str) -> usize;
+
 /// Fold one window into the running digest, compacting when over budget.
 fn fold_step(
     digest: &mut String,
     window: &str,
     budget: usize,
+    count: TokenCounter<'_>,
     n: &mut usize,
     compactions: &mut usize,
 ) {
@@ -129,7 +129,7 @@ fn fold_step(
         digest.push(' ');
     }
     digest.push_str(&note);
-    if est_tokens(digest) > budget {
+    if count(digest) > budget {
         *digest = compact(digest, budget);
         *compactions += 1;
     }
@@ -141,6 +141,7 @@ fn fold_words<'a>(
     words: impl Iterator<Item = &'a str>,
     window: usize,
     budget: usize,
+    count: TokenCounter<'_>,
 ) -> (String, usize, usize) {
     let win_chars = window.saturating_mul(4).max(16);
     let mut digest = String::new();
@@ -148,7 +149,7 @@ fn fold_words<'a>(
     let (mut n, mut compactions) = (0usize, 0usize);
     for word in words {
         if !win.is_empty() && win.len() + word.len() + 1 > win_chars {
-            fold_step(&mut digest, &win, budget, &mut n, &mut compactions);
+            fold_step(&mut digest, &win, budget, count, &mut n, &mut compactions);
             win.clear();
         }
         if !win.is_empty() {
@@ -157,7 +158,7 @@ fn fold_words<'a>(
         win.push_str(word);
     }
     if !win.is_empty() {
-        fold_step(&mut digest, &win, budget, &mut n, &mut compactions);
+        fold_step(&mut digest, &win, budget, count, &mut n, &mut compactions);
     }
     (digest, n, compactions)
 }
@@ -168,6 +169,7 @@ fn fold_lines<R: std::io::BufRead>(
     reader: R,
     window: usize,
     budget: usize,
+    count: TokenCounter<'_>,
 ) -> (String, usize, usize) {
     let win_chars = window.saturating_mul(4).max(16);
     let mut digest = String::new();
@@ -177,7 +179,7 @@ fn fold_lines<R: std::io::BufRead>(
         let line = line.unwrap_or_default();
         for word in line.split_whitespace() {
             if !win.is_empty() && win.len() + word.len() + 1 > win_chars {
-                fold_step(&mut digest, &win, budget, &mut n, &mut compactions);
+                fold_step(&mut digest, &win, budget, count, &mut n, &mut compactions);
                 win.clear();
             }
             if !win.is_empty() {
@@ -187,7 +189,7 @@ fn fold_lines<R: std::io::BufRead>(
         }
     }
     if !win.is_empty() {
-        fold_step(&mut digest, &win, budget, &mut n, &mut compactions);
+        fold_step(&mut digest, &win, budget, count, &mut n, &mut compactions);
     }
     (digest, n, compactions)
 }
@@ -199,7 +201,7 @@ impl Interp {
             &[
                 ("windows", windows.to_string()),
                 ("compactions", compactions.to_string()),
-                ("final_tokens", est_tokens(digest).to_string()),
+                ("final_tokens", self.count_tokens(digest).to_string()),
                 ("budget", budget.to_string()),
             ],
         );
@@ -213,6 +215,18 @@ impl Interp {
         kwargs: Vec<(String, Value)>,
         span: Span,
     ) -> ExecResult<Value> {
+        for (name, value) in &kwargs {
+            if matches!(name.as_str(), "window" | "budget" | "k" | "top_k")
+                && value.as_f64().is_none()
+            {
+                return self.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!("stream.{op} `{name}` must be numeric"),
+                );
+            }
+        }
         let kw = |name: &str| {
             kwargs
                 .iter()
@@ -244,7 +258,10 @@ impl Interp {
                 // fallback rather than crashing the whole program (§5.40).
                 let text2 = text.clone();
                 let folded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    fold_words(text2.split_whitespace(), window, budget)
+                    let interp = &*self;
+                    fold_words(text2.split_whitespace(), window, budget, &|s| {
+                        interp.count_tokens(s).max(0) as usize
+                    })
                 }));
                 match folded {
                     Ok((digest, n, compactions)) => {
@@ -276,7 +293,10 @@ impl Interp {
                 };
                 let reader = std::io::BufReader::new(file);
                 let folded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    fold_lines(reader, window, budget)
+                    let interp = &*self;
+                    fold_lines(reader, window, budget, &|s| {
+                        interp.count_tokens(s).max(0) as usize
+                    })
                 }));
                 match folded {
                     Ok((digest, n, compactions)) => {
@@ -374,6 +394,10 @@ fn cosine(a: &[f64], b: &[f64]) -> f64 {
 mod tests {
     use super::*;
 
+    fn est_tokens(s: &str) -> usize {
+        crate::budget::estimate_tokens(s) as usize
+    }
+
     #[test]
     fn truncate_never_splits_a_char() {
         // Multibyte string; truncating at every byte length must always yield
@@ -394,7 +418,7 @@ mod tests {
         // to a bounded, valid-UTF-8 digest without panicking.
         for &budget in &[0usize, 1, 3, 5, 9, 11, 50, usize::MAX] {
             let b = clamp_size(budget);
-            let (digest, _n, _c) = fold_words(text.split_whitespace(), 40, b);
+            let (digest, _n, _c) = fold_words(text.split_whitespace(), 40, b, &est_tokens);
             assert!(std::str::from_utf8(digest.as_bytes()).is_ok());
         }
     }
@@ -404,7 +428,7 @@ mod tests {
         // A very long input with a small budget → the digest stays near the
         // budget regardless of input length (constant-memory property).
         let text = "the quick brown fox jumps over the lazy dog. ".repeat(5000);
-        let (digest, n, compactions) = fold_words(text.split_whitespace(), 100, 50);
+        let (digest, n, compactions) = fold_words(text.split_whitespace(), 100, 50, &est_tokens);
         assert!(n > 100, "expected many windows, got {n}");
         assert!(compactions > 0, "expected compaction to trigger");
         assert!(

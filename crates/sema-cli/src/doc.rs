@@ -20,10 +20,12 @@ use sema_core::ast::*;
 use sema_core::parser;
 
 pub fn cmd_doc(args: &[String]) -> ExitCode {
-    let project = match args.iter().find(|a| !a.starts_with("--")) {
+    let embedded = args.iter().any(|a| a == "--stdlib");
+    let project = match args.first().filter(|a| !a.starts_with("--")) {
         Some(p) => PathBuf::from(p),
+        None if embedded => PathBuf::from("."),
         None => {
-            eprintln!("usage: sema doc <project> [--out DIR] [--skills] [--html]");
+            eprintln!("usage: sema doc <project>|--stdlib [--out DIR] [--skills] [--html]");
             return ExitCode::from(2);
         }
     };
@@ -36,46 +38,61 @@ pub fn cmd_doc(args: &[String]) -> ExitCode {
         .map(PathBuf::from)
         .unwrap_or_else(|| project.join("docs/api"));
 
-    // A standard project keeps modules in `src/`; fall back to the dir itself
-    // (e.g. the SDK's `sdk/sema/`).
-    let src_dir = if project.join("src").is_dir() {
-        project.join("src")
-    } else {
-        project.clone()
-    };
-    let entries = match std::fs::read_dir(&src_dir) {
-        Ok(e) => e,
-        Err(e) => {
-            eprintln!("sema doc: cannot read {}: {e}", src_dir.display());
-            return ExitCode::FAILURE;
-        }
-    };
     if let Err(e) = std::fs::create_dir_all(&out) {
         eprintln!("sema doc: {e}");
         return ExitCode::FAILURE;
     }
-
-    let mut modules: Vec<(String, PathBuf)> = Vec::new();
-    for entry in entries.flatten() {
-        let p = entry.path();
-        if p.extension().map(|e| e == "sema").unwrap_or(false) {
-            modules.push((p.file_stem().unwrap().to_string_lossy().to_string(), p));
+    let mut modules: Vec<(String, String)> = if embedded {
+        sema_runtime::loader::embedded_sources()
+            .map(|(name, source)| (name.into(), source.into()))
+            .collect()
+    } else {
+        let src_dir = if project.join("src").is_dir() {
+            project.join("src")
+        } else {
+            project.clone()
+        };
+        let entries = match std::fs::read_dir(&src_dir) {
+            Ok(entries) => entries,
+            Err(error) => {
+                eprintln!("sema doc: cannot read {}: {error}", src_dir.display());
+                return ExitCode::FAILURE;
+            }
+        };
+        let mut modules = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().is_some_and(|ext| ext == "sema") {
+                match std::fs::read_to_string(&path) {
+                    Ok(source) => modules.push((
+                        path.file_stem().unwrap().to_string_lossy().into_owned(),
+                        source,
+                    )),
+                    Err(error) => {
+                        eprintln!("sema doc: {}: {error}", path.display());
+                        return ExitCode::FAILURE;
+                    }
+                }
+            }
         }
-    }
-    modules.sort();
+        modules
+    };
+    modules.sort_by(|a, b| a.0.cmp(&b.0));
 
     let mut index = String::from("# API documentation\n\n");
     let mut count = 0;
-    for (name, path) in &modules {
-        let src = std::fs::read_to_string(path).unwrap_or_default();
+    for (name, src) in &modules {
         let module = match parser::parse(&src) {
             Ok(m) => m,
             Err(e) => {
-                eprintln!("sema doc: {}: parse error: {}", path.display(), e.message);
+                eprintln!("sema doc: {name}: parse error: {}", e.message);
                 continue;
             }
         };
-        let md = render_module(name, &module, skills);
+        let mut md = render_module(name, src, &module, skills);
+        if embedded {
+            md.push_str(&render_embedded_exports(name, &module));
+        }
         let md_path = out.join(format!("{name}.md"));
         if std::fs::write(&md_path, &md).is_ok() {
             index.push_str(&format!("- [{name}]({name}.md)\n"));
@@ -187,7 +204,7 @@ fn clean_doc(s: &str) -> String {
 
 // ---- reflection + markdown ------------------------------------------------
 
-fn render_module(name: &str, module: &Module, skills: bool) -> String {
+fn render_module(name: &str, src: &str, module: &Module, skills: bool) -> String {
     let total_ok = module_totality_ok(name, module);
     let mut out = String::new();
     let mdoc = module_doc(module).unwrap_or_default();
@@ -239,10 +256,47 @@ fn render_module(name: &str, module: &Module, skills: bool) -> String {
                 docstring(&t.body).as_deref().unwrap_or(""),
             )),
             DeclKind::Bridge(b) => out.push_str(&render_suite("bridge", &b.name, "")),
+            DeclKind::Stmt(stmt) if decl.pub_binding => {
+                if let Some(binding) = render_pub_binding(src, decl.span, stmt) {
+                    out.push_str(&binding);
+                }
+            }
             _ => {}
         }
     }
     out
+}
+
+/// `pub NAME = expr` (§5.18): the exported binding as written, documented by
+/// the `#` comment block directly above it.
+fn render_pub_binding(src: &str, span: sema_core::span::Span, stmt: &Stmt) -> Option<String> {
+    let StmtKind::Assign {
+        target: AssignTarget::Name(name),
+        ..
+    } = &stmt.kind
+    else {
+        return None;
+    };
+    let start = usize::try_from(span.start).ok()?.min(src.len());
+    let end = usize::try_from(span.end).ok()?.min(src.len());
+    let line_start = src.get(..start)?.rfind('\n').map_or(0, |index| index + 1);
+    let text = src.get(line_start..end)?.trim();
+    let mut comments: Vec<&str> = src
+        .get(..line_start)?
+        .lines()
+        .rev()
+        .map(str::trim)
+        .take_while(|line| line.starts_with('#'))
+        .map(|line| line.trim_start_matches('#').trim())
+        .collect();
+    comments.reverse();
+    let mut s = format!("## `pub {name}`\n\n```sema\n{text}\n```\n\n");
+    let doc = comments.join("\n");
+    if !doc.is_empty() {
+        s.push_str(&doc);
+        s.push_str("\n\n");
+    }
+    Some(s)
 }
 
 fn render_fn(f: &FnDef, doc: &str, total_ok: bool) -> String {
@@ -455,82 +509,90 @@ fn render_effects(row: &EffectRow) -> Option<String> {
     }
 }
 
+/// Only the explicit `--stdlib` path uses this combined imported surface.
+/// Ordinary projects named json/toml/etc. keep their own declared APIs.
+fn render_embedded_exports(stem: &str, module: &Module) -> String {
+    let exports = sema_runtime::check::embedded_native_exports(stem, module);
+    if exports.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("\n## Supplemental native exports\n\nThese implemented members are importable alongside the source declarations above. Source wrappers retain their own signatures and keyword rules.\n\n");
+    for row in exports.values() {
+        out.push_str(&format!("### `{}`\n\n{}\n\n", row.signature(), row.doc));
+        out.push_str(&format!("- positional arity: {}..{}\n- keywords: {:?}\n- returns: `{}`\n- effects: `{}`\n- availability: Runtime\n\n",
+            row.arity.min, row.arity.max.map(|n| n.to_string()).unwrap_or_else(|| "unbounded".into()), row.keywords,
+            row.returns.display(), if row.effects.is_empty() { "pure".into() } else { row.effects.join(", ") }));
+    }
+    out
+}
+
 // ---- native-module reflection (registry-driven) -----------------------------
 
 /// One documentation page per native namespace, rendered from the signature
 /// registry (`sema_runtime::native_registry`) — the authoritative table also
 /// consumed by `sema check` and the LSP. Returns (file stem, title, markdown).
 fn render_native_pages() -> Vec<(String, String, String)> {
-    use sema_runtime::native_registry::NativeModule;
-    [
-        (
-            NativeModule::Math,
-            "native-math",
-            "math (native)",
-            "Scientific stdlib namespace — bring it in with `import math` (LANGUAGE §5.32).",
-        ),
-        (
-            NativeModule::Lean,
-            "native-lean",
-            "lean (native adapter)",
-            "Bounded Lean 4.10.0 kernel adapter — bring it in with `import lean`; calls require `proc.run` (LANGUAGE D109).",
-        ),
-        (
-            NativeModule::Smt,
-            "native-smt",
-            "smt (native adapter)",
-            "Governed bounded QF_LIA/QF_LRA decision adapter — bring it in with `import smt`; calls require `proc.run`, checked counterexamples disprove, and external unsat remains unverified.",
-        ),
-        (
-            NativeModule::Cas,
-            "native-cas",
-            "cas (native adapter)",
-            "Pinned CPython 3.12.12 / SymPy 1.14.0 symbolic producer — bring it in with `import cas`; calls require `proc.run` and use a safe non-evaluating expression grammar. External CAS output is unverified immutable evidence.",
-        ),
-        (
-            NativeModule::Latex,
-            "native-latex",
-            "latex (native)",
-            "Bounded console LaTeX math rendering via the pinned txm 0.1.4 layout engine — bring it in with `import latex`; both members are pure.",
-        ),
-        (
-            NativeModule::Python,
-            "native-python",
-            "python (native adapter)",
-            "Governed persistent Python worker — bring it in with `import python`; calls require their declared process effects.",
-        ),
-        (
-            NativeModule::Builtin,
-            "native-builtins",
-            "native builtins",
-            "Ambient constructors and tensor/embedding builtins — no import required.",
-        ),
-        (
-            NativeModule::Equation,
-            "native-equation",
-            "equation operators",
-            "Differential operators available inside `equation:` blocks (LANGUAGE §5.28) — not `math.` members.",
-        ),
-    ]
-    .into_iter()
-    .map(|(module, stem, title, intro)| {
-        (
-            stem.to_string(),
-            title.to_string(),
-            render_native_page(module, title, intro),
-        )
-    })
-    .collect()
+    use sema_runtime::native_registry::{self, NativeModule};
+    native_registry::modules().map(|module| {
+        let (title, intro) = match module {
+            NativeModule::Math => ("math (native)".to_string(), "Scientific stdlib namespace — bring it in with `import math` (LANGUAGE §5.32)."),
+            NativeModule::Lean => ("lean (native adapter)".to_string(), "Bounded Lean 4.10.0 kernel adapter; calls require `proc.run` (LANGUAGE D109)."),
+            NativeModule::Smt => ("smt (native adapter)".to_string(), "Governed bounded QF_LIA/QF_LRA decision adapter; external unsat remains unverified."),
+            NativeModule::Cas => ("cas (native adapter)".to_string(), "Pinned CPython 3.12.12 / SymPy 1.14.0 symbolic producer — bring it in with `import cas`; calls require `proc.run` and use a safe non-evaluating expression grammar. External CAS output is unverified immutable evidence."),
+            NativeModule::Latex => ("latex (native)".to_string(), "Bounded console LaTeX math rendering via the pinned txm layout engine."),
+            NativeModule::Python => ("python (native adapter)".to_string(), "Governed persistent Python worker; foreign callable keyword forwarding is explicit."),
+            NativeModule::Builtin => ("native builtins".to_string(), "Ambient native constructors, collections, casts, tensors and provider calls — no import required."),
+            NativeModule::Equation => ("equation operators".to_string(), "Operators available inside `equation:` blocks — not ordinary runtime members."),
+            NativeModule::Namespace(_) => (format!("{} (native namespace)", module.label()), "Native namespace calls validate arguments before effects or provider invocation. Options documented as dictionaries are positional, not keyword forwarding."),
+            NativeModule::Receiver(_) => (format!("{} (native receiver)", module.label()), "Receiver methods validate the arguments after the implicit receiver, including stored bound-method aliases."),
+        };
+        let label = module.label().to_lowercase().replace('.', "-");
+        let stem = if matches!(module, NativeModule::Receiver(_)) { format!("native-receiver-{label}") } else { format!("native-{label}") };
+        let page = render_native_page(module, &title, intro);
+        (stem, title, page)
+    }).collect()
 }
 fn render_native_manifest() -> Result<String, String> {
-    use sema_runtime::native_registry::{self, Availability, KeywordPolicy, MemberKind};
+    use sema_runtime::native_registry::{
+        self, Availability, CallbackParameter, KeywordPolicy, MemberKind,
+    };
     let signatures = native_registry::all()
-        .iter()
         .map(|signature| {
             let (keyword_policy, keyword_names) = match signature.keywords {
                 KeywordPolicy::Rejected => ("rejected", Vec::new()),
-                KeywordPolicy::Only(names) => ("only", names.to_vec()),
+                KeywordPolicy::Only(names) | KeywordPolicy::Bound { allowed: names, .. } => {
+                    ("only", names.to_vec())
+                }
+                KeywordPolicy::Physics { .. } => (
+                    "only",
+                    signature
+                        .keyword_names()
+                        .expect("physics keywords")
+                        .to_vec(),
+                ),
                 KeywordPolicy::Any => ("any", Vec::new()),
+            };
+            let (required, bindings) = match signature.keywords {
+                KeywordPolicy::Bound { required, .. } | KeywordPolicy::Physics { required, .. } => {
+                    (required, true)
+                }
+                KeywordPolicy::Only(_) => (&[][..], true),
+                _ => (&[][..], false),
+            };
+            let slots = if bindings {
+                keyword_names
+                    .iter()
+                    .filter_map(|keyword| {
+                        signature.keyword_slot(keyword).map(|slot| {
+                            sema_runtime::Value::dict(BTreeMap::from([
+                                ("name".into(), sema_runtime::Value::str(*keyword)),
+                                ("slot".into(), sema_runtime::Value::Int(slot as i64)),
+                            ]))
+                        })
+                    })
+                    .collect()
+            } else {
+                Vec::new()
             };
             let params = signature
                 .params
@@ -542,6 +604,25 @@ fn render_native_manifest() -> Result<String, String> {
                     ]))
                 })
                 .collect();
+            let callback = match signature.callback_parameter() {
+                Some(CallbackParameter::Positional(index)) => {
+                    sema_runtime::Value::dict(BTreeMap::from([
+                        ("kind".into(), sema_runtime::Value::str("positional")),
+                        ("index".into(), sema_runtime::Value::Int(index as i64)),
+                        (
+                            "name".into(),
+                            sema_runtime::Value::str(signature.params[index].0),
+                        ),
+                    ]))
+                }
+                Some(CallbackParameter::Keyword(name)) => {
+                    sema_runtime::Value::dict(BTreeMap::from([
+                        ("kind".into(), sema_runtime::Value::str("keyword")),
+                        ("name".into(), sema_runtime::Value::str(name)),
+                    ]))
+                }
+                None => sema_runtime::Value::None,
+            };
             sema_runtime::Value::dict(BTreeMap::from([
                 (
                     "qualified_name".into(),
@@ -580,6 +661,18 @@ fn render_native_manifest() -> Result<String, String> {
                         .unwrap_or(sema_runtime::Value::None),
                 ),
                 ("params".into(), sema_runtime::Value::list(params)),
+                ("callback_parameter".into(), callback),
+                ("unique_keywords".into(), sema_runtime::Value::Bool(true)),
+                (
+                    "required_keywords".into(),
+                    sema_runtime::Value::list(
+                        required
+                            .iter()
+                            .map(|name| sema_runtime::Value::str(*name))
+                            .collect(),
+                    ),
+                ),
+                ("keyword_slots".into(), sema_runtime::Value::list(slots)),
                 (
                     "keyword_policy".into(),
                     sema_runtime::Value::str(keyword_policy),
@@ -627,11 +720,11 @@ fn render_native_manifest() -> Result<String, String> {
     let manifest = sema_runtime::Value::dict(BTreeMap::from([
         (
             "schema".into(),
-            sema_runtime::Value::str("sema.native-signatures/v1"),
+            sema_runtime::Value::str("sema.native-signatures/v2"),
         ),
         (
             "row_count".into(),
-            sema_runtime::Value::Int(native_registry::all().len() as i64),
+            sema_runtime::Value::Int(native_registry::all().count() as i64),
         ),
         ("signatures".into(), sema_runtime::Value::list(signatures)),
     ]));
@@ -648,7 +741,7 @@ fn render_native_page(
     title: &str,
     intro: &str,
 ) -> String {
-    use sema_runtime::native_registry::{self, KeywordPolicy};
+    use sema_runtime::native_registry::{self, CallbackParameter, KeywordPolicy};
     let mut out = format!("# {title}\n\n{intro}\n\n");
     // Family sections in table order (first occurrence wins).
     let mut families: Vec<&'static str> = Vec::new();
@@ -670,10 +763,40 @@ fn render_native_page(
             out.push_str(&format!("- returns: `{}`\n", signature.returns.display()));
             match signature.keywords {
                 KeywordPolicy::Rejected => {}
-                KeywordPolicy::Only(allowed) => {
+                KeywordPolicy::Only(allowed) | KeywordPolicy::Bound { allowed, .. } => {
                     out.push_str(&format!("- keywords: `{}`\n", allowed.join("`, `")));
                 }
+                KeywordPolicy::Physics { .. } => {
+                    out.push_str(&format!(
+                        "- keywords: `{}`\n",
+                        signature
+                            .keyword_names()
+                            .expect("physics keywords")
+                            .join("`, `")
+                    ));
+                }
                 KeywordPolicy::Any => out.push_str("- keywords: any unique names\n"),
+            }
+            if let KeywordPolicy::Bound { required, .. } | KeywordPolicy::Physics { required, .. } =
+                signature.keywords
+            {
+                if !required.is_empty() {
+                    out.push_str(&format!(
+                        "- required keywords: `{}`\n",
+                        required.join("`, `")
+                    ));
+                }
+            }
+            out.push_str("- duplicate keywords and positional/keyword rebinding: rejected\n");
+            match signature.callback_parameter() {
+                Some(CallbackParameter::Positional(index)) => out.push_str(&format!(
+                    "- executed callback: `{}` (positional index {index}, zero-based); its effects are required in addition to the native effects\n",
+                    signature.params[index].0
+                )),
+                Some(CallbackParameter::Keyword(name)) => out.push_str(&format!(
+                    "- executed callback: keyword `{name}`; its effects are required in addition to the native effects; absent or `None` executes no callback\n"
+                )),
+                None => {}
             }
             if !signature.effects.is_empty() {
                 out.push_str(&format!(
@@ -941,5 +1064,22 @@ mod tests {
         assert!(html.contains("Documentation truncated"));
         assert!(!html.contains("http://") && !html.contains("https://"));
         assert!(!html.contains("<script") && html.contains("&lt;img"));
+    }
+
+    #[test]
+    fn pub_bindings_render_with_their_comment_docs() {
+        let src = "\"\"\"Constants.\"\"\"\n\n# Speed of light in vacuum (exact), m/s.\npub c_light = physical_constant(\"c_light\")\nprivate_value = 1\n";
+        let module = parser::parse(src).unwrap();
+        let md = render_module("units", src, &module, false);
+        assert!(md.contains("## `pub c_light`"), "{md}");
+        assert!(
+            md.contains("pub c_light = physical_constant(\"c_light\")"),
+            "{md}"
+        );
+        assert!(
+            md.contains("Speed of light in vacuum (exact), m/s."),
+            "{md}"
+        );
+        assert!(!md.contains("private_value"), "{md}");
     }
 }

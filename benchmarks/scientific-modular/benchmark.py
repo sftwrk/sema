@@ -371,6 +371,15 @@ def parse_structured_error(output: str) -> dict[str, str]:
     return {"kind": kind, "stage": "runtime-self-repair", "message": message}
 
 
+def rejection_matches(record: dict[str, Any], expected: dict[str, str]) -> bool:
+    """Match the typed boundary; retain diagnostic wording only as evidence."""
+    return (
+        set(expected) == {"kind", "stage"}
+        and record.get("kind") == expected["kind"]
+        and record.get("stage") == expected["stage"]
+    )
+
+
 def validate_platform(value: Any, manifest: dict[str, Any]) -> list[str]:
     if not isinstance(value, dict) or set(value) != PLATFORM_FIELDS:
         return [f"platform fields must be exactly {sorted(PLATFORM_FIELDS)}"]
@@ -443,7 +452,7 @@ def validate_measurements(report: dict[str, Any], manifest: dict[str, Any]) -> l
                 continue
             for record in engines.values():
                 expected = manifest["rejections"][name]
-                if any(record.get(field) != expected[field] for field in expected):
+                if not rejection_matches(record, expected):
                     errors.append(f"{name} structured rejection mismatch")
                 if record.get("returncode") == 0 or record.get("panic") is not False:
                     errors.append(f"{name} rejection result is unsafe")
@@ -633,7 +642,7 @@ def run_rejections(
             )
             output = measured.stdout + measured.stderr
             actual = parse_structured_error(output)
-            if measured.returncode == 0 or actual != expected:
+            if measured.returncode == 0 or not rejection_matches(actual, expected):
                 raise EvidenceError(f"{name}/{engine} rejection mismatch: {actual}")
             records[name][engine] = {
                 **actual,

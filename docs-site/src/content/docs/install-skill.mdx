@@ -10,12 +10,12 @@ sidebar:
 
 import { Tabs, TabItem, Card, CardGrid, LinkButton } from '@astrojs/starlight/components';
 
-No large language model has been trained on Sema — it's a new language. So out of
-the box, an assistant will guess at the syntax and get the neurosymbolic parts
-wrong. The **Sema language skill** fixes that: it's a compact, authoritative brief
-(the same one Cortex ships to its own agents) that teaches a model the toolchain,
+Do not assume an assistant knows the current Sema syntax or runtime contracts.
+The **Sema language skill** supplies a compact, source-maintained brief
+(the same one Cortex ships to its own agents) covering the toolchain,
 the core and neurosymbolic constructs, and the `edit → check → assure` workflow —
-so it can actually read and write correct Sema.
+so it can consult the right contracts. Generated code still needs actual checks
+and execution; installing a skill is not verification evidence.
 
 Install it into your coding agent in one command.
 
@@ -23,6 +23,8 @@ Install it into your coding agent in one command.
 
 Run this in your project. It detects your agent (Claude Code, Cortex/OpenClaw,
 Codex) and installs the skill in the right place:
+
+Foreign shell commands — use the stated working directory and prerequisites; not a standalone Sema program.
 
 ```bash
 curl -fsSL https://sema.cortex.a2olabs.com/skills/install.sh | sh
@@ -36,11 +38,15 @@ Then **start a new agent session** so it picks up the skill.
   <TabItem label="Claude Code">
     Install into the current project (`.claude/skills/`):
 
+    Foreign shell commands — use the stated working directory and prerequisites; not a standalone Sema program.
+
     ```bash
     curl -fsSL https://sema.cortex.a2olabs.com/skills/install.sh | sh -s -- claude
     ```
 
     Or install globally for every project (`~/.claude/skills/`):
+
+    Foreign shell commands — use the stated working directory and prerequisites; not a standalone Sema program.
 
     ```bash
     curl -fsSL https://sema.cortex.a2olabs.com/skills/install.sh | sh -s -- global
@@ -54,6 +60,8 @@ Then **start a new agent session** so it picks up the skill.
     Cortex agents (and OpenClaw / OMP harnesses) read shared skills from
     `.agents/skills/`:
 
+    Foreign shell commands — use the stated working directory and prerequisites; not a standalone Sema program.
+
     ```bash
     curl -fsSL https://sema.cortex.a2olabs.com/skills/install.sh | sh -s -- cortex
     ```
@@ -66,6 +74,8 @@ Then **start a new agent session** so it picks up the skill.
     Codex reads `AGENTS.md`. The installer drops the skill at `.codex/sema-language.md`
     and adds a pointer to `AGENTS.md`:
 
+    Foreign shell commands — use the stated working directory and prerequisites; not a standalone Sema program.
+
     ```bash
     curl -fsSL https://sema.cortex.a2olabs.com/skills/install.sh | sh -s -- codex
     ```
@@ -75,13 +85,16 @@ Then **start a new agent session** so it picks up the skill.
     Every agent can use the raw Markdown. Download the skill and add it to your
     assistant's rules/instructions, or just paste it into the chat:
 
+    Foreign shell commands — use the stated working directory and prerequisites; not a standalone Sema program.
+
     ```bash
     curl -fsSL https://sema.cortex.a2olabs.com/skills/sema-language/SKILL.md -o SKILL.md
     ```
 
     For the full language corpus, point the model at
     [`/llms.txt`](/llms.txt) (index) or [`/llms-full.txt`](/llms-full.txt)
-    (everything), or use the **Open in ChatGPT / Claude** buttons at the top of any page.
+    (authored guides plus links to the full generated references), or use the
+    **Open in ChatGPT / Claude** buttons at the top of any page.
   </TabItem>
 </Tabs>
 

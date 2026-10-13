@@ -24,7 +24,7 @@ pub enum SuiteKind {
     Event,
     /// `subscriber Name on <event>:` — event reaction.
     Subscriber,
-    /// `template Name(...):` — a prompt/text template with a callable head.
+    /// `template Name(...) -> Prompt[T]:` — a typed prompt builder with a callable head.
     Template,
     /// `context Name:` — a session-typed conversational context.
     Context,
@@ -121,6 +121,38 @@ impl SuiteKind {
             Self::Service => "service",
             Self::Scope => "scope",
             Self::Trait => "trait",
+        }
+    }
+
+    /// Why a suite of this kind is rejected wholesale, when nothing reads its
+    /// body at all (LANGUAGE §3.6, D152). `None` for every kind with a real
+    /// consumer; the per-clause vocabulary of those is
+    /// [`Directive::read_in_suite`](crate::Directive::read_in_suite).
+    pub fn unread_reason(self) -> Option<&'static str> {
+        match self {
+            Self::Worker => Some(
+                "`worker` profiles are not implemented: the reference executor runs `parallel` sequentially, and the only real concurrency (the isolated agent fan-out of `parallel [agent(x) for x in xs]`) is sized by `[scheduler] max_agent_parallel` in sema.toml",
+            ),
+            Self::Supervise => Some(
+                "a top-level `supervise Name:` suite is never executed; write `supervise Name:` inside the def whose work it supervises (§5.11)",
+            ),
+            Self::Scope => Some(
+                "a top-level `scope:` suite is never executed; write `scope:` inside the def body that runs it",
+            ),
+            Self::Policy
+            | Self::Monitor
+            | Self::Event
+            | Self::Subscriber
+            | Self::Template
+            | Self::Context
+            | Self::Args
+            | Self::Config
+            | Self::Container
+            | Self::Component
+            | Self::Collector
+            | Self::Protocol
+            | Self::Service
+            | Self::Trait => None,
         }
     }
 }

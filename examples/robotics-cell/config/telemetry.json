@@ -1,0 +1,170 @@
+[
+  {
+    "order_id": "order-near",
+    "epoch_us": 1,
+    "x_mm": -750.0,
+    "y_mm": -600.0,
+    "z_mm": 350.0,
+    "roll_rad": 0.0,
+    "pitch_rad": 0.0,
+    "yaw_rad": 0.0,
+    "values_rad": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "gripper_force_n": 8.0,
+    "vibration_rms": 0.1,
+    "state": "moving"
+  },
+  {
+    "order_id": "order-near",
+    "epoch_us": 2,
+    "x_mm": -450.0,
+    "y_mm": -600.0,
+    "z_mm": 350.0,
+    "roll_rad": 0.0,
+    "pitch_rad": 0.0,
+    "yaw_rad": 0.0,
+    "values_rad": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "gripper_force_n": 1.0,
+    "vibration_rms": 2.4,
+    "state": "gripping"
+  },
+  {
+    "order_id": "order-near",
+    "epoch_us": 3,
+    "x_mm": -450.0,
+    "y_mm": -600.0,
+    "z_mm": 350.0,
+    "roll_rad": 0.0,
+    "pitch_rad": 0.0,
+    "yaw_rad": 0.0,
+    "values_rad": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "gripper_force_n": 8.0,
+    "vibration_rms": 0.1,
+    "state": "idle"
+  },
+  {
+    "order_id": "order-far",
+    "epoch_us": 4,
+    "x_mm": -750.0,
+    "y_mm": -600.0,
+    "z_mm": 350.0,
+    "roll_rad": 0.0,
+    "pitch_rad": 0.0,
+    "yaw_rad": 0.0,
+    "values_rad": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "gripper_force_n": 8.0,
+    "vibration_rms": 0.1,
+    "state": "moving"
+  },
+  {
+    "order_id": "order-far",
+    "epoch_us": 5,
+    "x_mm": 0.0,
+    "y_mm": 0.0,
+    "z_mm": 350.0,
+    "roll_rad": 0.0,
+    "pitch_rad": 0.0,
+    "yaw_rad": 0.0,
+    "values_rad": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "gripper_force_n": 0.5,
+    "vibration_rms": 0.1,
+    "state": "gripping"
+  },
+  {
+    "order_id": "order-far",
+    "epoch_us": 6,
+    "x_mm": 1200.1,
+    "y_mm": 0.0,
+    "z_mm": 350.0,
+    "roll_rad": 0.0,
+    "pitch_rad": 0.0,
+    "yaw_rad": 0.0,
+    "values_rad": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "gripper_force_n": 8.0,
+    "vibration_rms": 0.1,
+    "state": "moving"
+  },
+  {
+    "order_id": "order-far",
+    "epoch_us": 7,
+    "x_mm": 750.0,
+    "y_mm": 600.0,
+    "z_mm": 350.0,
+    "roll_rad": 0.0,
+    "pitch_rad": 0.0,
+    "yaw_rad": 0.0,
+    "values_rad": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "gripper_force_n": 8.0,
+    "vibration_rms": 2.5,
+    "state": "moving"
+  },
+  {
+    "order_id": "order-far",
+    "epoch_us": 8,
+    "x_mm": 750.0,
+    "y_mm": 600.0,
+    "z_mm": 350.0,
+    "roll_rad": 0.0,
+    "pitch_rad": 0.0,
+    "yaw_rad": 0.0,
+    "values_rad": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "gripper_force_n": 8.0,
+    "vibration_rms": 0.1,
+    "state": "safe_stopped"
+  }
+]

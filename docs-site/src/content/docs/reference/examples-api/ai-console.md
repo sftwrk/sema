@@ -1,25 +1,28 @@
 ---
 title: "ai-console"
-description: "An interactive AI console — simulate, semantic ops, and streaming in a REPL-shaped app."
+description: "Deterministic console. Explicit consumer/numerical evidence, not external production qualification."
 sidebar:
   order: 13
 ---
 
-> An interactive AI console — simulate, semantic ops, and streaming in a REPL-shaped app.
+> Deterministic console. Explicit consumer/numerical evidence, not external production qualification.
 
-Run it from `sema/`:
+Classification: **example**. Required assurance: **silver**. These are requirements, not a claim of passing evidence.
 
-```bash
-sema check examples/ai-console
-SEMA_STRICT=1 sema run examples/ai-console
-sema assure examples/ai-console --grade silver
-```
+The [canonical release manifest](https://github.com/Xpitfire/sema/blob/main/scripts/examples-manifest.json) owns admitted source/data, profile environment, package bootstrap and behavioral validators. Portable consumer evidence does not certify real models, clinical decisions, hardware or qualified performance.
 
-## Source
+This project has no separate README; the profile prerequisites below and canonical manifest are authoritative.
 
-### `src/main.sema`
+## Profiles and prerequisites
 
-```sema
+- **deterministic-console**: lane `portable`, expected `success`; program arguments `[]`.
+  Explicit profile environment: `{}`.
+
+## Source preview
+
+Named real-context fragment: [`examples/ai-console/src/main.sema`](https://github.com/Xpitfire/sema/blob/main/examples/ai-console/src/main.sema), lines 1–80 of 100. This bounded preview is not a standalone runnable program. Run the admitted whole project; do not paste an excerpt as a demo.
+
+```text
 """
 AI console — an end-to-end tour of Sema's native AI capabilities.
 
@@ -100,71 +103,61 @@ def main() !{model.invoke, fs.read, observe.record}:
     msg = message("user", [
         "Given the attached context, answer the question.",
         attachment("facts.txt"),
-    ])
-    composed = compose([sys, msg])
-    print("=== composed multimodal prompt ===")
-    print(composed.debug)
-
-    # 4) Streaming generation (prints tokens live) + batching/distribution.
-    print("=== streaming reply ===")
-    streamed = generate_stream("Summarize the logistics plan", 24)
-    log.info("streamed", chunks=len(streamed))
-
-    replies = generate_batch([
-        "classify: urgent shipment delay",
-        "classify: routine restock",
-        "classify: customs hold",
-    ], 16)
-    log.info("batch", n=len(replies))
-
-    # 5) String manipulation.
-    report = "shipment DELAYED at customs".title()
-    log.info("string", report=report, has_delay=report.lower().contains("delayed"))
 ```
 
-## Reflected API
+The complete [source tree](https://github.com/Xpitfire/sema/tree/main/examples/ai-console) contains 1 admitted source files and 1 admitted data files. No source or data is silently treated as optional.
 
-# `main`
+## Reflected module inventory
 
-AI console — an end-to-end tour of Sema's native AI capabilities.
+Generation reflects every admitted project with the current compiler and fails if reflection fails. The gallery is deliberately bounded; read complete declarations in the linked source, and native signatures in the shared [native API](/reference/native-api/native-builtins/).
 
-Exercises, in one deterministic program (no external models required):
-- prompt templates + composition debugging (§5.14)
-- native multimodal messages with a checked file attachment (§5.49)
-- LLM token streaming and batched/distributed generation (§5.25, §5.50)
-- reduced-precision numeric widths and operator overloading (§3.1)
-
-Run it, then inspect `.sema/runs/<run-id>/journal.jsonl` to see every template render (with its
-roles + token estimate + composition warnings) and model call recorded.
-
-# `struct Vec3`
-
-**Fields**
-
-| field | type | descriptor |
-|---|---|---|
-| `x` | `f64` |  |
-| `y` | `f64` |  |
-| `z` | `f64` |  |
-
-# `def magnitude`
-
-```sema
-def magnitude(v: Vec3)
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `v` | `Vec3` |
-
-# `def main`
-
-```sema
-def main() !{model.invoke, fs.read, observe.record}
-```
-
-**Effects** `!{model.invoke, fs.read, observe.record}`
-
-
+- `main`
+- `native-agent`
+- `native-binary`
+- `native-clock`
+- `native-code`
+- `native-config`
+- `native-crypto`
+- `native-csv`
+- `native-db`
+- `native-env`
+- `native-event`
+- `native-fs`
+- `native-http`
+- `native-io`
+- `native-json`
+- `native-log`
+- `native-mcp`
+- `native-memory`
+- `native-net`
+- `native-observe`
+- `native-package`
+- `native-path`
+- `native-physics`
+- `native-proc`
+- `native-protocol`
+- `native-receiver-bytes`
+- `native-receiver-code`
+- `native-receiver-dict`
+- `native-receiver-list`
+- `native-receiver-model`
+- `native-receiver-physics-field`
+- `native-receiver-physics-group`
+- `native-receiver-physics-network`
+- `native-receiver-physics-particles`
+- `native-receiver-quantity`
+- `native-receiver-signal`
+- `native-receiver-str`
+- `native-receiver-structtype`
+- `native-receiver-task`
+- `native-receiver-tensor`
+- `native-semantic`
+- `native-simulation`
+- `native-skills`
+- `native-sql`
+- `native-stream`
+- `native-toml`
+- `native-tools`
+- `native-truth`
+- `native-ui`
+- `native-yaml`

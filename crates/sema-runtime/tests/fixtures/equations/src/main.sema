@@ -11,7 +11,7 @@ equation d_poly() -> str:
     return diff("x"^2 + 3*"x", "x")            # symbolic derivative -> 2*x + 3
 
 equation quad_roots() -> list[QQ]:
-    return solve("x"^2 - 5*"x" + 6, "x")       # symbolic solve -> [3, 2]
+    return solve("x"^2 - 5*"x" + 6, "x")       # symbolic solve -> [2, 3]
 
 def main() -> None !{observe.record}:
     start = [0.0, 0.0]

@@ -17,7 +17,7 @@ fn parse(src: &str) -> Result<Vec<DeclKind>, String> {
 /// Is the single declaration in `src` marked public?
 fn is_pub(src: &str) -> bool {
     match parse(src).expect("parses").pop().expect("one declaration") {
-        DeclKind::Def(def) | DeclKind::Provide(def) => def.pub_,
+        DeclKind::Def(def) | DeclKind::Provide(def, _) => def.pub_,
         DeclKind::Agent(agent) => agent.callable.pub_,
         DeclKind::Circuit(circuit) => circuit.callable.pub_,
         DeclKind::Struct(decl) => decl.pub_,
@@ -89,4 +89,30 @@ fn those_declarations_still_parse_without_pub() {
     ] {
         parse(src).unwrap_or_else(|error| panic!("{src:?} should parse: {error}"));
     }
+}
+
+#[test]
+fn pub_rejects_augmented_assignment_and_names_the_rule() {
+    // `pub X += 1` desugars to `X = X + 1`; it rebinds, it declares nothing.
+    for src in [
+        "mut X = 1\npub X += 1\n",
+        "mut X = 1\npub X -= 1\n",
+        "mut X = 1\npub X //= 2\n",
+    ] {
+        let error = parse(src).expect_err("`pub NAME op= expr` must be rejected");
+        assert!(
+            error.contains("cannot export an augmented assignment"),
+            "unexpected error for {src:?}: {error}"
+        );
+    }
+    parse("mut X = 1\nX += 1\npub Y = X\n").expect("a plain export still parses");
+}
+
+#[test]
+fn pub_mut_gets_a_targeted_message() {
+    let error = parse("pub mut COUNT = 0\n").expect_err("`pub mut` must be rejected");
+    assert!(
+        error.contains("`pub mut` is not allowed") && error.contains("immutable"),
+        "unexpected error: {error}"
+    );
 }

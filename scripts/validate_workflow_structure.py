@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Validate security boundaries of thin adapters, not copied shell recipes.
+
+PyYAML 6.0.3 is supplied by the locked framework-oracles environment. Remote
+Action identities remain exact, while canonical phase implementations own their
+commands and their adversarial tests.
+"""
+from pathlib import Path
+import re
+import sys
+import yaml
+
+PIN = re.compile(r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$')
+ATTEST = 'actions/attest@c32b4b8b198b65d0bd9d63490e847ff7b53989d4'
+LANGUAGES = {'rust', 'javascript-typescript', 'python', 'actions'}
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+def publishing_intent(event, ref, requested=False):
+    return event == 'workflow_dispatch' and requested is True and ref.startswith('refs/tags/') and len(ref) > len('refs/tags/')
+
+def phase_steps(job):
+    phases = []
+    for step in job.get('steps', []):
+        command = step.get('run', '')
+        phases.extend(re.findall(r'\bpython scripts/workflow_gate\.py ([a-z-]+)\b', command))
+    return phases
+
+def validate(workflows):
+    require('codeql.yml' not in workflows, 'retired proprietary workflow must be removed, not retained as an alias')
+    for name, workflow in workflows.items():
+        expected_permissions = {'contents': 'read', 'actions': 'read'} if name in ('release.yml', 'release-gate.yml') else {'contents': 'read'}
+        require(workflow.get('permissions') == expected_permissions, name + ': unsafe default permissions')
+        for job_name, job in workflow['jobs'].items():
+            for step in job.get('steps', []):
+                action = step.get('uses')
+                if action:
+                    require(action.startswith('./') or PIN.fullmatch(action), name + ': unpinned action')
+                    if action.startswith('actions/checkout@'):
+                        require(step.get('with', {}).get('persist-credentials') is False, name + ': credentials persisted')
+                        require(step['with'].get('submodules') == 'recursive', name + ': required gitlinks not recursive')
+                    if action.startswith('actions/download-artifact@'):
+                        selection = step.get('with', {})
+                        require('github.run_attempt' not in str(selection) and 'pattern' not in selection, name + ': consumer attempt/wildcard is not a producing artifact identity')
+                command = step.get('run', '')
+                # Match whole shell command names: a pinned download followed by
+                # `| sha256sum --check` is verification, not `| sh` execution.
+                require(not re.search(r'(?:curl[^|]*\|\s*(?:sh|bash)\b|irm[^|]*\|\s*iex\b|git config --global|npm install --global|rustup default|dist host)', command), name + ': external/global mutation inside qualification adapter')
+                if job_name != 'host':
+                    require('publish_release.py' not in command and re.search(r'--publish(?:\s|$)', command) is None, name + ': premature publication')
+    release = workflows['release.yml']
+    gate = workflows['release-gate.yml']
+    analysis = workflows['security-analysis.yml']
+    trigger = release.get('on', release.get(True))
+    require(trigger['workflow_dispatch']['inputs']['publish']['default'] is False, 'publication must default off')
+    require(release['concurrency']['cancel-in-progress'] is False and 'github.ref' in release['concurrency']['group'], 'per-tag publication concurrency required')
+    jobs = release['jobs']
+    expected = {'security': 'security', 'verify': 'verify', 'tooling': 'tooling', 'windows-installer': 'windows-installers'}
+    for job_name, phase in expected.items():
+        require(phase_steps(gate['jobs'][job_name]) == [phase], 'missing or duplicated canonical reusable phase: ' + phase)
+    require(gate['jobs']['tooling']['needs'] == 'verify', 'tooling must depend on source-bound verify')
+    for job_name, phase in {'plan':'plan', 'build-local-artifacts':'native-artifacts', 'scientific-machine-evidence':'scientific-merge', 'build-global-artifacts':'global-artifacts', 'prehost':'prehost-assembly', 'final-software-qualification':'final-software-qualification', 'qualification':'full'}.items():
+        require(phase_steps(jobs[job_name]) == [phase], 'missing canonical release phase: ' + phase)
+    require(set(jobs['build-local-artifacts']['needs']) == {'plan', 'custom-release-gate'}, 'native builds bypass reusable gates')
+    require('build-local-artifacts' in jobs['scientific-machine-evidence']['needs'], 'scientific merge bypasses native shards')
+    require({'custom-release-gate', 'custom-security-analysis', 'prehost', 'scientific-machine-evidence', 'final-software-qualification'} <= set(jobs['qualification']['needs']), 'full qualification has missing prerequisites')
+    require(jobs['custom-release-gate']['uses'] == './.github/workflows/release-gate.yml', 'duplicate reusable implementation')
+    require(jobs['custom-security-analysis']['uses'] == './.github/workflows/security-analysis.yml', 'all source analyses must be qualification prerequisites')
+    final = jobs['final-software-qualification']
+    require('if' not in final, 'final software qualification must also run for pull requests')
+    require({'custom-release-gate', 'custom-security-analysis', 'build-local-artifacts', 'build-global-artifacts', 'scientific-machine-evidence'} <= set(final['needs']), 'final software qualification must follow its implementation producers')
+    require('final-software-qualification' not in jobs['build-local-artifacts']['needs'], 'final qualification cannot form a producer dependency cycle')
+    require(any('--publish-intent' in step.get('run', '') for step in jobs['plan']['steps']), 'invalid explicit publish intent must be rejected during planning')
+    require(jobs['plan']['outputs']['publishing'] == "${{ github.event_name == 'workflow_dispatch' && inputs.publish && startsWith(github.ref, 'refs/tags/') }}", 'publication intent must be explicit and tag-bound')
+    writes = [(name, permissions) for name, job in jobs.items() if (permissions := job.get('permissions', {})).get('contents') == 'write']
+    require(writes == [('host', {'contents':'write', 'actions':'read', 'id-token':'write', 'attestations':'write', 'artifact-metadata':'write'})], 'only host may publish/sign')
+    host = jobs['host']
+    require({'qualification', 'scientific-machine-evidence', 'prehost'} <= set(host['needs']), 'host dependency boundary missing')
+    require("needs.plan.outputs.publishing == 'true'" in host['if'] and "needs.qualification.result == 'success'" in host['if'] and "needs.scientific-machine-evidence.result == 'success'" in host['if'], 'host is not fail closed')
+    attestations = [step for step in host['steps'] if step.get('uses') == ATTEST]
+    require(len(attestations) == 2, 'exactly two real GitHub attestations required')
+    require(all(step['with']['subject-checksums'] == 'qualification/artifacts/sema-release-subjects.sha256' for step in attestations), 'attestations do not bind same immutable subjects')
+    require(sum('sbom-path' in step['with'] for step in attestations) == 1 and attestations[1]['with']['sbom-path'] == 'qualification/artifacts/sema-release.spdx.json', 'SPDX attestation boundary missing')
+    publication = [step for step in host['steps'] if 'scripts/publish_release.py' in step.get('run', '')]
+    require(len(publication) == 2 and '--publish' not in publication[0]['run'] and '--publish' in publication[1]['run'], 'single inspect-then-publish seam required')
+    require(all('--qualification-receipt' in step['run'] and '--prehost-receipt' in step['run'] for step in publication), 'publication must consume full qualification and its exact prehost subjects')
+    require(all('already_published' in step.get('if', '') for step in [*attestations, publication[1]]), 'idempotent reuse must skip new signatures/publication')
+    for job in (final, jobs['qualification']):
+        command = next(step['run'] for step in job['steps'] if 'scripts/workflow_gate.py' in step.get('run', ''))
+        require(all(flag in command for flag in ('--verification-tools', '--lane-subjects', '--binary-build-receipt', '--runtime-probe-build-receipt')), 'explicit canonical qualification authority/build inputs are required')
+    for job in (host, jobs['qualification'], final, jobs['prehost'], jobs['build-global-artifacts'], jobs['scientific-machine-evidence'], jobs['build-local-artifacts'], gate['jobs']['tooling']):
+        require(any('scripts/workflow_artifacts.py' in step.get('run', '') for step in job['steps']), 'consumer must resolve actual producing artifact identities')
+    source_analysis = analysis['jobs']['analyze']
+    require(set(source_analysis['strategy']['matrix']['language']) == LANGUAGES and len(source_analysis['strategy']['matrix']['language']) == 4, 'all four source analysis languages required')
+    require(phase_steps(source_analysis) == ['security-analysis'], 'source analysis must use the canonical local open SAST phase')
+    require(source_analysis.get('permissions', {'contents':'read'}) == {'contents':'read'}, 'local SAST must not acquire Code Scanning write permissions')
+    require(not any(step.get('uses', '').startswith('github/codeql-action/') for workflow in workflows.values() for job in workflow['jobs'].values() for step in job.get('steps', [])), 'retired proprietary analysis adapters must not remain')
+
+def read_workflows(root):
+    return {path.name: yaml.safe_load(path.read_text()) for path in (root / '.github/workflows').iterdir() if path.suffix in ('.yml', '.yaml')}
+
+def validate_script_boundaries(root):
+    remote_exec = re.compile(r'curl[^|]*\|\s*(?:sh|bash)|irm[^|]*\|\s*iex')
+    for path in (root / 'scripts').rglob('*'):
+        if path.is_file() and path.suffix in ('.py', '.sh', '.ps1'):
+            require(not remote_exec.search(path.read_text(encoding='utf-8')), 'remote pipe-to-shell execution is forbidden: ' + str(path))
+
+if __name__ == '__main__':
+    try:
+        validate(read_workflows(Path(__file__).resolve().parents[1]))
+        validate_script_boundaries(Path(__file__).resolve().parents[1])
+    except (ValueError, KeyError, TypeError, yaml.YAMLError) as error:
+        print('workflow policy: ' + str(error), file=sys.stderr)
+        raise SystemExit(1)

@@ -48,11 +48,22 @@ Release CI separately runs `scripts/scientific_machine_evidence.py` against the
 exact Sema CLI extracted from each cargo-dist 0.32 archive. Extraction selects
 one manifest-declared CLI artifact, verifies its SHA-256, snapshots the bounded
 archive privately, rejects unsafe ZIP/tar members, and publishes atomically.
-Native macOS-arm64, Linux-x86_64, and Windows-x86_64 jobs emit internal shards;
-an Ubuntu aggregator recomputes every checkout, report, and binary identity and
-publishing requires its archive/report-bound canonical final-v2 result and
-immediate release-archive revalidation. The extractor/shard/merge/release suite
-is 19/19. A local real cargo-dist tar.xz extraction matched the build binary
-digest and passed all nine exact version, tree/VM success, and structured
-rejection cases. Hosted three-platform execution has not yet produced
-qualifying release evidence.
+Native macOS-arm64, Linux-x86_64 GNU, and Windows-x86_64 MSVC executors emit
+internal v3 shards. The aggregator recomputes every checkout, report, and binary
+identity; publishing requires the archive/report-bound canonical
+`domain_ops.construct_modular-machine-evidence-v3.json`, its three matching raw
+report files, and immediate release-archive revalidation. Platform requirements
+are independent of GitHub runner labels: local evidence records its actual OS
+release, architecture, selected toolchain, and administrator-backed executor
+provenance. Same-ISA native VMs require explicit backing-host provenance;
+emulation, Wine, and ARM substitutions are not native or performance proof.
+See [the native v3 contract](../../docs/INSTALL.md#native-scientific-evidence-identity-v3)
+for CLI/schema details. Historical extraction/correctness results and retained
+`results/` files are not rewritten or promoted by this schema migration. All
+three current-source native proofs remain required, not hosted-job success.
+
+Structured rejection acceptance is typed kind plus `runtime-self-repair` stage,
+not diagnostic wording: tensor and rank-2 tensor reject with `TypeError`, and
+Python bridge arguments reject with `BridgeArgumentError` before preflight.
+Actual diagnostics remain in the digest-bound raw reports. The archive-bound
+nine-case correctness protocol is not the fixed scientific performance protocol.

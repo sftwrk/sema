@@ -78,3 +78,15 @@ def transcribe(audio_path: str) -> str:
     if Path(audio_path).read_bytes() != _fixture_wave():
         raise ValueError("fixture audio does not match the deterministic TTS output")
     return _FIXTURE_TEXT
+
+
+def validate_audio(audio_path: str) -> dict:
+    with wave.open(audio_path, "rb") as audio:
+        metadata = {"channels": audio.getnchannels(), "sample_width": audio.getsampwidth(), "sample_rate": audio.getframerate(), "frames": audio.getnframes()}
+        frames = audio.readframes(audio.getnframes())
+    if metadata["channels"] != 1 or metadata["sample_width"] != 2 or metadata["sample_rate"] != 16000 or metadata["frames"] <= 0:
+        raise ValueError("expected nonempty mono PCM16 16kHz WAV")
+    if profile() == "fixture":
+        if metadata["frames"] != 4000 or frames != struct.pack("<4000h", *([1200, -1200] * 2000)):
+            raise ValueError("fixture frame mismatch")
+    return metadata

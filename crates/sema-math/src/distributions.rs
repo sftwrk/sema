@@ -4,40 +4,6 @@ type R<T> = Result<T, MathError>;
 
 const LOG_SQRT_2_PI: f64 = 0.918_938_533_204_672_7;
 const LOG_MIN_SUBNORMAL: f64 = -744.440_071_921_381_2;
-const PPF_LOW: f64 = 0.024_25;
-// Peter J. Acklam's inverse-Normal coefficients (2003), from the archived
-// freely usable original: https://web.archive.org/web/20151030215612/
-// http://home.online.no/~pjacklam/notes/invnorm/. The local series, bounded
-// log-tail refinement, failure policy, and affine scaling below are Sema code.
-const PPF_A: [f64; 6] = [
-    -39.696_830_286_653_76,
-    220.946_098_424_520_5,
-    -275.928_510_446_968_7,
-    138.357_751_867_269,
-    -30.664_798_066_147_16,
-    2.506_628_277_459_239,
-];
-const PPF_B: [f64; 5] = [
-    -54.476_098_798_224_06,
-    161.585_836_858_040_9,
-    -155.698_979_859_886_6,
-    66.801_311_887_719_72,
-    -13.280_681_552_885_72,
-];
-const PPF_C: [f64; 6] = [
-    -0.007_784_894_002_430_293,
-    -0.322_396_458_041_136_5,
-    -2.400_758_277_161_838,
-    -2.549_732_539_343_734,
-    4.374_664_141_464_968,
-    2.938_163_982_698_783,
-];
-const PPF_D: [f64; 4] = [
-    0.007_784_695_709_041_462,
-    0.322_467_129_070_039_8,
-    2.445_134_137_142_996,
-    3.754_408_661_907_416,
-];
 
 pub fn normal_pdf(x: f64, loc: f64, scale: f64) -> R<f64> {
     let z = normal_z(x, loc, scale)?;
@@ -133,22 +99,21 @@ pub fn normal_logppf(log_probability: f64, loc: f64, scale: f64) -> R<f64> {
     }
 }
 
+// The erfc-inverse seed comes from pinned statrs; its Boost-derived algorithm
+// and both upstream licenses are recorded in docs/THIRD-PARTY-PROVENANCE.md.
+// The median series, log-tail refinement, and affine contract remain Sema code.
 fn standard_normal_ppf(probability: f64) -> R<f64> {
-    let upper = 1.0 - PPF_LOW;
     let centered = probability - 0.5;
     let value = if centered.abs() <= 1e-3 {
         let y = (2.0 * std::f64::consts::PI).sqrt() * centered;
         let square = y * y;
         y * (1.0 + square * (1.0 / 6.0 + square * (7.0 / 120.0 + square * (127.0 / 5_040.0))))
-    } else if probability < PPF_LOW {
-        let q = (-2.0 * probability.ln()).sqrt();
-        horner(q, &PPF_C) / (horner(q, &PPF_D) * q + 1.0)
-    } else if probability > upper {
-        let q = (-2.0 * (-probability).ln_1p()).sqrt();
-        -horner(q, &PPF_C) / (horner(q, &PPF_D) * q + 1.0)
+    } else if probability < 0.5 {
+        // Use the small erfc argument directly: erf_inv(2*p - 1) would
+        // round to an endpoint for representable lower-tail probabilities.
+        -std::f64::consts::SQRT_2 * statrs::function::erf::erfc_inv(2.0 * probability)
     } else {
-        let square = centered * centered;
-        centered * horner(square, &PPF_A) / (horner(square, &PPF_B) * square + 1.0)
+        std::f64::consts::SQRT_2 * statrs::function::erf::erfc_inv(2.0 * (1.0 - probability))
     };
     let lower = probability <= 0.5;
     let target = if lower {
@@ -221,12 +186,6 @@ fn refine_log_tail(mut value: f64, target: f64, lower: bool, operation: &str) ->
     } else {
         Err(nonfinite(&format!("{operation} intermediate")))
     }
-}
-
-fn horner(value: f64, coefficients: &[f64]) -> f64 {
-    coefficients
-        .iter()
-        .fold(0.0, |result, coefficient| result * value + coefficient)
 }
 
 fn sqrt_twice(value: f64) -> f64 {
@@ -425,6 +384,30 @@ mod tests {
             normal_logppf(log_probability, -f64::MAX, f64::MAX).unwrap(),
             expected
         );
+    }
+
+    #[test]
+    fn inverse_normal_seed_seams_preserve_log_tail_and_order() {
+        // Exercise the erfc-inverse piecewise boundaries through the public
+        // probability API, without depending on upstream coefficient values.
+        let boundaries = [
+            0.25,
+            0.125,
+            0.5 * (-9.0_f64).exp(),
+            0.5 * (-36.0_f64).exp(),
+            0.5 * (-324.0_f64).exp(),
+        ];
+        for boundary in boundaries {
+            let probabilities = [boundary * (1.0 - 1e-10), boundary, boundary * (1.0 + 1e-10)];
+            let values = probabilities.map(|p| normal_ppf(p, 0.0, 1.0).unwrap());
+            assert!(values[0] < values[1] && values[1] < values[2]);
+            for (probability, value) in probabilities.into_iter().zip(values) {
+                assert!(value.is_finite());
+                let target = probability.ln();
+                let residual = normal_logcdf(value, 0.0, 1.0).unwrap() - target;
+                assert!(residual.abs() <= 64.0 * f64::EPSILON * target.abs().max(1.0));
+            }
+        }
     }
 
     #[test]

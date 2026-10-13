@@ -1,0 +1,58 @@
+[
+  {
+    "id": "entry-primary",
+    "kind": "payment",
+    "counterparty": {
+      "id": "cp-primary",
+      "legal_name": "Synthetic Alpha",
+      "country_code": "AT",
+      "risk_tier": "low"
+    },
+    "currency": "USD",
+    "minor_units": 125000,
+    "booked_epoch_s": 1700000000,
+    "memo": "ACH CREDIT ALPHA REF A1"
+  },
+  {
+    "id": "entry-fee",
+    "kind": "fee",
+    "counterparty": {
+      "id": "cp-primary",
+      "legal_name": "Synthetic Alpha",
+      "country_code": "AT",
+      "risk_tier": "low"
+    },
+    "currency": "USD",
+    "minor_units": -300,
+    "booked_epoch_s": 1700000001,
+    "memo": "FEE 300 USD REF F1"
+  },
+  {
+    "id": "entry-risk",
+    "kind": "payment",
+    "counterparty": {
+      "id": "cp-risk",
+      "legal_name": "Synthetic Risk",
+      "country_code": "AT",
+      "risk_tier": "severe"
+    },
+    "currency": "USD",
+    "minor_units": 50000,
+    "booked_epoch_s": 1700000002,
+    "memo": "ACH CREDIT REVIEW REF R1"
+  },
+  {
+    "id": "entry-other-currency",
+    "kind": "payment",
+    "counterparty": {
+      "id": "cp-primary",
+      "legal_name": "Synthetic Alpha",
+      "country_code": "AT",
+      "risk_tier": "low"
+    },
+    "currency": "EUR",
+    "minor_units": 999,
+    "booked_epoch_s": 1700000003,
+    "memo": "FOREIGN ONLY"
+  }
+]

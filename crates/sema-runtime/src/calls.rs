@@ -239,20 +239,36 @@ fn decorated_base_fn(value: &Value) -> Option<Rc<FnVal>> {
     }
 }
 
-fn tensor_method_builtin(name: &str) -> Option<&str> {
-    match name {
-        "map" => Some("map"),
-        "sum" => Some("sum"),
-        "mean" => Some("mean"),
-        "product" | "prod" => Some("prod"),
-        "min" => Some("min"),
-        "max" => Some("max"),
-        "argmin" => Some("argmin"),
-        "argmax" => Some("argmax"),
-        "all" => Some("all"),
-        "any" => Some("any"),
-        _ => None,
+fn decorated_functions(value: &Value, functions: &mut Vec<Rc<FnVal>>) {
+    match value {
+        Value::Fn(function) => functions.push(function.clone()),
+        Value::Decorated(decorated) => {
+            decorated_functions(&decorated.decorator, functions);
+            decorated_functions(&decorated.inner, functions);
+        }
+        _ => {}
     }
+}
+
+pub(crate) const TENSOR_METHODS: &[(&str, &str)] = &[
+    ("map", "map"),
+    ("sum", "sum"),
+    ("mean", "mean"),
+    ("product", "prod"),
+    ("prod", "prod"),
+    ("min", "min"),
+    ("max", "max"),
+    ("argmin", "argmin"),
+    ("argmax", "argmax"),
+    ("all", "all"),
+    ("any", "any"),
+];
+
+pub(crate) fn tensor_method_builtin(name: &str) -> Option<&'static str> {
+    TENSOR_METHODS
+        .iter()
+        .find(|(method, _)| *method == name)
+        .map(|(_, builtin)| *builtin)
 }
 
 impl Interp {
@@ -309,11 +325,9 @@ impl Interp {
         self.call_value(ctx, &callee, pos, kw, span)
     }
 
-    /// Normalize keyword arguments into positional order against the params of the
-    /// function at the base of a decorator chain, so the positional `(fn, args)`
-    /// decorator protocol can forward them (§5.53). Fills defaults for gaps; a
-    /// still-missing required param is left short for `call_fn` to report.
-    fn flatten_kwargs(
+    /// Normalize a decorated call under its live callee policies and task owner.
+    /// Defaults and managed injections remain owned until wrapper completion.
+    fn normalize_decorated_arguments(
         &mut self,
         inner: &Value,
         args: Vec<Value>,
@@ -451,7 +465,7 @@ impl Interp {
                     .coerce_runtime_annotation(value, ty)
                     .map_err(|reason| {
                         Flow::Error(RtError::new(
-                            "TypeError",
+                            crate::interop::annotation_error_kind(&reason),
                             annotation_arg_error(&param.name, &def.name, ty, reason),
                         ))
                     })?,
@@ -472,6 +486,73 @@ impl Interp {
         Ok(normalized)
     }
 
+    /// Push the policies a call to `def` runs under — its module's
+    /// `policy attach` set, then its `@Policy` decorators — returning the
+    /// stack height to truncate back to.
+    pub(crate) fn push_callee_policies(&mut self, ctx: &Ctx, def: &FnDef) -> usize {
+        let before = self.policies.len();
+        if let Some(attached) = self.module_policies.get(&ctx.module) {
+            self.policies.extend(attached.iter().cloned());
+        }
+        for dec in &def.decorators {
+            if let Some(Value::Policy(policy)) = dec.name.last().and_then(|name| ctx.env.get(name))
+            {
+                self.policies.push(policy);
+            }
+        }
+        before
+    }
+
+    /// Assurance's read-only admission runs with the direct callee's authority,
+    /// including binding defaults/injection. This does not execute the body,
+    /// decorators, container startup, contexts, providers, or model loading.
+    pub(crate) fn with_signature_admission_authority<T>(
+        &mut self,
+        ctx: &Ctx,
+        def: &FnDef,
+        action: impl FnOnce(&mut Self) -> ExecResult<T>,
+    ) -> ExecResult<T> {
+        let policies_before = self.push_callee_policies(ctx, def);
+        let container_before = self.active_container.clone();
+        for decorator in &def.decorators {
+            if let Some(Value::Suite(suite)) =
+                decorator.name.last().and_then(|name| ctx.env.get(name))
+            {
+                if suite.kw == SuiteKind::Container {
+                    self.active_container = Some(suite.name.clone());
+                }
+            }
+        }
+        let (row, scopes) = self.frame_row(def);
+        let rows_before = self.effect_stack.len();
+        let scopes_before = self.effect_scope_stack.len();
+        let taints_before = self.frame_taint.len();
+        let result = (|| {
+            self.check_effects(ctx, def)?;
+            self.check_callee_effects(ctx, def, &row)?;
+            self.effect_stack.push(row);
+            self.effect_scope_stack.push(scopes);
+            self.frame_taint
+                .push(self.frame_taint.last().copied().unwrap_or(false));
+            action(self)
+        })();
+        if self.frame_taint.len() > taints_before
+            && self.frame_taint.last().copied().unwrap_or(false)
+        {
+            if taints_before > 0 {
+                self.frame_taint[taints_before - 1] = true;
+            }
+        }
+        self.frame_taint.truncate(taints_before);
+        self.effect_stack.truncate(rows_before);
+        self.effect_scope_stack.truncate(scopes_before);
+        self.policies.truncate(policies_before);
+        self.active_container = container_before;
+        result
+    }
+
+    /// A decorated callable's contract scope, bound under its own policies
+    /// (a parameter default evaluates on the callee's behalf).
     fn decorated_contract_context(&mut self, function: &FnVal, args: &[Value]) -> ExecResult<Ctx> {
         let parent = function
             .captured
@@ -481,10 +562,14 @@ impl Interp {
             module: function.module.clone(),
             env: parent.child(),
         };
-        let (args, kwargs) =
-            self.inject_trailing(&ctx, &function.def, args.to_vec(), Vec::new())?;
-        self.bind_params(&ctx, &function.def.params, args, kwargs, &function.def.name)?;
-        Ok(ctx)
+        let before = self.push_callee_policies(&ctx, &function.def);
+        let bound = self
+            .inject_trailing(&ctx, &function.def, args.to_vec(), Vec::new())
+            .and_then(|(args, kwargs)| {
+                self.bind_params(&ctx, &function.def.params, args, kwargs, &function.def.name)
+            });
+        self.policies.truncate(before);
+        bound.map(|()| ctx)
     }
 
     fn enforce_decorated_preconditions(
@@ -569,6 +654,57 @@ impl Interp {
         outcome
     }
 
+    /// Admit the complete public chain even when a wrapper returns a cache hit.
+    /// Its policies remain live until the decorated call's owner exits;
+    /// forwarding carries only the inner rows.
+    fn admit_decorated_chain(
+        &mut self,
+        decorated: &DecoratedVal,
+    ) -> ExecResult<(Vec<String>, Vec<(String, Vec<String>)>)> {
+        let mut functions = Vec::new();
+        decorated_functions(&decorated.decorator, &mut functions);
+        let inner_start = functions.len();
+        decorated_functions(&decorated.inner, &mut functions);
+        for function in &functions {
+            let ctx = Ctx {
+                module: function.module.clone(),
+                env: function
+                    .captured
+                    .clone()
+                    .unwrap_or_else(|| self.menv(&function.module)),
+            };
+            self.policies.extend(function.policies.iter().cloned());
+            self.push_callee_policies(&ctx, &function.def);
+        }
+        let mut forwarded = (Vec::new(), Vec::new());
+        for (index, function) in functions.iter().enumerate() {
+            let ctx = Ctx {
+                module: function.module.clone(),
+                env: function
+                    .captured
+                    .clone()
+                    .unwrap_or_else(|| self.menv(&function.module)),
+            };
+            let (row, scopes) = self.frame_row(&function.def);
+            self.check_effects(&ctx, &function.def)?;
+            for caller in 0..self.effect_stack.len() {
+                self.check_callee_effects_at(&ctx, &function.def, &row, caller)?;
+            }
+            if index >= inner_start {
+                for path in row {
+                    if !forwarded.0.contains(&path) {
+                        forwarded.0.push(path);
+                    }
+                }
+                for scope in scopes {
+                    if !forwarded.1.contains(&scope) {
+                        forwarded.1.push(scope);
+                    }
+                }
+            }
+        }
+        Ok(forwarded)
+    }
     pub fn call_value(
         &mut self,
         ctx: &Ctx,
@@ -584,6 +720,48 @@ impl Interp {
             return self.py_call_obj(ctx, callee, args, kwargs, span);
         }
         match callee {
+            Value::Proceed(proceed) => {
+                if !Rc::ptr_eq(&proceed.context, &self.effect_context) {
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "Denied",
+                        "decorator proceed belongs to another effect context",
+                    );
+                }
+                let frame = match proceed.frame.get() {
+                    // Wrapper defaults run before its row is pushed. They need
+                    // no row substitution and retain the current caller bound.
+                    ProceedFrame::Pending => {
+                        return self.call_value(ctx, &proceed.inner, args, kwargs, span);
+                    }
+                    ProceedFrame::Active(frame)
+                        if frame < self.effect_stack.len()
+                            && frame < self.effect_scope_stack.len() =>
+                    {
+                        frame
+                    }
+                    _ => {
+                        return self.err_at(ctx, span, "Denied", "decorator proceed is not active")
+                    }
+                };
+                // Replace only this wrapper's row. A narrow intervening helper,
+                // deferred task row, and every ambient policy still constrain it.
+                proceed.frame.set(ProceedFrame::Suspended);
+                {
+                    let mut rows = proceed.rows.borrow_mut();
+                    std::mem::swap(&mut self.effect_stack[frame], &mut rows.0);
+                    std::mem::swap(&mut self.effect_scope_stack[frame], &mut rows.1);
+                }
+                let result = self.call_value(ctx, &proceed.inner, args, kwargs, span);
+                {
+                    let mut rows = proceed.rows.borrow_mut();
+                    std::mem::swap(&mut self.effect_stack[frame], &mut rows.0);
+                    std::mem::swap(&mut self.effect_scope_stack[frame], &mut rows.1);
+                }
+                proceed.frame.set(ProceedFrame::Active(frame));
+                result
+            }
             Value::Fn(f) => self.call_fn(&f.clone(), args, kwargs, Vec::new()),
             Value::Agent(agent) => self.call_agent_value(ctx, agent, args, kwargs, span),
             Value::Circuit(circuit) => self.call_circuit_value(ctx, circuit, args, kwargs, span),
@@ -604,7 +782,9 @@ impl Interp {
                 for pol in &l.policies {
                     self.policies.push(pol.clone());
                 }
+                self.task_owners.push(Vec::new());
                 let result = self.eval(&scope, &l.body);
+                let result = self.finish_task_owner(result);
                 self.policies.truncate(before);
                 result
             }
@@ -652,33 +832,80 @@ impl Interp {
             Value::Decorated(d) => {
                 let d = d.clone();
                 let signature = decorated_base_fn(&d.inner);
-                let args = self.flatten_kwargs(&d.inner, args, kwargs, ctx)?;
-                if let Some(function) = &signature {
-                    self.enforce_decorated_preconditions(function, &args)?;
-                }
-                let mut dargs = Vec::with_capacity(2 + d.dec_args.len());
-                dargs.push(d.inner.clone());
-                dargs.push(Value::list(args.clone()));
-                dargs.extend(d.dec_args.iter().cloned());
-                let result = self.call_value(ctx, &d.decorator, dargs, Vec::new(), span)?;
-                let result = match signature
-                    .as_ref()
-                    .and_then(|function| function.def.ret.clone())
-                {
-                    Some(ty) => self
-                        .coerce_runtime_annotation(result, &ty)
-                        .map_err(|reason| {
-                            Flow::Error(RtError::new(
-                                "TypeError",
-                                annotation_return_error("decorated call", &ty, reason),
-                            ))
-                        })?,
-                    _ => result,
-                };
-                if let Some(function) = &signature {
-                    self.enforce_decorated_postconditions(function, &args, &result)?;
-                }
-                Ok(result)
+                let policies_before = self.policies.len();
+                self.task_owners.push(Vec::new());
+                let result = (|| {
+                    let mut rows = self.admit_decorated_chain(&d)?;
+                    let args = self.normalize_decorated_arguments(&d.inner, args, kwargs, ctx)?;
+                    if let Some(function) = &signature {
+                        self.enforce_decorated_preconditions(function, &args)?;
+                    }
+                    // A decorator may itself be decorated. Its surrounding
+                    // wrappers forward this invocation's latent proceed row,
+                    // but the decorator body still runs under its own row.
+                    if let (Some(function), Some(Value::Proceed(incoming))) =
+                        (&signature, args.first())
+                    {
+                        if Rc::ptr_eq(function, &incoming.owner)
+                            && matches!(incoming.frame.get(), ProceedFrame::Pending)
+                            && Rc::ptr_eq(&incoming.context, &self.effect_context)
+                        {
+                            let incoming_rows = incoming.rows.borrow();
+                            for path in &incoming_rows.0 {
+                                if !rows.0.contains(path) {
+                                    rows.0.push(path.clone());
+                                }
+                            }
+                            for scope in &incoming_rows.1 {
+                                if !rows.1.contains(scope) {
+                                    rows.1.push(scope.clone());
+                                }
+                            }
+                        }
+                    }
+                    let mut dargs = Vec::with_capacity(2 + d.dec_args.len());
+                    let owner = decorated_base_fn(&d.decorator).ok_or_else(|| {
+                        Flow::Error(RtError::new(
+                            "DecoratorError",
+                            "decorator has no function body",
+                        ))
+                    })?;
+                    let proceed = Rc::new(ProceedVal {
+                        inner: d.inner.clone(),
+                        owner,
+                        context: self.effect_context.clone(),
+                        frame: std::cell::Cell::new(ProceedFrame::Pending),
+                        rows: std::cell::RefCell::new(rows),
+                    });
+                    dargs.push(Value::Proceed(proceed.clone()));
+                    dargs.push(Value::list(args.clone()));
+                    dargs.extend(d.dec_args.iter().cloned());
+                    let result = self.call_value(ctx, &d.decorator, dargs, Vec::new(), span);
+                    proceed.frame.set(ProceedFrame::Expired);
+                    let result = result?;
+                    let result = match signature
+                        .as_ref()
+                        .and_then(|function| function.def.ret.clone())
+                    {
+                        Some(ty) => {
+                            self.coerce_runtime_annotation(result, &ty)
+                                .map_err(|reason| {
+                                    Flow::Error(RtError::new(
+                                        crate::interop::annotation_error_kind(&reason),
+                                        annotation_return_error("decorated call", &ty, reason),
+                                    ))
+                                })?
+                        }
+                        _ => result,
+                    };
+                    if let Some(function) = &signature {
+                        self.enforce_decorated_postconditions(function, &args, &result)?;
+                    }
+                    Ok(result)
+                })();
+                let result = self.finish_task_owner(result);
+                self.policies.truncate(policies_before);
+                result
             }
             other => self.err_at(
                 ctx,
@@ -747,7 +974,40 @@ impl Interp {
             &args,
             &kwargs,
         )?;
+        // `provide … lifetime singleton` (§5.15): the first call's result is
+        // the run's one instance; a later call must ask for the same thing.
+        let singleton = format!("{}::{}", fnval.module, fnval.def.name);
+        let singleton = (fnval.captured.is_none() && self.singletons.contains_key(&singleton))
+            .then_some(singleton);
+        if let Some(key) = &singleton {
+            if let Some(Some((first_args, first_kwargs, value))) = self.singletons.get(key) {
+                let same = first_args.len() == args.len()
+                    && first_args.iter().zip(&args).all(|(a, b)| a.eq_val(b))
+                    && first_kwargs.len() == kwargs.len()
+                    && first_kwargs
+                        .iter()
+                        .zip(&kwargs)
+                        .all(|((ka, a), (kb, b))| ka == kb && a.eq_val(b));
+                let value = value.clone();
+                self.finish_operation_observation(observation, None)?;
+                if !same {
+                    return Err(Flow::Error(RtError::new(
+                        "SingletonConflict",
+                        format!(
+                            "provider {}() is `lifetime singleton` and was first called with different arguments; a singleton has one instance per run",
+                            fnval.def.name
+                        ),
+                    )));
+                }
+                return Ok(value);
+            }
+        }
+        let first_call = singleton.as_ref().map(|_| (args.clone(), kwargs.clone()));
         let result = self.call_fn_inner(fnval, args, kwargs, extra);
+        if let (Some(key), Some((args, kwargs)), Ok(value)) = (&singleton, first_call, &result) {
+            self.singletons
+                .insert(key.clone(), Some((args, kwargs, value.clone())));
+        }
         let failure = match &result {
             Err(Flow::Error(error)) => Some(format!("{}: {}", error.kind(), error.message())),
             Err(_) => Some("non-local control flow escaped a function call".to_string()),
@@ -789,21 +1049,51 @@ impl Interp {
         for (k, v) in extra {
             ctx.env.declare(&k, v);
         }
+        // Module attachment (`policy attach P`), then decorators: policies +
+        // containers. Pushed BEFORE parameter binding: a parameter default and
+        // an `@inject`ed component are evaluated on this call's behalf, so
+        // they run under the callee's policies, never around them.
+        let policies_before = self.policies.len();
+        self.policies.extend(fnval.policies.iter().cloned());
+        self.push_callee_policies(&ctx, &def);
+        let container_before = self.active_container.clone();
+        for dec in &def.decorators {
+            if let Some(Value::Suite(s)) = dec.name.last().and_then(|name| ctx.env.get(name)) {
+                if s.kw == SuiteKind::Container {
+                    self.active_container = Some(s.name.clone());
+                }
+            }
+        }
         // Parameter binding: positional, then kwargs, then defaults.
         // Native @inject (§5.53): supply each managed singleton the caller omitted
         // as a keyword arg (by parameter name), robust across positional/keyword
         // call styles; an explicit argument overrides it.
-        let (args, kwargs) = match self.inject_trailing(&ctx, &def, args, kwargs) {
-            Ok(pair) => pair,
-            Err(e) => {
-                self.depth -= 1;
-                return Err(e);
+        self.task_owners.push(Vec::new());
+        // Mint from the value selected by the shared parameter binder, before
+        // subsequent defaults execute. Raw args alone miss keyword/variadic
+        // binding and can outlive the invocation that actually consumes them.
+        let mut proceed = None;
+        let bound = self
+            .inject_trailing(&ctx, &def, args, kwargs)
+            .and_then(|(args, kwargs)| {
+                self.bind_params_inner(
+                    &ctx,
+                    &def.params,
+                    args,
+                    kwargs,
+                    &def.name,
+                    Some((fnval, &mut proceed)),
+                )
+            });
+        if let Err(e) = bound {
+            let result = self.finish_task_owner(Err(e));
+            if let Some(proceed) = &proceed {
+                proceed.frame.set(ProceedFrame::Expired);
             }
-        };
-        let bind = self.bind_params(&ctx, &def.params, args, kwargs, &def.name);
-        if let Err(e) = bind {
+            self.policies.truncate(policies_before);
+            self.active_container = container_before;
             self.depth -= 1;
-            return Err(e);
+            return result;
         }
         // Debugger call frame (§5.48): pushed after binding so params show as
         // locals; popped on every exit below.
@@ -811,29 +1101,24 @@ impl Interp {
         if dbg_frame {
             self.dbg_push(&def.name, &module, &ctx.env);
         }
-        // Decorators: policies + containers.
-        let policies_before = self.policies.len();
-        let container_before = self.active_container.clone();
-        for dec in &def.decorators {
-            let name = dec.name.last().cloned().unwrap_or_default();
-            match ctx.env.get(&name) {
-                Some(Value::Policy(p)) => self.policies.push(p),
-                Some(Value::Suite(s)) if s.kw == SuiteKind::Container => {
-                    self.active_container = Some(s.name.clone());
-                }
-                _ => {}
-            }
-        }
-        let row = effect_row_paths(&def);
-        let result = self
+        let (row, scopes) = self.frame_row(&def);
+        let admission = self
             .instantiate_active_args()
             .and_then(|()| self.check_effects(&ctx, &def))
-            .and_then(|()| {
-                self.check_callee_effects(&ctx, &def, &row)?;
+            .and_then(|()| self.check_callee_effects(&ctx, &def, &row));
+        let result = match admission {
+            Ok(()) => {
+                if let Some(proceed) = &proceed {
+                    proceed
+                        .frame
+                        .set(ProceedFrame::Active(self.effect_stack.len()));
+                }
                 self.effect_stack.push(row);
-                self.effect_scope_stack.push(effect_row_scopes(&def));
-                self.frame_taint.push(false);
+                self.effect_scope_stack.push(scopes);
+                self.frame_taint
+                    .push(self.frame_taint.last().copied().unwrap_or(false));
                 let result = self.call_fn_body(&ctx, &def);
+                let result = self.finish_task_owner(result);
                 let child_taint = self.frame_taint.pop().unwrap_or(false);
                 if child_taint {
                     if let Some(parent_taint) = self.frame_taint.last_mut() {
@@ -842,8 +1127,16 @@ impl Interp {
                 }
                 self.effect_stack.pop();
                 self.effect_scope_stack.pop();
-                result
-            });
+                match result {
+                    Err(Flow::Propagate(value)) => Ok(value),
+                    other => other,
+                }
+            }
+            Err(error) => self.finish_task_owner(Err(error)),
+        };
+        if let Some(proceed) = proceed {
+            proceed.frame.set(ProceedFrame::Expired);
+        }
         self.policies.truncate(policies_before);
         self.active_container = container_before;
         if dbg_frame {
@@ -863,7 +1156,7 @@ impl Interp {
                             let error = self.err_at(
                                 &ctx,
                                 def.span,
-                                "TypeError",
+                                crate::interop::annotation_error_kind(&reason),
                                 &annotation_return_error(&format!("{}()", def.name), ty, reason),
                             );
                             return match error {
@@ -879,8 +1172,17 @@ impl Interp {
                 };
                 // Feed the output distribution to any monitors on this function
                 // (§5.9): a drift crossing runs its `on drifted:` block.
-                if self.monitors.contains_key(&def.name) {
-                    self.run_monitors(&def.name, &v)?;
+                if self
+                    .monitors
+                    .get(&module)
+                    .is_some_and(|targets| targets.contains_key(&def.span.start))
+                {
+                    let before = self.policies.len();
+                    self.policies.extend(fnval.policies.iter().cloned());
+                    self.push_callee_policies(&ctx, &def);
+                    let monitored = self.run_monitors(&def.name, def.span.start, &v, &ctx);
+                    self.policies.truncate(before);
+                    monitored?;
                 }
                 Ok(v)
             }
@@ -901,19 +1203,25 @@ impl Interp {
         fnval: &FnVal,
         args: Vec<Value>,
     ) -> ExecResult<Value> {
-        self.effect_stack.push(effect_row_paths(&fnval.def));
-        self.effect_scope_stack.push(effect_row_scopes(&fnval.def));
+        let parent_rows =
+            std::mem::replace(&mut self.effect_stack, vec![effect_row_paths(&fnval.def)]);
+        let parent_scopes = std::mem::replace(
+            &mut self.effect_scope_stack,
+            vec![effect_row_scopes(&fnval.def)],
+        );
+        let parent_context = std::mem::replace(&mut self.effect_context, Rc::new(()));
         let result = self.call_fn(fnval, args, Vec::new(), Vec::new());
-        self.effect_stack.pop();
-        self.effect_scope_stack.pop();
+        self.effect_stack = parent_rows;
+        self.effect_scope_stack = parent_scopes;
+        self.effect_context = parent_context;
         result
     }
 
-    /// Native `@inject` (§5.53): resolve each declared managed component to its
-    /// runtime-managed singleton (`suite_instance`, cached) and append it to the
-    /// caller's positional args (injected params are trailing). The config
-    /// boundary owns any fs/env reads, so the decorated function need not declare
-    /// them.
+    /// Native `@inject` (§5.53) uses the same managed dependency resolution as
+    /// `inject Type` and component fields, including providers and singleton
+    /// identity. Missing trailing parameters are supplied as keyword arguments;
+    /// explicit arguments override injection. `ctx` is the callee's defining
+    /// scope and its policy/container aspects are already active.
     pub(crate) fn inject_trailing(
         &mut self,
         ctx: &Ctx,
@@ -936,10 +1244,33 @@ impl Interp {
             if *idx < args.len() || kwargs.iter().any(|(k, _)| k == pname) {
                 continue;
             }
-            let inst = self.suite_instance(tyname)?;
+            let inst = self.di_resolve(ctx, tyname, None, def.span)?;
             kwargs.push((pname.clone(), inst));
         }
         Ok((args, kwargs))
+    }
+
+    /// Only a pending template owned by this exact wrapper can mint an
+    /// invocation lifetime. Expired instances are never templates again.
+    fn bind_proceed_value(&self, value: &mut Value, owner: &FnVal) -> Option<Rc<ProceedVal>> {
+        let Value::Proceed(template) = value else {
+            return None;
+        };
+        if !std::ptr::eq(owner, template.owner.as_ref())
+            || !matches!(template.frame.get(), ProceedFrame::Pending)
+            || !Rc::ptr_eq(&template.context, &self.effect_context)
+        {
+            return None;
+        }
+        let instance = Rc::new(ProceedVal {
+            inner: template.inner.clone(),
+            owner: template.owner.clone(),
+            context: template.context.clone(),
+            frame: std::cell::Cell::new(ProceedFrame::Pending),
+            rows: std::cell::RefCell::new(template.rows.borrow().clone()),
+        });
+        *value = Value::Proceed(instance.clone());
+        Some(instance)
     }
 
     pub(crate) fn bind_params(
@@ -949,6 +1280,18 @@ impl Interp {
         args: Vec<Value>,
         kwargs: Vec<(String, Value)>,
         fname: &str,
+    ) -> ExecResult<()> {
+        self.bind_params_inner(ctx, params, args, kwargs, fname, None)
+    }
+
+    fn bind_params_inner(
+        &mut self,
+        ctx: &Ctx,
+        params: &[Param],
+        args: Vec<Value>,
+        kwargs: Vec<(String, Value)>,
+        fname: &str,
+        mut proceed: Option<(&FnVal, &mut Option<Rc<ProceedVal>>)>,
     ) -> ExecResult<()> {
         // Names consumed by keyword so `**kwargs` collects only the surplus.
         let named: std::collections::BTreeSet<&str> = params
@@ -1012,7 +1355,12 @@ impl Interp {
             match p.kind {
                 ParamKind::VarArgs => {
                     // Collect all remaining positional arguments into a tuple.
-                    let rest: Vec<Value> = args.by_ref().collect();
+                    let mut rest: Vec<Value> = args.by_ref().collect();
+                    if let Some((owner, instance)) = proceed.take() {
+                        *instance = rest
+                            .first_mut()
+                            .and_then(|value| self.bind_proceed_value(value, owner));
+                    }
                     ctx.env.declare(&p.name, Value::tuple(rest));
                     continue;
                 }
@@ -1036,7 +1384,7 @@ impl Interp {
                     .find(|(k, _)| k == &p.name)
                     .map(|(_, v)| v.clone());
             }
-            let v = match (v, &p.default) {
+            let mut v = match (v, &p.default) {
                 (Some(v), _) => v,
                 (None, Some(d)) => self.eval(ctx, d)?,
                 (None, None) => {
@@ -1048,6 +1396,9 @@ impl Interp {
                     )
                 }
             };
+            if let Some((owner, instance)) = proceed.take() {
+                *instance = self.bind_proceed_value(&mut v, owner);
+            }
             // Config/args suite handles passed as values materialize to their
             // instances (container binds pass `LedgerConfig` by name).
             let v = self.materialize_suite(v)?;
@@ -1058,7 +1409,7 @@ impl Interp {
                         return self.err_at(
                             ctx,
                             p.span,
-                            "TypeError",
+                            crate::interop::annotation_error_kind(&reason),
                             &annotation_arg_error(&p.name, fname, ty, reason),
                         )
                     }
@@ -1106,6 +1457,7 @@ impl Interp {
             def: Rc::new(inner_def),
             module: module.to_string(),
             captured: Some(cap),
+            policies: self.policies.clone(),
         }));
         let decorated = match self.build_decorated(inner, &def.decorators, &mctx) {
             Ok(value) => value,
@@ -1149,6 +1501,7 @@ impl Interp {
             def,
             module,
             captured: None,
+            policies: Vec::new(),
         };
         self.call_fn(&fnval, args, kwargs, extra)
     }
@@ -1173,6 +1526,23 @@ impl Interp {
         } else {
             Ok(value)
         }
+    }
+
+    pub(crate) fn coerce_binding_annotation(
+        &self,
+        value: Value,
+        annotation: &Type,
+    ) -> ExecResult<Value> {
+        self.coerce_runtime_annotation(value, annotation)
+            .map_err(|reason| {
+                Flow::Error(RtError::new(
+                    "TypeError",
+                    format!(
+                        "annotated binding expects `{}`: {reason}",
+                        annotation.canonical()
+                    ),
+                ))
+            })
     }
 
     fn should_coerce_runtime_annotation(&self, ty: &Type) -> bool {
@@ -1213,6 +1583,7 @@ impl Interp {
                             | "bool"
                             | "str"
                             | "String"
+                            | "bytes"
                     )
                     || matches!(
                         name,
@@ -1224,6 +1595,9 @@ impl Interp {
                             | "Quaternion"
                             | "modint"
                             | "ModInt"
+                            | "quantity"
+                            | "Quantity"
+                            | "duration"
                             | "decimal"
                             | "Decimal"
                             | "FiniteSet"
@@ -1232,6 +1606,11 @@ impl Interp {
                     || name == "Signal"
                         && args.len() == 1
                         && self.annotation_codec_supported(&args[0])
+                    || name == "Result"
+                        && (args.len() != 2
+                            || args
+                                .iter()
+                                .all(|payload| self.annotation_codec_supported(payload)))
                     || matches!(name, "dict" | "Dict" | "Map")
                         && args.len() == 2
                         && args
@@ -1302,6 +1681,9 @@ impl Interp {
                             | "Quaternion"
                             | "modint"
                             | "ModInt"
+                            | "quantity"
+                            | "Quantity"
+                            | "duration"
                             | "decimal"
                             | "Decimal"
                             | "FiniteSet"
@@ -1309,6 +1691,7 @@ impl Interp {
                             | "bool"
                             | "str"
                             | "String"
+                            | "bytes"
                     )
                     || name == "Signal"
                         && args.len() == 1
@@ -1325,8 +1708,15 @@ impl Interp {
                     || name == "Option"
                         && args.len() == 1
                         && self.annotation_codec_supported(&args[0])
-                    || self.structs.contains_key(name)
-                    || self.enums.contains_key(name)
+                    || name == "Result"
+                        && (args.len() != 2
+                            || args
+                                .iter()
+                                .all(|payload| self.annotation_codec_supported(payload)))
+                    || (self.structs.contains_key(name) || self.enums.contains_key(name))
+                        && args
+                            .iter()
+                            .all(|argument| self.annotation_codec_supported(argument))
             }
         }
     }
@@ -1506,7 +1896,7 @@ impl Interp {
                     return self.err_at(
                         ctx,
                         def.span,
-                        "TypeError",
+                        crate::interop::annotation_error_kind(&reason),
                         &annotation_return_error(&format!("{}()", def.name), ty, reason),
                     )
                 }
@@ -1541,7 +1931,11 @@ impl Interp {
         })();
         self.contract_depth -= 1;
         ensure_result?;
-        Ok(flow_result)
+        if propagated {
+            Err(Flow::Propagate(flow_result))
+        } else {
+            Ok(flow_result)
+        }
     }
 
     /// Ported defs and bridge-exposed defs: contract-only bodies dispatched to
@@ -1628,34 +2022,8 @@ impl Interp {
     }
 
     pub fn call_operator(&mut self, idx: usize, l: Value, r: Value) -> ExecResult<Value> {
-        let (decl, module) = {
-            let info = &self.operators[idx];
-            (info.decl.clone(), info.module.clone())
-        };
-        // An operator shares a function's execution shape; adapt it to a FnDef.
-        let fndef = FnDef {
-            span: Span::dummy(),
-            decorators: Vec::new(),
-            type_params: Vec::new(),
-            pub_: false,
-            simulate: decl.simulate,
-            stream: false,
-            mut_: false,
-            name: format!("operator{}", decl.op),
-            params: decl.params.clone(),
-            ret: decl.ret.clone(),
-            effects: decl.effects.clone(),
-            by: decl.by.clone(),
-            from: None,
-            body: decl.body.clone(),
-            sig_only: false,
-        };
-        let fnval = FnVal {
-            def: Rc::new(fndef),
-            module,
-            captured: None,
-        };
-        self.call_fn(&fnval, vec![l, r], Vec::new(), Vec::new())
+        let function = Rc::clone(&self.operators[idx].function);
+        self.call_fn(&function, vec![l, r], Vec::new(), Vec::new())
     }
 
     pub(crate) fn call_bound(
@@ -1668,7 +2036,81 @@ impl Interp {
     ) -> ExecResult<Value> {
         let recv = &b.recv;
         let m = b.method.as_str();
+        let receiver = match recv {
+            Value::Str(_) => Some("str"),
+            Value::List(_) => Some("list"),
+            Value::Dict(_) => Some("dict"),
+            Value::Bytes(_) => Some("bytes"),
+            Value::Task(_) => Some("Task"),
+            Value::Code(_) => Some("Code"),
+            Value::Model(_) => Some("Model"),
+            Value::Tensor(_) => Some("Tensor"),
+            Value::Struct(value) if value.ty == "Signal" => Some("Signal"),
+            Value::Domain(value) if crate::domains::is_quantity_val(value) => Some("Quantity"),
+            Value::Type(value) if matches!(&**value, TypeRef::Struct(_)) && m == "parse" => {
+                Some("StructType")
+            }
+            _ => None,
+        };
+        if let Some(row) =
+            receiver.and_then(|receiver| crate::native_registry::receiver_member(receiver, m))
+        {
+            if let Err(message) =
+                row.validate_arguments(args.len(), kwargs.iter().map(|(name, _)| name.as_str()))
+            {
+                return self.err_at(ctx, span, "TypeError", &message);
+            }
+        }
         match recv {
+            Value::Physics(handle) => {
+                let handle = handle.clone();
+                self.physics_method(ctx, &handle, m, args, kwargs, span)
+            }
+            Value::Domain(quantity)
+                if m == "to_celsius" && crate::domains::is_quantity_val(quantity) =>
+            {
+                if !args.is_empty() || !kwargs.is_empty() {
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "TypeError",
+                        "Quantity.to_celsius takes no arguments",
+                    );
+                }
+                match crate::domains::quantity_to_celsius(recv) {
+                    Ok(value) => Ok(value),
+                    Err(error) => self.err_at(ctx, span, error.kind, &error.message),
+                }
+            }
+            Value::Domain(quantity)
+                if matches!(m, "to" | "value_in") && crate::domains::is_quantity_val(quantity) =>
+            {
+                let [Value::Str(unit)] = args.as_slice() else {
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "TypeError",
+                        &format!("Quantity.{m} expects one unit name, e.g. q.{m}(\"ms\")"),
+                    );
+                };
+                if !kwargs.is_empty() {
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "TypeError",
+                        &format!("Quantity.{m} takes no keyword arguments"),
+                    );
+                }
+                let converted = if m == "to" {
+                    crate::domains::convert_quantity(recv, unit)
+                } else {
+                    crate::domains::quantity_value_in(recv, unit)
+                };
+                match converted {
+                    Ok(value) => Ok(value),
+                    Err(error) => self.err_at(ctx, span, error.kind, &error.message),
+                }
+            }
             Value::Struct(signal) if signal.ty == "Signal" => {
                 if m != "wait" {
                     return self.err_at(
@@ -1841,6 +2283,8 @@ impl Interp {
                             self.ensure_acyclic_mutation(ctx, span, &destination, value)?;
                         }
                         items.borrow_mut().extend(extra);
+                    } else {
+                        return self.err_at(ctx, span, "TypeError", "list.extend expects one list");
                     }
                     Ok(Value::None)
                 }
@@ -1954,156 +2398,149 @@ impl Interp {
                     &format!("list has no method '{m}'"),
                 ),
             },
-            Value::Dict(map) => {
-                let arity = match m {
-                    "keys" | "values" | "items" | "len" | "size" => Some((0, 0)),
-                    "contains" | "has" | "update" => Some((1, 1)),
-                    "set" | "put" => Some((2, 2)),
-                    "get" | "pop" | "remove" | "setdefault" => Some((1, 2)),
-                    _ => None,
-                };
-                if let Some((minimum, maximum)) = arity {
-                    if !kwargs.is_empty() {
-                        return self.err_at(
-                            ctx,
-                            span,
-                            "TypeError",
-                            &format!("dict.{m}() does not accept keyword arguments"),
-                        );
-                    }
-                    if !(minimum..=maximum).contains(&args.len()) {
-                        return self.err_at(
-                            ctx,
-                            span,
-                            "TypeError",
-                            &format!(
-                                "dict.{m}() expects {minimum}..={maximum} positional arguments, got {}",
-                                args.len()
-                            ),
-                        );
-                    }
-                }
-                match m {
-                    "get" => {
-                        let key = args.first().cloned().unwrap_or_else(|| Value::str(""));
-                        let value = match map.borrow().get_value(&key) {
-                            Ok(value) => value.cloned(),
-                            Err(error) => return self.dict_key_error(ctx, span, error),
-                        };
-                        Ok(value.unwrap_or_else(|| args.get(1).cloned().unwrap_or(Value::None)))
-                    }
-                    "keys" => Ok(Value::list(map.borrow().keys().cloned().collect())),
-                    "values" => Ok(Value::list(map.borrow().values().cloned().collect())),
-                    "items" => Ok(Value::list(
-                        map.borrow()
-                            .entries()
-                            .map(|(key, value)| Value::tuple(vec![key.clone(), value.clone()]))
-                            .collect(),
-                    )),
-                    "contains" | "has" => {
-                        let key = args.first().cloned().unwrap_or_else(|| Value::str(""));
-                        match map.borrow().contains_value(&key) {
-                            Ok(found) => Ok(Value::Bool(found)),
-                            Err(error) => self.dict_key_error(ctx, span, error),
-                        }
-                    }
-                    "set" | "put" => {
-                        let key = args.first().cloned().unwrap_or_else(|| Value::str(""));
-                        let v = args.get(1).cloned().unwrap_or(Value::None);
-                        let destination = Value::Dict(map.clone());
-                        self.ensure_acyclic_mutation(ctx, span, &destination, &v)?;
-                        match map.borrow_mut().try_insert(key, v) {
-                            Ok(_) => Ok(Value::None),
-                            Err(error) => self.dict_key_error(ctx, span, error),
-                        }
-                    }
-                    "pop" | "remove" => {
-                        let key = args.first().cloned().unwrap_or_else(|| Value::str(""));
-                        match map.borrow_mut().remove_value(&key) {
-                            Ok(Some(value)) => Ok(value),
-                            Ok(None) if args.len() > 1 => Ok(args[1].clone()),
-                            Ok(None) => self.err_at(
-                                ctx,
-                                span,
-                                "KeyError",
-                                &format!("missing key {}", key.repr()),
-                            ),
-                            Err(error) => self.dict_key_error(ctx, span, error),
-                        }
-                    }
-                    "setdefault" => {
-                        let key = args.first().cloned().unwrap_or_else(|| Value::str(""));
-                        let d = args.get(1).cloned().unwrap_or(Value::None);
-                        match map.borrow().get_value(&key) {
-                            Ok(Some(value)) => return Ok(value.clone()),
-                            Ok(None) => {}
-                            Err(error) => return self.dict_key_error(ctx, span, error),
-                        }
-                        let destination = Value::Dict(map.clone());
-                        self.ensure_acyclic_mutation(ctx, span, &destination, &d)?;
-                        match map.borrow_mut().try_insert(key, d.clone()) {
-                            Ok(_) => Ok(d),
-                            Err(error) => self.dict_key_error(ctx, span, error),
-                        }
-                    }
-                    "update" => {
-                        let Some(Value::Dict(other)) = args.first() else {
-                            return self.err_at(
-                                ctx,
-                                span,
-                                "TypeError",
-                                "dict.update expects a dict",
-                            );
-                        };
-                        let extra = other.borrow().clone();
-                        let destination = Value::Dict(map.clone());
-                        for value in extra.values() {
-                            self.ensure_acyclic_mutation(ctx, span, &destination, value)?;
-                        }
-                        if let Err(error) = map.borrow_mut().try_extend(&extra) {
-                            return self.dict_key_error(ctx, span, error);
-                        }
-                        Ok(Value::None)
-                    }
-                    "len" | "size" => Ok(Value::Int(map.borrow().len() as i64)),
-                    _ => self.err_at(
-                        ctx,
-                        span,
-                        "AttributeError",
-                        &format!("dict has no method '{m}'"),
-                    ),
-                }
-            }
-            Value::Str(s) => self.call_str_method(ctx, s, m, args, span),
-            Value::Task(task) => match m {
-                "cancel" => {
-                    let cancelled = {
-                        let mut state = task.state.borrow_mut();
-                        let cancelled = matches!(*state, TaskState::Pending { .. });
-                        if cancelled {
-                            *state = TaskState::Cancelled;
-                        }
-                        cancelled
+            Value::Dict(map) => match m {
+                "get" => {
+                    let key = args.first().cloned().unwrap_or_else(|| Value::str(""));
+                    let value = match map.borrow().get_value(&key) {
+                        Ok(value) => value.cloned(),
+                        Err(error) => return self.dict_key_error(ctx, span, error),
                     };
-                    if cancelled {
-                        if let Some(frame) = self.circuit_stack.last_mut() {
-                            frame.task_terminal(task).map_err(|message| {
-                                Flow::Error(RtError::new("CircuitStoreError", message))
-                            })?;
-                        }
-                    }
-                    Ok(Value::Bool(cancelled))
+                    Ok(value.unwrap_or_else(|| args.get(1).cloned().unwrap_or(Value::None)))
                 }
-                "await" => self.join_task(task, false),
-                "join" => self.join_task(task, true),
-                "status" => Ok(Value::str(task.status())),
+                "keys" => Ok(Value::list(map.borrow().keys().cloned().collect())),
+                "values" => Ok(Value::list(map.borrow().values().cloned().collect())),
+                "items" => Ok(Value::list(
+                    map.borrow()
+                        .entries()
+                        .map(|(key, value)| Value::tuple(vec![key.clone(), value.clone()]))
+                        .collect(),
+                )),
+                "contains" | "has" => {
+                    let key = args.first().cloned().unwrap_or_else(|| Value::str(""));
+                    match map.borrow().contains_value(&key) {
+                        Ok(found) => Ok(Value::Bool(found)),
+                        Err(error) => self.dict_key_error(ctx, span, error),
+                    }
+                }
+                "set" | "put" => {
+                    let key = args.first().cloned().unwrap_or_else(|| Value::str(""));
+                    let v = args.get(1).cloned().unwrap_or(Value::None);
+                    let destination = Value::Dict(map.clone());
+                    self.ensure_acyclic_mutation(ctx, span, &destination, &v)?;
+                    match map.borrow_mut().try_insert(key, v) {
+                        Ok(_) => Ok(Value::None),
+                        Err(error) => self.dict_key_error(ctx, span, error),
+                    }
+                }
+                "pop" | "remove" => {
+                    let key = args.first().cloned().unwrap_or_else(|| Value::str(""));
+                    match map.borrow_mut().remove_value(&key) {
+                        Ok(Some(value)) => Ok(value),
+                        Ok(None) if args.len() > 1 => Ok(args[1].clone()),
+                        Ok(None) => self.err_at(
+                            ctx,
+                            span,
+                            "KeyError",
+                            &format!("missing key {}", key.repr()),
+                        ),
+                        Err(error) => self.dict_key_error(ctx, span, error),
+                    }
+                }
+                "setdefault" => {
+                    let key = args.first().cloned().unwrap_or_else(|| Value::str(""));
+                    let d = args.get(1).cloned().unwrap_or(Value::None);
+                    match map.borrow().get_value(&key) {
+                        Ok(Some(value)) => return Ok(value.clone()),
+                        Ok(None) => {}
+                        Err(error) => return self.dict_key_error(ctx, span, error),
+                    }
+                    let destination = Value::Dict(map.clone());
+                    self.ensure_acyclic_mutation(ctx, span, &destination, &d)?;
+                    match map.borrow_mut().try_insert(key, d.clone()) {
+                        Ok(_) => Ok(d),
+                        Err(error) => self.dict_key_error(ctx, span, error),
+                    }
+                }
+                "update" => {
+                    let Some(Value::Dict(other)) = args.first() else {
+                        return self.err_at(ctx, span, "TypeError", "dict.update expects a dict");
+                    };
+                    let extra = other.borrow().clone();
+                    let destination = Value::Dict(map.clone());
+                    for value in extra.values() {
+                        self.ensure_acyclic_mutation(ctx, span, &destination, value)?;
+                    }
+                    if let Err(error) = map.borrow_mut().try_extend(&extra) {
+                        return self.dict_key_error(ctx, span, error);
+                    }
+                    Ok(Value::None)
+                }
+                "len" | "size" => Ok(Value::Int(map.borrow().len() as i64)),
                 _ => self.err_at(
                     ctx,
                     span,
                     "AttributeError",
-                    &format!("Task has no method '{m}'"),
+                    &format!("dict has no method '{m}'"),
                 ),
             },
+            Value::Str(s) if m == "encode" => {
+                match crate::byteseq::check_encoding("str.encode", &args, &kwargs) {
+                    Ok(()) => Ok(Value::Bytes(Rc::new(s.as_bytes().to_vec()))),
+                    Err((kind, message)) => self.err_at(ctx, span, kind, &message),
+                }
+            }
+            Value::Str(s) => self.call_str_method(ctx, s, m, args, span),
+            Value::Bytes(bytes) => match m {
+                "decode" => match crate::byteseq::check_encoding("bytes.decode", &args, &kwargs)
+                    .and_then(|()| crate::byteseq::decode_utf8(bytes))
+                {
+                    Ok(text) => Ok(text),
+                    Err((kind, message)) => self.err_at(ctx, span, kind, &message),
+                },
+                _ => self.err_at(
+                    ctx,
+                    span,
+                    "AttributeError",
+                    &format!("bytes has no attribute '{m}'"),
+                ),
+            },
+            Value::Task(task) => {
+                if !args.is_empty() || !kwargs.is_empty() {
+                    return self.err_at(ctx, span, "TypeError", "Task methods take no arguments");
+                }
+                match m {
+                    "cancel" => {
+                        let cancelled = {
+                            let mut state = task.state.borrow_mut();
+                            let cancelled = matches!(*state, TaskState::Pending { .. });
+                            if cancelled {
+                                *state = TaskState::Cancelled;
+                            }
+                            cancelled
+                        };
+                        if cancelled {
+                            task.observed.set(true);
+                            if let Some(frame) = self.circuit_stack.last_mut() {
+                                frame.task_terminal(task).map_err(|message| {
+                                    Flow::Error(RtError::new("CircuitStoreError", message))
+                                })?;
+                            }
+                        }
+                        Ok(Value::Bool(cancelled))
+                    }
+                    "join" => {
+                        task.observed.set(true);
+                        self.join_task(task)
+                    }
+                    "status" => Ok(Value::str(task.status())),
+                    _ => self.err_at(
+                        ctx,
+                        span,
+                        "AttributeError",
+                        &format!("Task has no method '{m}'"),
+                    ),
+                }
+            }
             Value::Code(code) => match m {
                 "run" => self.run_staged(ctx, code, args, kwargs, span),
                 "digest" => Ok(Value::str(code.digest.clone())),
@@ -2127,6 +2564,7 @@ impl Interp {
                         name: mv.name.clone(),
                         id: mv.id.clone(),
                         role: mv.role.clone(),
+                        identity: mv.identity.clone(),
                         config: std::cell::RefCell::new(Some(cfg)),
                     })))
                 }
@@ -2157,6 +2595,9 @@ impl Interp {
             // Enum instance method (`x.method(...)`, §3.9), incl. grafted trait
             // defaults. Enums carry no fields, so `self` binds as the receiver.
             Value::Enum(e) => {
+                if m == "unwrap" && unwrappable(recv) {
+                    return self.checked_unwrap(ctx, recv, &args, &kwargs, span);
+                }
                 let ty = e.enum_name.clone();
                 if let Some((def, module)) = self.methods.get(&ty).and_then(|m2| m2.get(m)).cloned()
                 {
@@ -2170,6 +2611,10 @@ impl Interp {
                 )
             }
             Value::Struct(s) => {
+                let field = s.fields.borrow().get(m).cloned();
+                if let Some(field) = field {
+                    return self.call_value(ctx, &field, args, kwargs, span);
+                }
                 let ty = s.ty.clone();
                 // Struct/impl instance method (`x.method(...)`, §3.9/§5.30).
                 if let Some((def, module)) = self.methods.get(&ty).and_then(|m2| m2.get(m)).cloned()
@@ -2203,26 +2648,9 @@ impl Interp {
                     );
                 };
                 let def = Rc::new((*def).clone());
-                // User decorators on a component method take the wrapper path too.
-                if let Some(r) =
-                    self.maybe_call_decorated_method(&recv, &def, &module, &args, &kwargs)
-                {
-                    return r;
-                }
-                let extra: Vec<(String, Value)> = s
-                    .fields
-                    .borrow()
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .chain(std::iter::once(("self".to_string(), recv.clone())))
-                    .collect();
-                let fnval = FnVal {
-                    def,
-                    module,
-                    captured: None,
-                };
-                self.call_fn(&fnval, args, kwargs, extra)
+                self.call_instance(recv.clone(), def, module, args, kwargs)
             }
+            Value::None if m == "unwrap" => self.checked_unwrap(ctx, recv, &args, &kwargs, span),
             other => self.err_at(
                 ctx,
                 span,
@@ -2232,26 +2660,214 @@ impl Interp {
         }
     }
 
-    fn join_task(&mut self, task: &Rc<TaskVal>, wrap_result: bool) -> ExecResult<Value> {
+    /// `x.unwrap()` (§5.20, D30): `Some(v)`/`Ok(v)` yield `v`; `None` and
+    /// `Err(e)` abort at the call site with an `UnwrapFailed` fault — the same
+    /// payload split as `?`, aborting instead of propagating.
+    fn checked_unwrap(
+        &mut self,
+        ctx: &Ctx,
+        recv: &Value,
+        args: &[Value],
+        kwargs: &[(String, Value)],
+        span: Span,
+    ) -> ExecResult<Value> {
+        if !args.is_empty() || !kwargs.is_empty() {
+            return self.err_at(ctx, span, "TypeError", "unwrap() takes no arguments");
+        }
+        match recv {
+            Value::Enum(e)
+                if matches!(
+                    (e.enum_name.as_str(), e.variant.as_str()),
+                    ("Option", "Some") | ("Result", "Ok")
+                ) =>
+            {
+                Ok(e.payload.first().cloned().unwrap_or(Value::None))
+            }
+            Value::Enum(e) if e.enum_name == "Result" => {
+                let error = e.payload.first().map(Value::display).unwrap_or_default();
+                self.err_at(
+                    ctx,
+                    span,
+                    "UnwrapFailed",
+                    &format!("unwrap() on Err({error})"),
+                )
+            }
+            _ => self.err_at(ctx, span, "UnwrapFailed", "unwrap() on None"),
+        }
+    }
+
+    pub(crate) fn finish_task_owner<T>(&mut self, mut result: ExecResult<T>) -> ExecResult<T> {
+        let mut index = 0;
+        loop {
+            let task = self
+                .task_owners
+                .last()
+                .and_then(|owner| owner.get(index))
+                .cloned();
+            let Some(task) = task else { break };
+            index += 1;
+            let suspended = match &*task.state.borrow() {
+                TaskState::Failed(value) => {
+                    let error = RtError::from_value(value.clone());
+                    error.suspension_kind().map(|kind| (value.clone(), kind))
+                }
+                _ => None,
+            };
+            if let Some((cause, kind)) = suspended {
+                match &mut result {
+                    Err(Flow::Error(original)) => {
+                        let prior = original.suspension_kind();
+                        if prior.is_none()
+                            || prior == Some("NeedsSignal") && kind == "NeedsReconciliation"
+                        {
+                            original.add_field("ownership_error", cause);
+                        }
+                    }
+                    Err(Flow::Propagate(Value::Enum(value)))
+                        if value.enum_name == "Result" && value.variant == "Err" =>
+                    {
+                        let mut original = RtError::from_value(
+                            value.payload.first().cloned().unwrap_or(Value::None),
+                        );
+                        if matches!(original.value, Value::Error(_)) {
+                            original.add_field("ownership_error", cause);
+                            result = Err(Flow::Error(original));
+                        } else {
+                            result = Err(Flow::Error(RtError::with_fields(
+                                "TaskError",
+                                "owner propagation reached suspended work",
+                                vec![
+                                    ("cause".to_string(), cause),
+                                    ("owner_value".to_string(), original.value),
+                                ],
+                            )));
+                        }
+                    }
+                    _ => result = Err(Flow::Error(RtError::from_value(cause))),
+                }
+            }
+            if matches!(&result, Err(Flow::Error(_) | Flow::Propagate(_))) {
+                if matches!(*task.state.borrow(), TaskState::Pending { .. }) {
+                    *task.state.borrow_mut() = TaskState::Cancelled;
+                    if let Some(frame) = self.circuit_stack.last_mut() {
+                        if let Err(message) = frame.task_terminal(&task) {
+                            if let Err(Flow::Error(original)) = &mut result {
+                                let cleanup = Value::error("CircuitStoreError", message);
+                                let mut fields = match &original.value {
+                                    Value::Error(error) => error.fields.clone(),
+                                    _ => Vec::new(),
+                                };
+                                fields.push(("ownership_error".to_string(), cleanup));
+                                let evidence = match &original.value {
+                                    Value::Error(error) => error.evidence.clone(),
+                                    _ => Vec::new(),
+                                };
+                                original.value = Value::Error(Rc::new(ErrorVal {
+                                    kind: original.kind(),
+                                    message: original.message(),
+                                    evidence,
+                                    fields,
+                                }));
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            if task.observed.get() {
+                continue;
+            }
+            match self.join_task(&task) {
+                Ok(Value::Enum(value)) if value.enum_name == "Result" && value.variant == "Err" => {
+                    result = Err(Flow::Error(RtError::from_value(value.payload[0].clone())));
+                }
+                Err(error) => result = Err(error),
+                _ => {}
+            }
+        }
+        self.task_owners.pop();
+        result
+    }
+
+    fn join_task(&mut self, task: &Rc<TaskVal>) -> ExecResult<Value> {
         let pending = {
             let mut state = task.state.borrow_mut();
             match std::mem::replace(&mut *state, TaskState::Running) {
-                TaskState::Pending { expr, module, env } => Some((expr, module, env)),
+                TaskState::Pending {
+                    expr,
+                    module,
+                    env,
+                    row,
+                    budgets,
+                    policies,
+                    tainted,
+                } => Some((expr, module, env, row, budgets, policies, tainted)),
                 other => {
                     *state = other;
                     None
                 }
             }
         };
-        if let Some((expr, module, env)) = pending {
+        if let Some((expr, module, env, row, budgets, policies, tainted)) = pending {
             let scope = Ctx { module, env };
             let depth_before = self.current_spawn_depth;
             let parent_before = self.current_work_parent.clone();
             self.current_spawn_depth = task.spawn_depth;
-            self.current_work_parent = Some(format!("task-{}", task.id));
-            match self.eval(&scope, &expr) {
+            self.current_work_parent = Some(task.identity.clone());
+            // The task runs under its spawner's row and budget frames, not
+            // the joiner's (§5.54: a budget caps everything its invocation
+            // spawns, even when the task is joined after the scope ended).
+            let has_row = row.is_some();
+            if let Some((paths, scopes)) = row {
+                self.effect_stack.push(paths);
+                self.effect_scope_stack.push(scopes);
+            }
+            // Captured caps and current caps both constrain deferred work.
+            let budgets_before = self.budget_stack.len();
+            for budget in budgets {
+                if !self
+                    .budget_stack
+                    .iter()
+                    .any(|active| Rc::ptr_eq(active, &budget))
+                {
+                    self.budget_stack.push(budget);
+                }
+            }
+            let policies_before = self.policies.len();
+            self.policies.extend(policies);
+            self.frame_taint
+                .push(tainted || self.frame_taint.last().copied().unwrap_or(false));
+            self.task_owners.push(Vec::new());
+            let outcome = self.eval(&scope, &expr);
+            let outcome = self.finish_task_owner(outcome);
+            let output_tainted = self.frame_taint.pop().unwrap_or(false);
+            task.output_tainted.set(output_tainted);
+            if output_tainted {
+                if let Some(parent) = self.frame_taint.last_mut() {
+                    *parent = true;
+                }
+            }
+            self.policies.truncate(policies_before);
+            self.budget_stack.truncate(budgets_before);
+            if has_row {
+                self.effect_stack.pop();
+                self.effect_scope_stack.pop();
+            }
+            match outcome {
                 Ok(value) => *task.state.borrow_mut() = TaskState::Complete(value),
-                Err(Flow::Error(err)) => *task.state.borrow_mut() = TaskState::Failed(err.value),
+                Err(Flow::Error(err)) => {
+                    *task.state.borrow_mut() = TaskState::Failed(
+                        RtError::with_fields(
+                            "TaskError",
+                            format!("task {} failed: {}: {}", task.id, err.kind(), err.message()),
+                            vec![
+                                ("cause".to_string(), err.value),
+                                ("task_id".to_string(), Value::Int(task.id as i64)),
+                            ],
+                        )
+                        .value,
+                    )
+                }
                 Err(_) => {
                     *task.state.borrow_mut() = TaskState::Failed(Value::error(
                         "TaskError",
@@ -2267,20 +2883,28 @@ impl Interp {
                 .task_terminal(task)
                 .map_err(|message| Flow::Error(RtError::new("CircuitStoreError", message)))?;
         }
+        if task.output_tainted.get() {
+            if let Some(parent) = self.frame_taint.last_mut() {
+                *parent = true;
+            }
+        }
         match &*task.state.borrow() {
-            TaskState::Complete(value) if wrap_result => Ok(Value::ok(value.clone())),
-            TaskState::Complete(value) => Ok(value.clone()),
-            TaskState::Failed(error) if wrap_result => Ok(Value::err(error.clone())),
-            TaskState::Failed(error) => Err(Flow::Error(RtError {
-                value: error.clone(),
-                trace: Vec::new(),
-            })),
-            TaskState::Cancelled if wrap_result => {
-                Ok(Value::err(Value::error("TaskError", "task was cancelled")))
-            }
-            TaskState::Cancelled => {
-                Err(Flow::Error(RtError::new("TaskError", "task was cancelled")))
-            }
+            TaskState::Complete(value) => Ok(Value::ok(value.clone())),
+            TaskState::Failed(error) => Ok(Value::err(error.clone())),
+            TaskState::Cancelled => Ok(Value::err(
+                RtError::with_fields(
+                    "TaskError",
+                    "task was cancelled",
+                    vec![
+                        (
+                            "cause".to_string(),
+                            Value::error("TaskCancelled", "pending task cancelled"),
+                        ),
+                        ("task_id".to_string(), Value::Int(task.id as i64)),
+                    ],
+                )
+                .value,
+            )),
             TaskState::Pending { .. } | TaskState::Running => self.err_at(
                 &self.ctx("main"),
                 Span::dummy(),
@@ -2484,9 +3108,9 @@ impl Interp {
                 let has_component_method = || {
                     self.suites.get(&s.ty).is_some_and(|info| {
                         info.decl.kw == SuiteKind::Component
-                            && info.decl.body.iter().any(|stmt| {
-                                matches!(&stmt.kind, StmtKind::Def(d) if d.name == name)
-                            })
+                            && info.decl.body.iter().any(
+                                |stmt| matches!(&stmt.kind, StmtKind::Def(d) if d.name == name),
+                            )
                     })
                 };
                 // `Signal.wait` is dispatched by a native arm in `call_bound`
@@ -2594,6 +3218,18 @@ impl Interp {
                     &format!("rational has no attribute '{name}'"),
                 ),
             },
+            // `q.to("ms")` re-expresses a quantity in a unit, `q.value_in("ms")`
+            // is its magnitude there, `t.to_celsius()` a temperature's Celsius
+            // reading (§5.55).
+            Value::Domain(value)
+                if matches!(name, "to" | "value_in" | "to_celsius")
+                    && crate::domains::is_quantity_val(value) =>
+            {
+                Ok(Value::Bound(Rc::new(BoundVal {
+                    recv: base.clone(),
+                    method: name.to_string(),
+                })))
+            }
             Value::Domain(value) => match crate::domains::attribute(value, name) {
                 Some(Ok(value)) => Ok(value),
                 Some(Err(error)) => self.err_at(ctx, span, error.kind, &error.message),
@@ -2605,7 +3241,7 @@ impl Interp {
                 ),
             },
             Value::Prompt(p) => match name {
-                "tokens" => Ok(Value::Int(p.tokens())),
+                "tokens" => Ok(Value::Int(self.count_tokens(&p.text()))),
                 "text" => Ok(Value::str(p.text())),
                 // Prompt debugging (§5.14): inspect the fully-composed prompt.
                 "roles" => Ok(Value::list(p.roles().into_iter().map(Value::str).collect())),
@@ -2622,7 +3258,7 @@ impl Interp {
                 )),
                 "notes" => Ok(Value::list(p.notes().into_iter().map(Value::str).collect())),
                 "valid" => Ok(Value::Bool(p.warnings().is_empty())),
-                "debug" => Ok(Value::str(p.debug_view())),
+                "debug" => Ok(Value::str(p.debug_view(self.count_tokens(&p.text())))),
                 _ => self.err_at(
                     ctx,
                     span,
@@ -2643,6 +3279,12 @@ impl Interp {
                 "kind" => Ok(Value::str(e.kind.clone())),
                 "message" => Ok(Value::str(e.message.clone())),
                 "evidence" => Ok(Value::list(e.evidence.clone())),
+                _ if e.fields.iter().any(|(field, _)| field == name) => Ok(e
+                    .fields
+                    .iter()
+                    .find(|(field, _)| field == name)
+                    .map(|(_, value)| value.clone())
+                    .expect("field presence was checked")),
                 _ => Ok(Value::str(format!("{}:{}", e.kind, name))),
             },
             Value::Str(s) => match name {
@@ -2660,6 +3302,11 @@ impl Interp {
             },
             Value::Enum(e) => match name {
                 "name" => Ok(Value::str(e.variant.clone())),
+                // `x.unwrap()` on Option/Result (§5.20, D30).
+                "unwrap" if unwrappable(base) => Ok(Value::Bound(Rc::new(BoundVal {
+                    recv: base.clone(),
+                    method: name.to_string(),
+                }))),
                 // Enum instance methods (§3.9), including grafted trait defaults.
                 _ if self
                     .methods
@@ -2697,6 +3344,7 @@ impl Interp {
                         def: Rc::new(def),
                         module,
                         captured: None,
+                        policies: Vec::new(),
                     }))),
                     None => self.err_at(
                         ctx,
@@ -2752,12 +3400,35 @@ impl Interp {
                     &format!("Tensor has no attribute '{name}'"),
                 ),
             },
+            Value::Physics(handle) => {
+                if crate::physics::is_method(handle, name) {
+                    Ok(Value::Bound(Rc::new(BoundVal {
+                        recv: base.clone(),
+                        method: name.to_string(),
+                    })))
+                } else {
+                    self.err_at(
+                        ctx,
+                        span,
+                        "AttributeError",
+                        &format!("physics.{} has no attribute '{name}'", handle.kind()),
+                    )
+                }
+            }
+            Value::Bytes(_) if name == "decode" => Ok(Value::Bound(Rc::new(BoundVal {
+                recv: base.clone(),
+                method: name.to_string(),
+            }))),
             Value::List(_) | Value::Dict(_) | Value::Task(_) | Value::Code(_) => {
                 Ok(Value::Bound(Rc::new(BoundVal {
                     recv: base.clone(),
                     method: name.to_string(),
                 })))
             }
+            Value::None if name == "unwrap" => Ok(Value::Bound(Rc::new(BoundVal {
+                recv: base.clone(),
+                method: name.to_string(),
+            }))),
             other => self.err_at(
                 ctx,
                 span,
@@ -2808,10 +3479,10 @@ impl Interp {
                             ctx,
                             def.span,
                             "Denied",
-                            &format!(
-                                "policy {} does not admit the wildcard effect row !{{*}} in {}(): {reason}; declare an explicit row",
-                                policy.name, def.name
-                            ),
+                            &policy.denial(&format!(
+                                "does not admit the wildcard effect row !{{*}} in {}(): {reason}; declare an explicit row",
+                                def.name
+                            )),
                         );
                     }
                 }
@@ -2841,10 +3512,8 @@ impl Interp {
                         ctx,
                         def.span,
                         "Denied",
-                        &format!(
-                            "policy {} denies effect {path} in {}(): {reason}",
-                            policy.name, def.name
-                        ),
+                        &policy
+                            .denial(&format!("denies effect {path} in {}(): {reason}", def.name)),
                     );
                 }
             }
@@ -2889,7 +3558,7 @@ impl Interp {
                         ctx,
                         span,
                         "Denied",
-                        &format!("policy {} does not admit endpoint {host}", policy.name),
+                        &policy.denial(&format!("does not admit endpoint {host}")),
                     );
                 }
             }
@@ -2903,14 +3572,13 @@ impl Interp {
                     ctx,
                     span,
                     "Denied",
-                    &format!(
-                        "policy {} allows net.connect only to {:?}",
-                        policy.name,
+                    &policy.denial(&format!(
+                        "allows net.connect only to {:?}",
                         scoped
                             .iter()
                             .flat_map(|p| p.args.clone())
                             .collect::<Vec<_>>()
-                    ),
+                    )),
                 );
             }
         }
@@ -2950,7 +3618,12 @@ impl Interp {
         resource: &str,
         record: bool,
     ) -> ExecResult<()> {
-        if let Some(row) = self.effect_stack.last() {
+        // `time` budgets are cooperative: checked at every effect operation
+        // (and every model/agent call), never by preempting computation.
+        if let Err(breach) = self.check_time_budget("this effect operation") {
+            return Err(self.breach_at(ctx, span, &breach));
+        }
+        for row in &self.effect_stack {
             if !row_declares(row, path) {
                 return self.err_at(
                     ctx,
@@ -2975,7 +3648,7 @@ impl Interp {
                     ctx,
                     span,
                     "Denied",
-                    &format!("policy {} denies effect {path}: {reason}", policy.name),
+                    &policy.denial(&format!("denies effect {path}: {reason}")),
                 );
             }
         }
@@ -3037,7 +3710,7 @@ impl Interp {
     }
 
     pub(crate) fn effect_op_is_resource_constrained(&self, path: &str) -> bool {
-        let row_constrained = self.effect_scope_stack.last().is_some_and(|row| {
+        let row_constrained = self.effect_scope_stack.iter().any(|row| {
             let scoped = row
                 .iter()
                 .any(|(declared_path, args)| declared_path == path && !args.is_empty());
@@ -3101,7 +3774,7 @@ impl Interp {
                 ),
             );
         }
-        if let Some(row) = self.effect_scope_stack.last() {
+        for row in &self.effect_scope_stack {
             let declared = row.iter().any(|(declared_path, args)| {
                 declared_path == "*"
                     || (declared_path == path
@@ -3165,7 +3838,7 @@ impl Interp {
                     ctx,
                     span,
                     "Denied",
-                    &format!("policy {} does not allow {path}(\"{scope}\")", policy.name),
+                    &policy.denial(&format!("does not allow {path}(\"{scope}\")")),
                 );
             }
             let forbidden = policy.forbid.iter().any(|pattern| {
@@ -3199,17 +3872,53 @@ impl Interp {
                     ctx,
                     span,
                     "Denied",
-                    &format!("policy {} forbids {path}(\"{scope}\")", policy.name),
+                    &policy.denial(&format!("forbids {path}(\"{scope}\")")),
                 );
             }
         }
         self.check_effect_op_inner(ctx, span, path, resource, true)
     }
 
+    /// The row (and endpoint scopes) a call's frame runs under.
+    ///
+    /// A declared row is the frame's row. An omitted row is *inferred* (§3.6):
+    /// `sema check` derives the minimal row from the body and proves it is
+    /// contained in every caller's row, so the runtime bounds the frame by the
+    /// active caller frame — the same bound, enforced per operation. Reading
+    /// silence as `!{}` here denied every effect a check-clean body performs
+    /// (a row-less helper calling `log.info` passed check and was `Denied` at
+    /// run time). With no caller frame there is no row to inherit and nothing
+    /// is bounded by a row, exactly as when no frame is active at all; policies
+    /// still apply per operation. A `ported def` keeps its declared-or-empty
+    /// row: its body is foreign and inference never saw it.
+    fn frame_row(&self, def: &FnDef) -> (Vec<String>, Vec<(String, Vec<String>)>) {
+        if def.effects.is_inferred() && def.from.is_none() {
+            return match (self.effect_stack.last(), self.effect_scope_stack.last()) {
+                (Some(row), Some(scopes)) => (row.clone(), scopes.clone()),
+                _ => (
+                    vec![crate::effects::WILDCARD_ROW.to_string()],
+                    vec![(crate::effects::WILDCARD_ROW.to_string(), Vec::new())],
+                ),
+            };
+        }
+        (effect_row_paths(def), effect_row_scopes(def))
+    }
+
     fn check_callee_effects(&mut self, ctx: &Ctx, def: &FnDef, row: &[String]) -> ExecResult<()> {
-        let Some(parent) = self.effect_stack.last() else {
+        let Some(caller) = self.effect_stack.len().checked_sub(1) else {
             return Ok(());
         };
+        self.check_callee_effects_at(ctx, def, row, caller)
+    }
+
+    fn check_callee_effects_at(
+        &mut self,
+        ctx: &Ctx,
+        def: &FnDef,
+        row: &[String],
+        caller: usize,
+    ) -> ExecResult<()> {
+        let parent = &self.effect_stack[caller];
         for path in row {
             if !row_declares(parent, path) {
                 return self.err_at(
@@ -3223,7 +3932,7 @@ impl Interp {
                 );
             }
         }
-        if let Some(parent_scopes) = self.effect_scope_stack.last() {
+        if let Some(parent_scopes) = self.effect_scope_stack.get(caller) {
             for (child_path, child_args) in effect_row_scopes(def) {
                 let admitted = parent_scopes.iter().any(|(parent_path, parent_args)| {
                     if parent_path == "*" {
@@ -3325,27 +4034,19 @@ impl Interp {
                 self.meter_stack.pop();
                 result
             }
-            // `with budget(tokens=N, calls=M) as b:` — like a meter, but a model
-            // call that pushes spend past a cap raises `BudgetExceeded` (§3.6).
+            // `with budget(model_calls=N, tokens=T, ...) as b:` — the scope is
+            // one budgeted invocation (§5.54): same keys, same validator, same
+            // pre-flight accounting as a construct's `budget` clause.
             WithHead::Expr { value, as_ } if matches!(&value.kind, ExprKind::Call { func, .. } if matches!(&func.kind, ExprKind::Name(n) if n == "budget")) =>
             {
                 let ExprKind::Call { args, .. } = &value.kind else {
                     unreachable!()
                 };
-                let cap = |k: &str, this: &mut Self| -> ExecResult<Option<i64>> {
-                    match args.kwargs.iter().find(|(name, _)| name == k) {
-                        Some((_, e)) => Ok(this.eval(ctx, e)?.as_f64().map(|x| x as i64)),
-                        None => Ok(None),
-                    }
+                let spec = match self.scoped_budget(ctx, args) {
+                    Ok(spec) => spec,
+                    Err(message) => return self.err_at(ctx, value.span, "BudgetError", &message),
                 };
-                let cap_tokens = cap("tokens", self)?;
-                let cap_calls = cap("calls", self)?;
-                let acc = Interp::new_usage_acc();
-                self.budget_stack.push(crate::interp::BudgetFrame {
-                    acc: acc.clone(),
-                    cap_tokens,
-                    cap_calls,
-                });
+                let acc = self.push_budget(spec, "with budget(...)".to_string(), None);
                 let scope = Ctx {
                     module: ctx.module.clone(),
                     env: ctx.env.child(),
@@ -3362,6 +4063,22 @@ impl Interp {
                 let mut previous_container = None;
                 let activates_container =
                     matches!(&v, Value::Suite(suite) if suite.kw == SuiteKind::Container);
+                if !activates_container {
+                    let release = self
+                        .methods
+                        .get(&v.type_name())
+                        .and_then(|methods| methods.get("release"));
+                    if !matches!(release, Some((def, _)) if !def.effects.is_inferred()
+                        && (def.params.is_empty() || matches!(def.params.as_slice(), [param] if param.name == "self")))
+                    {
+                        return self.err_at(
+                            ctx,
+                            value.span,
+                            "TypeError",
+                            "with resource requires Scoped.release() with an explicit effect row",
+                        );
+                    }
+                }
                 if let Value::Suite(suite) = &v {
                     if suite.kw == SuiteKind::Container {
                         previous_container = self.active_container.replace(suite.name.clone());
@@ -3372,9 +4089,59 @@ impl Interp {
                     env: ctx.env.child(),
                 };
                 if let Some(n) = as_ {
-                    scope.env.declare(n, v);
+                    scope.env.declare(n, v.clone());
                 }
+                self.journal
+                    .decision("resource.acquired", &[("type", v.type_name())]);
+                self.task_owners.push(Vec::new());
                 let result = self.exec_block(&scope, body);
+                let result = self.finish_task_owner(result);
+                let result = if activates_container {
+                    result
+                } else {
+                    let release = Rc::new(BoundVal {
+                        recv: v.clone(),
+                        method: "release".to_string(),
+                    });
+                    let cleanup =
+                        self.call_bound(ctx, &release, Vec::new(), Vec::new(), value.span);
+                    self.journal.decision(
+                        "resource.released",
+                        &[
+                            ("type", v.type_name()),
+                            (
+                                "status",
+                                if cleanup.is_ok() { "ok" } else { "failed" }.to_string(),
+                            ),
+                        ],
+                    );
+                    match (result, cleanup) {
+                        (result, Ok(_)) => result,
+                        (Err(Flow::Error(mut original)), Err(Flow::Error(cleanup))) => {
+                            original.add_field("release_error", cleanup.value);
+                            Err(Flow::Error(original))
+                        }
+                        (
+                            Err(Flow::Propagate(Value::Enum(mut result))),
+                            Err(Flow::Error(cleanup)),
+                        ) if result.enum_name == "Result" && result.variant == "Err" => {
+                            let mut original = RtError::from_value(
+                                result.payload.first().cloned().unwrap_or(Value::None),
+                            );
+                            original.add_field("release_error", cleanup.value);
+                            // Preserve propagation, not a new release-only failure.
+                            let value = Rc::make_mut(&mut result);
+                            value.payload = vec![original.value];
+                            Err(Flow::Propagate(Value::Enum(result)))
+                        }
+                        (_, Err(Flow::Error(cleanup))) => Err(Flow::Error(RtError::with_fields(
+                            "ReleaseError",
+                            "Scoped.release failed",
+                            vec![("cause".to_string(), cleanup.value)],
+                        ))),
+                        (_, Err(other)) => Err(other),
+                    }
+                };
                 if activates_container {
                     self.active_container = previous_container;
                 }
@@ -3470,6 +4237,12 @@ impl Interp {
     }
 
     fn route_except(&mut self, ctx: &Ctx, errv: Value, excepts: &[ExceptArm]) -> ExecResult<()> {
+        if RtError::from_value(errv.clone())
+            .suspension_kind()
+            .is_some()
+        {
+            return Err(Flow::Error(RtError::from_value(errv)));
+        }
         let kind = match &errv {
             Value::Error(e) => e.kind.clone(),
             other => other.type_name(),
@@ -3488,10 +4261,7 @@ impl Interp {
                 return self.exec_block(&scope, &arm.body);
             }
         }
-        Err(Flow::Error(RtError {
-            value: errv,
-            trace: Vec::new(),
-        }))
+        Err(Flow::Error(RtError::from_value(errv)))
     }
 
     pub fn exec_emit(
@@ -3502,9 +4272,100 @@ impl Interp {
         _span: Span,
     ) -> ExecResult<()> {
         let event_name = event.last().cloned().unwrap_or_default();
+        // A declared `event` is the payload schema (§5.19): every keyword must
+        // be a declared field, a field without a default is required, an
+        // omitted field takes its default (evaluated in the event's module),
+        // and a field's `where` refinement holds of the value (`value` bound).
+        let schema = self
+            .suites
+            .get(&event_name)
+            .filter(|info| info.decl.kw == SuiteKind::Event)
+            .map(|info| {
+                // `(name, default, where)`: a bare `n: int [where …]` field,
+                // or a typed `tag: str = "x"` field with its default.
+                let fields = info
+                    .decl
+                    .body
+                    .iter()
+                    .filter_map(|stmt| match &stmt.kind {
+                        StmtKind::Field(field) => Some(EventField {
+                            name: field.name.clone(),
+                            default: field.default.clone(),
+                            where_: field.where_.clone(),
+                        }),
+                        StmtKind::Assign {
+                            target: AssignTarget::Name(name),
+                            ty: Some(_),
+                            value,
+                            ..
+                        } => Some(EventField {
+                            name: name.clone(),
+                            default: Some(value.clone()),
+                            where_: None,
+                        }),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                (info.module.clone(), fields)
+            });
+        if let Some((_, fields)) = &schema {
+            for (key, _) in &args.kwargs {
+                if !fields.iter().any(|field| &field.name == key) {
+                    return self.err_at(
+                        ctx,
+                        _span,
+                        "TypeError",
+                        &format!("event {event_name} declares no field `{key}`"),
+                    );
+                }
+            }
+            for field in fields {
+                if field.default.is_none() && !args.kwargs.iter().any(|(key, _)| key == &field.name)
+                {
+                    return self.err_at(
+                        ctx,
+                        _span,
+                        "TypeError",
+                        &format!("emit {event_name} is missing field `{}`", field.name),
+                    );
+                }
+            }
+        }
         let mut fields = BTreeMap::new();
         for (k, v) in &args.kwargs {
             fields.insert(k.clone(), self.eval(ctx, v)?);
+        }
+        if let Some((module, declared)) = &schema {
+            let event_scope = Ctx {
+                module: module.clone(),
+                env: self.menv(module).child(),
+            };
+            for field in declared {
+                if !fields.contains_key(&field.name) {
+                    if let Some(default) = &field.default {
+                        let value = self.eval(&event_scope, default)?;
+                        fields.insert(field.name.clone(), value);
+                    }
+                }
+                if let (Some(predicate), Some(value)) = (&field.where_, fields.get(&field.name)) {
+                    let check = Ctx {
+                        module: module.clone(),
+                        env: event_scope.env.child(),
+                    };
+                    check.env.declare("value", value.clone());
+                    if !self.eval_truth(&check, predicate)? {
+                        return self.err_at(
+                            ctx,
+                            _span,
+                            "ContractViolation",
+                            &format!(
+                                "emit {event_name}: field `{}` failed its where-clause",
+                                field.name
+                            ),
+                        );
+                    }
+                }
+            }
         }
         let payload = Value::Struct(Rc::new(StructVal {
             ty: event_name.clone(),
@@ -3528,8 +4389,8 @@ impl Interp {
                 StmtKind::Directive {
                     name,
                     args,
+                    kwargs,
                     body: Some(body),
-                    ..
                 } if name == &Directive::Handle => {
                     let bind = args
                         .first()
@@ -3538,17 +4399,37 @@ impl Interp {
                             _ => None,
                         })
                         .unwrap_or_else(|| "event".to_string());
-                    Some((bind, body.clone()))
+                    // `handle event !{fs.write("out/**")}:` — the handler's
+                    // own effect row, scopes and `!{}` included.
+                    let row = crate::effect_demand::directive_row(kwargs);
+                    Some((bind, body.clone(), row))
                 }
                 _ => None,
             });
-            if let Some((bind, body)) = handle {
+            if let Some((bind, body, row)) = handle {
                 let scope = Ctx {
                     module: module.clone(),
                     env: self.menv(&module).child(),
                 };
                 scope.env.declare(&bind, payload.clone());
-                match self.exec_block(&scope, &body) {
+                // A declared row confines the handler exactly like a function's;
+                // without one the handler runs under the emitter's frame.
+                let confined = row.is_some();
+                if let Some(row) = &row {
+                    self.effect_scope_stack.push(
+                        row.iter()
+                            .map(|effect| (effect.path().to_string(), effect.scopes().to_vec()))
+                            .collect(),
+                    );
+                    self.effect_stack
+                        .push(row.iter().map(|effect| effect.path().to_string()).collect());
+                }
+                let outcome = self.exec_block(&scope, &body);
+                if confined {
+                    self.effect_stack.pop();
+                    self.effect_scope_stack.pop();
+                }
+                match outcome {
                     Ok(()) | Err(Flow::Return(_)) => {}
                     Err(Flow::Error(err)) => {
                         // Subscriber isolation: journal, do not poison the emitter.
@@ -3580,49 +4461,64 @@ impl Interp {
 
     /// `supervise <scope>:` — a bounded, restart-first self-healing scope (§5.11).
     /// Runs the scope's executable work; on failure it captures the `trace`
-    /// self-repair packet (§5.48), retries up to `restart limit=N`, and — if all
-    /// retries fail — runs the `heal` gauntlet (at most `budget=N` attempts, one
+    /// self-repair packet (§5.48), retries up to `restart limit=N` per entry
+    /// (with `window=D`, additionally at most N restarts of this scope within
+    /// any sliding window of D across entries), and — if all retries fail —
+    /// runs the `heal` gauntlet (at most `attempts=N` per entry, one
     /// model-suggested patch each, every `require` gate journaled), then the
     /// `fallback <expr>` (recovering) or re-raises. Patch APPLICATION is governed
     /// by `[heal] apply` / `SEMA_HEAL_LIVE`: `staged` (default) records only —
     /// the runtime does not rewrite running code; `live` hot-swaps in-process;
-    /// `persistent` additionally commits to the durable patch ledger.
-    pub fn exec_supervise(
-        &mut self,
-        ctx: &Ctx,
-        args: &[Expr],
-        body: Option<&Block>,
-    ) -> ExecResult<()> {
+    /// `persistent` additionally commits to the durable patch ledger. The
+    /// clause shapes (`restart` options only with `limit=` required, one
+    /// `fallback` expression, `heal` options plus a block) are closed by
+    /// `crate::clauses` at check, load, REPL, and live patch.
+    pub fn exec_supervise(&mut self, ctx: &Ctx, args: &[Expr], body: &Block) -> ExecResult<()> {
         let label = args
             .first()
             .map(|a| self.span_text(&ctx.module, a.span))
             .unwrap_or_default();
         self.journal
             .record("supervise.enter", &[("scope", label.clone())]);
-        let Some(body) = body else { return Ok(()) };
 
         // Split config directives from the executable work.
         let mut restart_limit = 0i64;
+        // `restart window=D` (§5.11): restarts are also counted across entries
+        // of this scope within a sliding window of D, Erlang-supervisor style.
+        let mut restart_window: Option<((String, u32), f64)> = None;
         let mut fallback: Option<Expr> = None;
-        // The `heal` block's config kwargs (budget/window/scope) + its acceptance
+        // The `heal` block's options (`attempts`/`window`) + its acceptance
         // gauntlet body (`require` gates + `rollout` stages), captured for the
         // gauntlet run if restarts are exhausted (§5.11 / RUNTIME §5.2).
         let mut heal: Option<(Span, &Vec<(String, Expr)>, Option<&Block>)> = None;
         let mut work: Vec<&Stmt> = Vec::new();
         for stmt in body {
             match &stmt.kind {
-                StmtKind::Directive {
-                    name, kwargs, args, ..
-                } if name == &Directive::Restart => {
-                    if let Some((_, e)) = kwargs.iter().find(|(k, _)| k == "limit") {
-                        restart_limit = self
-                            .eval(ctx, e)
-                            .ok()
-                            .and_then(|v| v.as_f64())
-                            .map(|x| x as i64)
-                            .unwrap_or(0);
+                StmtKind::Directive { name, kwargs, .. } if name == &Directive::Restart => {
+                    for (key, e) in kwargs {
+                        let value = self.clause_const(ctx, e).map_err(|message| {
+                            Flow::Error(RtError::new(
+                                "HealConfigError",
+                                format!("`restart {key}=`: {message}"),
+                            ))
+                        })?;
+                        match (key.as_str(), value) {
+                            ("limit", crate::budget::Const::Int(n)) if n >= 0 => {
+                                restart_limit = n as i64;
+                            }
+                            ("window", crate::budget::Const::Seconds(seconds)) if seconds > 0.0 => {
+                                restart_window = Some(((ctx.module.clone(), stmt.span.start), seconds));
+                            }
+                            _ => {
+                                return self.err_at(
+                                    ctx,
+                                    e.span,
+                                    "HealConfigError",
+                                    &format!("`restart {key}=` has the wrong kind of value (limit: integer, window: duration)"),
+                                )
+                            }
+                        }
                     }
-                    let _ = args;
                 }
                 StmtKind::Directive { name, args, .. } if name == &Directive::Fallback => {
                     fallback = args.first().cloned();
@@ -3631,13 +4527,6 @@ impl Interp {
                     name, kwargs, body, ..
                 } if name == &Directive::Heal => {
                     heal = Some((stmt.span, kwargs, body.as_ref()));
-                }
-                // Other config directives (on_error/...) are journaled.
-                StmtKind::Directive { name, .. } if matches!(name, Directive::OnError) => {
-                    self.journal.record(
-                        "supervise.config",
-                        &[("scope", label.clone()), ("directive", name.to_string())],
-                    );
                 }
                 _ => work.push(stmt),
             }
@@ -3672,35 +4561,38 @@ impl Interp {
             }
         };
         let next_task_id_snapshot = self.next_task_id;
+        let task_counts_snapshot = self.task_spawn_counts.clone();
         let spawn_depth_snapshot = self.current_spawn_depth;
         let work_parent_snapshot = self.current_work_parent.clone();
 
         // Run the work, retrying on error up to `restart_limit` times.
         let mut attempt = 0i64;
-        // Heal gauntlet budget (`heal budget=N`, §5.11): at most N gauntlet
-        // attempts per supervise entry. Enforced, and resolved LAZILY at the
-        // first gauntlet attempt — kwargs are expressions, so the happy path
-        // must not evaluate them. Fail-closed: a non-integer or non-positive
-        // budget is a typed error at that point, never a silent default.
+        // Heal gauntlet attempts (`heal attempts=N`, §5.11): at most N gauntlet
+        // attempts per supervise entry. Resolved once, at the first gauntlet
+        // attempt, as a clause constant (a literal or a module constant — the
+        // same rule as `restart limit=`/`window=`).
         let mut heal_budget: Option<i64> = None;
         let mut heal_attempts = 0i64;
         loop {
-            let mut failed: Option<crate::errors::RtError> = None;
+            self.task_owners.push(Vec::new());
+            let mut exit = Ok(());
             for stmt in &work {
                 match self.exec_stmt(ctx, stmt) {
                     Ok(()) => {}
-                    Err(Flow::Error(e)) => {
-                        failed = Some(e);
-                        break;
-                    }
-                    // A real control-flow signal (return/break/continue) is not a
-                    // fault — propagate it.
                     Err(other) => {
-                        self.finish_supervise_observation(supervise_depth, None)?;
-                        return Err(other);
+                        exit = Err(other);
+                        break;
                     }
                 }
             }
+            let failed = match self.finish_task_owner(exit) {
+                Err(Flow::Error(error)) => Some(error),
+                Err(other) => {
+                    self.finish_supervise_observation(supervise_depth, None)?;
+                    return Err(other);
+                }
+                Ok(()) => None,
+            };
             let Some(err) = failed else {
                 if attempt > 0 {
                     self.journal.record(
@@ -3712,7 +4604,7 @@ impl Interp {
                 return Ok(());
             };
             let error_kind = err.kind();
-            if matches!(error_kind.as_str(), "NeedsSignal" | "NeedsReconciliation") {
+            if err.suspension_kind().is_some() {
                 self.finish_supervise_observation(supervise_depth, Some(&err))?;
                 return Err(Flow::Error(err));
             }
@@ -3737,6 +4629,7 @@ impl Interp {
                 }
             }
             self.next_task_id = next_task_id_snapshot;
+            self.task_spawn_counts.clone_from(&task_counts_snapshot);
             self.current_spawn_depth = spawn_depth_snapshot;
             self.current_work_parent.clone_from(&work_parent_snapshot);
             let (frames, mutable_values) = environment_snapshot.counts();
@@ -3751,7 +4644,17 @@ impl Interp {
                 ],
             );
             // Restart first (transient-fault assumption) — a governed decision.
-            if attempt < restart_limit {
+            // `limit=N` caps the restarts of this entry; `window=D` additionally
+            // caps the restarts of this scope across entries, so a fault slower
+            // than D/N still stops after N restarts per entry.
+            let restart_allowed = attempt < restart_limit
+                && match &restart_window {
+                    Some((key, window)) => {
+                        self.window_admits(key.clone(), *window, restart_limit as u64)
+                    }
+                    None => true,
+                };
+            if restart_allowed {
                 attempt += 1;
                 self.journal.decision(
                     "restart",
@@ -3775,15 +4678,15 @@ impl Interp {
                 let budget = match heal_budget {
                     Some(budget) => budget,
                     None => {
-                        let budget = match kwargs.iter().find(|(k, _)| k == "budget") {
-                            Some((_, expr)) => match self.eval(ctx, expr)? {
-                                Value::Int(n) if n >= 1 => n,
+                        let budget = match kwargs.iter().find(|(k, _)| k == "attempts") {
+                            Some((_, expr)) => match self.clause_const(ctx, expr) {
+                                Ok(crate::budget::Const::Int(n)) if n >= 1 => i64::try_from(n).unwrap_or(i64::MAX),
                                 _ => {
                                     return self.err_at(
                                         ctx,
-                                        heal_span,
+                                        expr.span,
                                         "HealConfigError",
-                                        "`heal budget=` must be a positive integer (the maximum gauntlet attempts per supervise entry)",
+                                        "`heal attempts=` must be a positive integer (the maximum gauntlet attempts per supervise entry)",
                                     )
                                 }
                             },
@@ -3793,7 +4696,34 @@ impl Interp {
                         budget
                     }
                 };
-                if heal_attempts < budget {
+                // `heal window=D`: attempts are also counted across entries of
+                // this scope within a sliding window of D.
+                let heal_window = match kwargs.iter().find(|(k, _)| k == "window") {
+                    Some((_, expr)) => match self.clause_const(ctx, expr) {
+                        Ok(crate::budget::Const::Seconds(seconds)) if seconds > 0.0 => {
+                            Some(seconds)
+                        }
+                        _ => {
+                            return self.err_at(
+                                ctx,
+                                expr.span,
+                                "HealConfigError",
+                                "`heal window=` must be a positive duration (e.g. `window=1h`)",
+                            )
+                        }
+                    },
+                    None => None,
+                };
+                let heal_allowed = heal_attempts < budget
+                    && match heal_window {
+                        Some(window) => self.window_admits(
+                            (ctx.module.clone(), heal_span.start),
+                            window,
+                            budget as u64,
+                        ),
+                        None => true,
+                    };
+                if heal_allowed {
                     heal_attempts += 1;
                     if self.run_heal_gauntlet(ctx, &label, kwargs, hbody, budget, heal_attempts)? {
                         self.journal.decision(
@@ -3821,7 +4751,7 @@ impl Interp {
                         ("value", crate::interp::preview(&v.display(), 96)),
                     ],
                 );
-                return Ok(());
+                return Err(Flow::Return(v));
             }
             return Err(Flow::Error(err));
         }
@@ -3845,10 +4775,9 @@ impl Interp {
         budget: i64,
         attempt: i64,
     ) -> ExecResult<bool> {
-        // `budget` arrives resolved (evaluated exactly once per supervise
-        // entry by the caller). `window` is recorded-only, so it is journaled
-        // as SOURCE TEXT — never evaluated: a recorded-only kwarg must not run
-        // side effects or swallow errors.
+        // `budget` is the resolved `attempts=` cap (resolved once per
+        // supervise entry by the caller, which also enforced `window=`); the
+        // window is journaled as its source text.
         let window = kwargs
             .iter()
             .find(|(k, _)| k == "window")
@@ -3860,7 +4789,7 @@ impl Interp {
                 ("scope", scope.to_string()),
                 ("verdict", "attempt".to_string()),
                 ("attempt", attempt.to_string()),
-                ("budget", budget.to_string()),
+                ("attempts", budget.to_string()),
                 ("window", window),
             ],
         );
@@ -3995,19 +4924,26 @@ impl Interp {
         ctx: &Ctx,
         name: &Directive,
         args: &[Expr],
-        _kwargs: &[(String, Expr)],
+        kwargs: &[(String, Expr)],
         body: Option<&Block>,
-        _span: Span,
+        span: Span,
     ) -> ExecResult<()> {
-        match name {
-            Directive::Supervise => self.exec_supervise(ctx, args, body),
-            Directive::Scope => {
-                if let Some(body) = body {
-                    self.exec_block(ctx, body)?;
-                }
-                Ok(())
+        // `crate::clauses` closes every shape at check, load, REPL, and live
+        // patch; these guards keep a bypassing path loud rather than inert.
+        match (name, body) {
+            (Directive::Supervise, Some(body)) => self.exec_supervise(ctx, args, body),
+            (Directive::Scope, Some(body)) if args.is_empty() && kwargs.is_empty() => {
+                self.task_owners.push(Vec::new());
+                let result = self.exec_block(ctx, body);
+                self.finish_task_owner(result)
             }
-            Directive::Role => {
+            (Directive::Role | Directive::Text, _) if self.template_sink.is_none() => self.err_at(
+                ctx,
+                span,
+                "ClauseError",
+                &format!("`{name}` writes a `template`'s messages; outside a template body nothing reads it"),
+            ),
+            (Directive::Role, _) => {
                 let role = args
                     .first()
                     .map(|a| self.span_text(&ctx.module, a.span))
@@ -4030,7 +4966,7 @@ impl Interp {
                 }
                 Ok(())
             }
-            Directive::Text => {
+            (Directive::Text, _) => {
                 if self.template_sink.is_some() {
                     let v = match args.first() {
                         Some(e) => self.eval(ctx, e)?.text(),
@@ -4043,25 +4979,42 @@ impl Interp {
                 Ok(())
             }
             // Neurosymbolic constraint solving (§5.51): `solve:` / `solve all:`.
-            Directive::Solve if body.is_some() => {
+            (Directive::Solve, Some(body)) => {
                 let all = args
                     .iter()
                     .any(|a| matches!(&a.kind, ExprKind::Name(n) if n == "all"));
-                self.exec_solve(ctx, body.unwrap(), all, _span)
+                self.exec_solve(ctx, body, all, span)
             }
-            // Everything else is a clause its parent construct reads, or
-            // declarative config: journal its presence, never evaluate its
-            // arguments. `Directive::handling` is the authority for which is
-            // which, and `check` warns using that same table, so the gate the
-            // lint enforces and the behaviour here cannot drift apart.
-            other => {
-                debug_assert!(
-                    other.handling() != DirectiveHandling::Executed,
-                    "directive `{other}` is classified Executed but exec_directive does not implement it"
-                );
+            (Directive::Supervise | Directive::Scope | Directive::Solve, _) => self.err_at(
+                ctx,
+                span,
+                "ClauseError",
+                &format!("`{name}` takes a block (and `scope` no arguments); without it nothing runs"),
+            ),
+            // `budget`/`use` are read at the call boundary of the agent,
+            // circuit, or simulate def whose top-level clause they are; running
+            // that body passes over them.
+            (Directive::Budget | Directive::Use, _) => {
                 self.journal
-                    .record("directive", &[("name", other.to_string())]);
+                    .record("directive", &[("name", name.to_string())]);
                 Ok(())
+            }
+            // Every other clause is consumed by its owning construct without
+            // being executed (`solve:` reads `var`/`constraint`, `supervise:`
+            // splits off `restart`/`fallback`/`heal`, `heal:` reads `rollout`),
+            // and an inert word is read by nothing: executing one means it sits
+            // where nothing reads it (D152).
+            (other, _) => {
+                let reason = match other.handling() {
+                    DirectiveHandling::Clause => "it is a clause of another construct, which reads it only as its own line",
+                    DirectiveHandling::Executed | DirectiveHandling::Inert => "nothing reads it",
+                };
+                self.err_at(
+                    ctx,
+                    span,
+                    "ClauseError",
+                    &format!("`{other}` is not a statement here; {reason}"),
+                )
             }
         }
     }
@@ -4150,7 +5103,7 @@ impl Interp {
                 &[
                     ("name", name.to_string()),
                     ("roles", p.roles().join("|")),
-                    ("tokens", p.tokens().to_string()),
+                    ("tokens", self.count_tokens(&p.text()).to_string()),
                     ("warnings", warnings.len().to_string()),
                 ],
             );
@@ -4167,24 +5120,73 @@ impl Interp {
     }
 
     /// `use context Ctx.transition(args)` from a simulate def: execute the
-    /// matching transition (slot replacement via templates + contracts).
+    /// matching transition (slot replacement via templates + contracts). An
+    /// unknown context or transition is a typed `NameError`, never a no-op
+    /// (`crate::clauses` rejects it statically when the context is local).
     pub fn run_context_transition(
         &mut self,
         caller: &Ctx,
         context_name: &str,
         transition: &str,
-    ) -> ExecResult<Option<Value>> {
-        let Some(info) = self.suites.get(context_name) else {
-            return Ok(None);
+        call_args: &CallArgs,
+    ) -> ExecResult<Value> {
+        let Some(info) = self
+            .suites
+            .get(context_name)
+            .filter(|info| info.decl.kw == SuiteKind::Context)
+        else {
+            return Err(Flow::Error(RtError::new(
+                "NameError",
+                format!("`use context {context_name}.{transition}(...)`: no context `{context_name}` is declared"),
+            )));
         };
-        if info.decl.kw != SuiteKind::Context {
-            return Ok(None);
-        }
         let decl = info.decl.clone();
         let module = info.module.clone();
         let mut fields = BTreeMap::new();
         fields.insert("name".to_string(), Value::str(context_name));
-        fields.insert("state".to_string(), Value::str("idle"));
+        // The first declared `state` is the initial state (`idle` when the
+        // context declares none).
+        let initial = decl
+            .body
+            .iter()
+            .find_map(|stmt| match &stmt.kind {
+                StmtKind::Directive {
+                    name: Directive::State,
+                    args,
+                    ..
+                } => {
+                    let mut first = args.first()?;
+                    while let ExprKind::Binary { left, .. } = &first.kind {
+                        first = left;
+                    }
+                    match &first.kind {
+                        ExprKind::Name(state) => Some(state.clone()),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| "idle".to_string());
+        // Validate the source gate before slot initialization, replacements,
+        // contracts, or any other context work can produce effects.
+        let target = decl.body.iter().find(|stmt| match &stmt.kind {
+            StmtKind::Directive { name: Directive::Transition, args, kwargs, .. } => {
+                let Some((_, on)) = kwargs.iter().find(|(key, _)| key == "on") else { return false };
+                let event = match &on.kind { ExprKind::Call { func, .. } => &func.kind, _ => &on.kind };
+                matches!(event, ExprKind::Name(name) if name == transition)
+                    && matches!(args.first().map(|e| &e.kind), Some(ExprKind::Name(state)) if state == &initial)
+            }
+            _ => false,
+        });
+        let Some(target) = target else {
+            return self.err_at(
+                caller,
+                Span::dummy(),
+                "ProtocolViolation",
+                &format!("context transition `{transition}` cannot run from state `{initial}`"),
+            );
+        };
+        fields.insert("state".to_string(), Value::str(initial));
         let self_val = Value::Struct(Rc::new(StructVal {
             ty: context_name.to_string(),
             fields: std::cell::RefCell::new(fields),
@@ -4199,12 +5201,10 @@ impl Interp {
                 name, args, kwargs, ..
             } = &stmt.kind
             {
-                if name == &Directive::Slot {
-                    let slot_name = args
-                        .first()
-                        .map(|a| self.span_text(&mctx.module, a.span))
-                        .unwrap_or_else(|| "base".into());
-                    if let Some((_, expr)) = kwargs.first() {
+                // `slot <name> = <expr>` parses as the one keyword pair
+                // `(name, expr)`; the shape is enforced by `crate::clauses`.
+                if name == &Directive::Slot && args.is_empty() {
+                    if let Some((slot_name, expr)) = kwargs.first() {
                         let v = self.eval(&mctx, expr)?;
                         if let Value::Struct(s) = &self_val {
                             s.fields.borrow_mut().insert(format!("slot_{slot_name}"), v);
@@ -4213,8 +5213,8 @@ impl Interp {
                 }
             }
         }
-        // Find + run the transition matching the `on` name.
-        for stmt in &decl.body {
+        // Execute exactly the source-and-event declaration selected above.
+        for stmt in std::iter::once(target) {
             if let StmtKind::Directive {
                 name,
                 kwargs,
@@ -4225,11 +5225,16 @@ impl Interp {
                 if name != &Directive::Transition {
                     continue;
                 }
+                // `on <event>` or `on <event>(params)`: match the event name.
                 let on = kwargs
                     .iter()
                     .find(|(k, _)| k == "on")
-                    .map(|(_, e)| self.span_text(&module, e.span));
-                if on.as_deref() != Some(transition) {
+                    .map(|(_, e)| match &e.kind {
+                        ExprKind::Call { func, .. } => func.as_ref(),
+                        _ => e,
+                    });
+                if !matches!(on.map(|e| &e.kind), Some(ExprKind::Name(event)) if event == transition)
+                {
                     continue;
                 }
                 let to = kwargs
@@ -4238,20 +5243,31 @@ impl Interp {
                     .map(|(_, e)| self.span_text(&module, e.span))
                     .unwrap_or_default();
                 let scope = Ctx {
-                    module: caller.module.clone(),
-                    env: caller.env.child(),
+                    module: module.clone(),
+                    env: self.menv(&module).child(),
                 };
                 scope.env.declare("self", self_val.clone());
+                let params = body
+                    .iter()
+                    .find_map(|statement| match &statement.kind {
+                        StmtKind::Def(head) if head.name == "__head" => {
+                            Some(head.params.as_slice())
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or(&[]);
+                let values = self.eval_seq(caller, &call_args.args)?;
+                let mut keywords = Vec::with_capacity(call_args.kwargs.len());
+                for (name, expr) in &call_args.kwargs {
+                    keywords.push((name.clone(), self.eval(caller, expr)?));
+                }
+                self.bind_params(&scope, params, values, keywords, transition)?;
                 for tstmt in body {
                     match &tstmt.kind {
-                        StmtKind::Directive {
-                            name, args, kwargs, ..
-                        } if name == &Directive::Replace => {
-                            let slot_name = args
-                                .get(1)
-                                .map(|a| self.span_text(&scope.module, a.span))
-                                .unwrap_or_else(|| "task".into());
-                            if let Some((_, expr)) = kwargs.first() {
+                        // `replace slot <name> = <expr>`: the `slot` word, then
+                        // the `(name, expr)` keyword pair.
+                        StmtKind::Directive { name, kwargs, .. } if name == &Directive::Replace => {
+                            if let Some((slot_name, expr)) = kwargs.first() {
                                 let v = self.eval(&scope, expr)?;
                                 if let Value::Struct(s) = &self_val {
                                     self.ensure_acyclic_mutation(
@@ -4296,10 +5312,13 @@ impl Interp {
                         ("to", to),
                     ],
                 );
-                return Ok(Some(self_val));
+                return Ok(self_val);
             }
         }
-        Ok(None)
+        Err(Flow::Error(RtError::new(
+            "NameError",
+            format!("context `{context_name}` has no transition `on {transition}(...)`"),
+        )))
     }
 
     // ------------------------------------------------------------------
@@ -4465,7 +5484,9 @@ impl Interp {
             let StmtKind::Directive { name, args, .. } = &statement.kind else {
                 continue;
             };
-            if name != &Directive::Args {
+            // `args A` and `config C` are instantiated (loaded and validated)
+            // when the container is entered, so a bad source fails up front.
+            if !matches!(name, Directive::Args | Directive::Config) {
                 continue;
             }
             let Some(Expr {
@@ -4475,7 +5496,7 @@ impl Interp {
             else {
                 return Err(Flow::Error(RtError::new(
                     "ArgParseError",
-                    format!("container {container_name} has an invalid args declaration"),
+                    format!("container {container_name} has an invalid `{name}` declaration"),
                 )));
             };
             self.suite_instance(args_name)?;
@@ -4929,7 +5950,9 @@ fn annotation_type_name(ty: &Type) -> String {
 }
 
 fn annotation_arg_error(param: &str, function: &str, ty: &Type, reason: String) -> String {
-    if is_exact_rational_annotation(ty) {
+    if let Some(dimension) = reason.strip_prefix(crate::interop::DIMENSION_REASON) {
+        format!("argument '{param}' for {function}() has the wrong dimension: {dimension}")
+    } else if is_exact_rational_annotation(ty) {
         format!("argument '{param}' for {function}() requires rational: {reason}")
     } else {
         format!("argument '{param}' for {function}() has invalid type: {reason}")
@@ -4937,6 +5960,9 @@ fn annotation_arg_error(param: &str, function: &str, ty: &Type, reason: String) 
 }
 
 fn annotation_return_error(callee: &str, ty: &Type, reason: String) -> String {
+    if let Some(dimension) = reason.strip_prefix(crate::interop::DIMENSION_REASON) {
+        return format!("{callee} returned the wrong dimension: {dimension}");
+    }
     format!(
         "{callee} declared return type {}: {reason}",
         annotation_type_name(ty)
@@ -4960,10 +5986,7 @@ fn propagated_err_out_of_band(value: &Value, ty: &Type, callee: &str) -> Option<
     }
     Some(match en.payload.first() {
         // A typed error value travels verbatim: kind, message, evidence and origin are already right.
-        Some(payload @ Value::Error(_)) => RtError {
-            value: payload.clone(),
-            trace: Vec::new(),
-        },
+        Some(payload @ Value::Error(_)) => RtError::from_value(payload.clone()),
         // Any other payload is still a genuine failure; name it and keep the payload as evidence.
         other => {
             let payload = other.cloned().unwrap_or(Value::None);
@@ -5266,6 +6289,13 @@ fn wildcard_deny_reason(policy: &PolicyVal) -> Option<String> {
 /// Canonical effect paths the callee demands. An omitted row yields nothing to
 /// enforce here, exactly as before — but it is `Unknown`, not proven purity;
 /// the actual operations stay gated per operation (see `crate::effect_demand`).
+/// One field of a declared `event` payload schema (§5.19).
+struct EventField {
+    name: String,
+    default: Option<Expr>,
+    where_: Option<Expr>,
+}
+
 fn effect_row_paths(def: &FnDef) -> Vec<String> {
     crate::effect_demand::required_effects(&crate::effect_demand::Callee::definition(def))
         .enforceable()
@@ -5481,4 +6511,10 @@ fn capitalize_word(w: &str) -> String {
         Some(f) => f.to_uppercase().collect::<String>() + &c.as_str().to_lowercase(),
         None => String::new(),
     }
+}
+
+/// Built-in `Option`/`Result` values answer `unwrap()` (§5.20); `None` is
+/// matched separately as `Value::None` by the callers.
+fn unwrappable(value: &Value) -> bool {
+    matches!(value, Value::Enum(e) if e.enum_name == "Option" || e.enum_name == "Result")
 }

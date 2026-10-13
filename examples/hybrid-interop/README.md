@@ -25,6 +25,11 @@ SEMA_STRICT=1 sema run examples/hybrid-interop   # strict: fails if any bridge i
 The C source is compiled to a cached shared library under `.sema/native/` and
 dlopen'd; the Python and TypeScript sources run in persistent worker processes.
 
+The embedding inputs use `embed(text)` and the project's configured embedding
+provider (or its deterministic reference engine). `embed` accepts no per-call
+`judge` or model-selection keyword; named judges remain explicit on the
+`semantics(..., judge=...)` checks where that option is actually applied.
+
 This example also demonstrates `sem` at several levels:
 
 - field-level meaning and deterministic refinements;

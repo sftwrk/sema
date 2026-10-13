@@ -4,7 +4,7 @@
 //! into the runtime scope.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use num_rational::BigRational;
@@ -20,6 +20,26 @@ use crate::domains::DomainVal;
 use crate::errors::{ExecResult, Flow, RtError};
 use crate::interp::{Ctx, Interp};
 use crate::value::*;
+
+pub(crate) type ModuleTables = BTreeMap<String, Rc<std::cell::OnceCell<Rc<FuncTable>>>>;
+
+/// The first quantity in a value (directly or inside a list/tuple).
+fn nested_quantity(value: &Value) -> Option<crate::domains::QuantityVal> {
+    match value {
+        Value::List(items) => items.borrow().iter().find_map(nested_quantity),
+        Value::Tuple(items) => items.iter().find_map(nested_quantity),
+        other => crate::domains::as_quantity_val(other).cloned(),
+    }
+}
+
+fn quantity_boundary_message(site: &str, quantity: crate::domains::QuantityVal) -> String {
+    let unit = quantity.unit_text();
+    format!(
+        "{site} is the quantity {} ({}); equations compute on plain numbers — pass its magnitude in a chosen unit, e.g. `x.value_in(\"{unit}\")`, and rebuild a quantity from the result with `Quantity(y, \"{unit}\")`",
+        sema_core::units::display(quantity.value_si(), quantity.dimensions(), quantity.unit.as_deref()),
+        sema_core::units::describe_dims(quantity.dimensions()),
+    )
+}
 
 /// Runtime value -> math value (numeric shapes only; anything else is None).
 pub fn to_math(v: &Value) -> Option<MathValue> {
@@ -50,7 +70,6 @@ pub fn to_math(v: &Value) -> Option<MathValue> {
             Some(MathValue::Truth(sema_math::MathTruth::True))
         }
         Value::Sim(s) => Some(MathValue::Num(*s)),
-        Value::Duration(d) => Some(MathValue::Num(*d)),
         Value::List(items) => {
             let mut out = Vec::new();
             for it in items.borrow().iter() {
@@ -252,7 +271,12 @@ pub fn from_math(v: MathValue) -> Result<Value, String> {
             }
             _ => Value::str(value.render()),
         },
-        MathValue::Func(_) => Value::None,
+        // A top-level equation value (a declared equation, or a derived one
+        // from `diff(eq, "x")`) crosses as a callable equation.
+        MathValue::Func(f) => match &f.body {
+            sema_math::FuncBody::Block(def) => Value::Equation(def.clone()),
+            _ => Value::None,
+        },
     })
 }
 
@@ -397,12 +421,31 @@ fn math_error_flow(error: MathError, location: Option<String>) -> Flow {
             format!("maximum asymmetry {max_asymmetry:e}"),
         ),
         MathError::NonFinite { what } => ("NonFinite", what),
+        MathError::KernelError { msg } => ("KernelError", msg),
         other => ("MathError", other.to_string()),
     };
     if let Some(location) = location {
         message.push_str(&format!(" [{location}]"));
     }
     Flow::Error(RtError::new(kind, message))
+}
+
+/// Per-interpreter cache of native kernels for equations called from Sema:
+/// `EquationDef` address → (equation generation, the def kept alive so the
+/// address stays unique, the kernel or `None` when outside the fragment).
+pub(crate) type EquationKernels =
+    HashMap<usize, (u64, Rc<EquationDef>, Option<sema_kernel::Kernel>)>;
+
+/// A kernel error as a runtime error, located at the offending construct.
+pub(crate) fn kernel_error_flow(
+    error: &sema_kernel::KernelError,
+    location: Option<String>,
+) -> Flow {
+    let mut message = error.to_string();
+    if let Some(location) = location {
+        message.push_str(&format!(" [{location}]"));
+    }
+    Flow::Error(RtError::new("KernelError", message))
 }
 
 pub(crate) fn from_math_result(result: Result<MathValue, MathError>) -> ExecResult<Value> {
@@ -426,28 +469,325 @@ impl Interp {
     /// unobservable. Live patching cannot invalidate it either —
     /// `install_patch_source` installs only defs, structs, enums and impls, and
     /// ignores `DeclKind::Equation`.
-    pub(crate) fn math_ctx(&self) -> EvalCtx {
+    pub(crate) fn math_ctx_for(&self, module: &str) -> EvalCtx {
         let mut cached = self.math_funcs.borrow_mut();
-        if let Some((generation, table)) = cached.as_ref() {
+        if !cached
+            .as_ref()
+            .is_some_and(|(generation, _)| *generation == self.equations_generation)
+        {
+            let slots: ModuleTables = self
+                .equation_scopes
+                .keys()
+                .map(|module| (module.clone(), Rc::new(std::cell::OnceCell::new())))
+                .collect();
+            let functions: BTreeMap<(String, String), Rc<sema_math::FuncVal>> = self
+                .equations
+                .iter()
+                .filter_map(|def| {
+                    let home = self.equation_homes.get(&(Rc::as_ptr(def) as usize))?;
+                    let slot = slots.get(home)?;
+                    Some((
+                        (home.clone(), def.name.clone()),
+                        sema_math::scoped_func_val(def, slot),
+                    ))
+                })
+                .collect();
+            for (module, aliases) in &self.equation_scopes {
+                let table: FuncTable = aliases
+                    .iter()
+                    .filter_map(|(alias, identity)| {
+                        functions
+                            .get(identity)
+                            .map(|function| (alias.clone(), function.clone()))
+                    })
+                    .collect();
+                slots[module]
+                    .set(Rc::new(table))
+                    .ok()
+                    .expect("fresh module equation table");
+            }
+            *cached = Some((self.equations_generation, slots));
+        }
+        let table = cached
+            .as_ref()
+            .and_then(|(_, tables)| tables.get(module))
+            .and_then(|slot| slot.get())
+            .cloned()
+            .unwrap_or_else(|| Rc::new(FuncTable::new()));
+        let mut ctx = EvalCtx::with_funcs(table);
+        ctx.set_kernel_provider(Rc::new(sema_kernel::NativeKernels));
+        ctx
+    }
+
+    pub(crate) fn math_ctx_for_equation(&self, def: &Rc<EquationDef>) -> EvalCtx {
+        let home = self
+            .equation_homes
+            .get(&(Rc::as_ptr(def) as usize))
+            .map(String::as_str)
+            .unwrap_or("");
+        self.math_ctx_for(home)
+    }
+
+    /// The native kernel for `def`, compiled on first use and cached per
+    /// equation generation. `Ok(None)`: outside the kernel fragment (the
+    /// interpreter is the semantics). `Err`: a backend failure, never
+    /// swallowed into the interpreter.
+    pub(crate) fn equation_kernel(
+        &self,
+        def: &Rc<EquationDef>,
+        mctx: &EvalCtx,
+    ) -> Result<Option<sema_kernel::Kernel>, sema_kernel::KernelError> {
+        let key = Rc::as_ptr(def) as usize;
+        if let Some((generation, _, kernel)) = self.equation_kernels.borrow().get(&key) {
             if *generation == self.equations_generation {
-                return EvalCtx::with_funcs(Rc::clone(table));
+                return Ok(kernel.clone());
             }
         }
-        let table: Rc<FuncTable> = Rc::new(
-            self.equations
-                .iter()
-                .map(|eq| (eq.name.clone(), func_val(eq)))
-                .collect(),
+        if !sema_math::native::is_f64_lane(&def.params) {
+            self.equation_kernels
+                .borrow_mut()
+                .insert(key, (self.equations_generation, def.clone(), None));
+            return Ok(None);
+        }
+        let kernel = match sema_kernel::Kernel::compile_def(def, &|name| mctx.resolve(name)) {
+            Ok(kernel) => Some(kernel),
+            Err(error) if error.is_fragment() => None,
+            Err(error) => return Err(error),
+        };
+        self.equation_kernels.borrow_mut().insert(
+            key,
+            (self.equations_generation, def.clone(), kernel.clone()),
         );
-        *cached = Some((self.equations_generation, Rc::clone(&table)));
-        EvalCtx::with_funcs(table)
+        Ok(kernel)
     }
 
     /// The only way to add an equation: keeps `equations_generation` in step so
     /// the `math_ctx` cache rebuilds on next use.
-    pub(crate) fn push_equation(&mut self, def: Rc<EquationDef>) {
+    pub(crate) fn push_equation(&mut self, module: &str, def: Rc<EquationDef>) {
+        self.equation_homes
+            .insert(Rc::as_ptr(&def) as usize, module.to_string());
+        self.equation_scopes
+            .entry(module.to_string())
+            .or_default()
+            .insert(def.name.clone(), (module.to_string(), def.name.clone()));
         self.equations.push(def);
         self.equations_generation += 1;
+    }
+
+    /// `math.kernel(eq)` (§5.28 "Native kernels"): compile `eq` now and
+    /// return it. An equation outside the kernel fragment is a `KernelError`
+    /// naming the construct — the same finding `sema check` reports
+    /// statically for a kernel-requiring API (`crate::kernel_check`).
+    pub(crate) fn math_kernel(
+        &mut self,
+        ctx: &Ctx,
+        args: &[Value],
+        kwargs: usize,
+        span: sema_core::span::Span,
+    ) -> ExecResult<Value> {
+        if kwargs != 0 {
+            return self.err_at(
+                ctx,
+                span,
+                "TypeError",
+                "math.kernel does not accept keyword arguments",
+            );
+        }
+        let def = match args {
+            [Value::Equation(def)] => def.clone(),
+            [other] => {
+                return self.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!("math.kernel expects an equation, got {}", other.type_name()),
+                )
+            }
+            _ => {
+                return self.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    &format!(
+                        "math.kernel expects exactly one equation, got {} arguments",
+                        args.len()
+                    ),
+                )
+            }
+        };
+        let mctx = self.math_ctx_for_equation(&def);
+        match self.equation_kernel(&def, &mctx) {
+            Ok(Some(_)) => Ok(Value::Equation(def)),
+            Ok(None) => {
+                let error = sema_kernel::check(&def, &|name| mctx.resolve(name))
+                    .err()
+                    .unwrap_or_else(|| sema_kernel::KernelError::NotEquation {
+                        detail: format!("`{}` is outside the kernel fragment", def.name),
+                    });
+                self.err_at(ctx, span, "KernelError", &error.to_string())
+            }
+            Err(error) => self.err_at(ctx, span, "KernelError", &error.to_string()),
+        }
+    }
+
+    /// Explicit f32 Metal batches. This never changes `math.kernel`'s f64 ABI.
+    pub(crate) fn math_kernel_batch_f32(
+        &mut self,
+        ctx: &Ctx,
+        args: &[Value],
+        kwargs: usize,
+        span: sema_core::span::Span,
+    ) -> ExecResult<Value> {
+        if kwargs != 0 {
+            return self.err_at(
+                ctx,
+                span,
+                "TypeError",
+                "math.kernel_batch_f32 rejects keyword arguments",
+            );
+        }
+        let (def, rows) = match args {
+            [Value::Equation(def), Value::List(rows)] => (def, rows.borrow()),
+            _ => {
+                return self.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    "math.kernel_batch_f32 expects an equation and a list of scalar-input rows",
+                )
+            }
+        };
+        if rows.is_empty() || rows.len() > sema_kernel::metal_f32::MAX_BATCH_ROWS {
+            return self.err_at(
+                ctx,
+                span,
+                "ShapeError",
+                "Metal batch row count is outside its declared bound",
+            );
+        }
+        let mctx = self.math_ctx_for_equation(def);
+        let program = match sema_kernel::metal_f32::lower(def, &|name| mctx.resolve(name)) {
+            Ok(program) => program,
+            Err(error) => return self.err_at(ctx, span, "KernelError", &error.to_string()),
+        };
+        if !program.min_vector_lens.is_empty() || program.scalar_count == 0 {
+            return self.err_at(
+                ctx,
+                span,
+                "KernelError",
+                "Metal f32 batch inputs must be scalar equation parameters",
+            );
+        }
+        let lane_count = program
+            .scalar_count
+            .checked_add(program.outputs.len())
+            .and_then(|columns| columns.checked_mul(rows.len()));
+        if !lane_count
+            .and_then(|n| n.checked_mul(4))
+            .is_some_and(|bytes| bytes <= sema_kernel::metal_f32::MAX_BATCH_BYTES)
+        {
+            return self.err_at(
+                ctx,
+                span,
+                "ResourceLimit",
+                "Metal f32 batch exceeds its bounded input/output storage",
+            );
+        }
+        let mut input = Vec::with_capacity(rows.len() * program.scalar_count);
+        for row in rows.iter() {
+            let Value::List(columns) = row else {
+                return self.err_at(
+                    ctx,
+                    span,
+                    "TypeError",
+                    "each Metal input row must be a list of finite numeric scalars",
+                );
+            };
+            let columns = columns.borrow();
+            if columns.len() != program.scalar_count {
+                return self.err_at(
+                    ctx,
+                    span,
+                    "ShapeError",
+                    "Metal input row width does not match equation parameters",
+                );
+            }
+            for value in columns.iter() {
+                let Some(number) = value.as_f64().filter(|_| value.is_numeric_scalar()) else {
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "TypeError",
+                        "Metal inputs must be dimensionless numeric scalars",
+                    );
+                };
+                let rounded = number as f32;
+                if !number.is_finite() || !rounded.is_finite() {
+                    return self.err_at(
+                        ctx,
+                        span,
+                        "DomainError",
+                        "Metal input is not finite and representable as f32",
+                    );
+                }
+                input.push(rounded);
+            }
+        }
+        let result = match sema_kernel::metal_f32::execute(&program, &input, rows.len()) {
+            Ok(result) => result,
+            Err(error) => return self.err_at(ctx, span, "KernelError", &error.to_string()),
+        };
+        let values = result
+            .values
+            .chunks_exact(result.columns)
+            .map(|row| {
+                Value::list(
+                    row.iter()
+                        .map(|value| Value::Float(f64::from(*value)))
+                        .collect(),
+                )
+            })
+            .collect();
+        Ok(Value::dict(BTreeMap::from([
+            ("values".into(), Value::list(values)),
+            ("backend".into(), Value::str("metal")),
+            ("precision".into(), Value::str("f32")),
+            ("device".into(), Value::str(result.device)),
+            (
+                "native_wall_seconds".into(),
+                Value::Float(result.wall_seconds),
+            ),
+            (
+                "gpu_seconds".into(),
+                result.gpu_seconds.map(Value::Float).unwrap_or(Value::None),
+            ),
+            (
+                "host_input_bytes".into(),
+                Value::Int(std::mem::size_of_val(input.as_slice()) as i64),
+            ),
+            (
+                "host_output_numeric_bytes".into(),
+                Value::Int(std::mem::size_of_val(result.values.as_slice()) as i64),
+            ),
+            (
+                "runtime_value_payload_bytes".into(),
+                Value::Int(
+                    ((result.values.len() + rows.len()) * std::mem::size_of::<Value>()) as i64,
+                ),
+            ),
+            (
+                "buffer_bytes".into(),
+                Value::Int(result.buffer_bytes as i64),
+            ),
+            (
+                "device_allocated_bytes".into(),
+                Value::Int(result.device_allocated_bytes as i64),
+            ),
+            (
+                "recommended_working_set_bytes".into(),
+                Value::Int(result.recommended_working_set_bytes as i64),
+            ),
+        ])))
     }
 
     /// Call an `equation` as a function (Value::Equation call site).
@@ -477,6 +817,23 @@ impl Interp {
                 },
             )
             .collect::<ExecResult<Vec<_>>>()?;
+        // Equations compute on plain numbers (§5.55, D157): a quantity crosses
+        // the boundary only as an explicit magnitude, so the unit is visible.
+        for (index, value) in args.iter().enumerate() {
+            if let Some(quantity) = nested_quantity(value) {
+                let name = def
+                    .params
+                    .get(index)
+                    .map_or_else(|| format!("#{}", index + 1), |param| param.name.clone());
+                return Err(Flow::Error(RtError::new(
+                    "DimensionError",
+                    quantity_boundary_message(
+                        &format!("argument '{name}' for equation {}()", def.name),
+                        quantity,
+                    ),
+                )));
+            }
+        }
         let margs: Vec<MathValue> =
             args.iter()
                 .map(to_math)
@@ -487,10 +844,25 @@ impl Interp {
                         "equation arguments must be numeric (scalars, vectors, matrices)",
                     ))
                 })?;
-        let mut mctx = self.math_ctx();
+        let mut mctx = self.math_ctx_for_equation(def);
         self.journal
             .record("equation.call", &[("fn", def.name.clone())]);
-        match mctx.call(&def.name, margs) {
+        // A kernel-able f64-lane equation runs natively; the value is
+        // bit-identical to interpreting it (§5.28 "Native kernels"). Arguments
+        // the kernel cannot take go through the interpreter, which reports
+        // the identical error.
+        let kernel = self
+            .equation_kernel(def, &mctx)
+            .map_err(|error| kernel_error_flow(&error, Some(self.locate(&self.pkg, span))))?;
+        let native = kernel
+            .and_then(|kernel| sema_math::native::call_native(&func_val(def), &kernel, &margs));
+        let result = match native {
+            Some(result) => result,
+            // Called by definition (not by table name), so a derived
+            // equation from `diff(eq, "x")` is callable like a declared one.
+            None => mctx.call_def(def, margs),
+        };
+        match result {
             Ok(v) => {
                 let value = from_math(v)
                     .map_err(|error| Flow::Error(RtError::new("ResourceLimit", error)))?;
@@ -516,7 +888,7 @@ impl Interp {
     /// Execute an inline `equation:` block: seed referenced numeric runtime
     /// vars, run each item, and flow `:=` bindings back into the runtime scope.
     pub fn run_equation_block(&mut self, ctx: &Ctx, items: &[EqItem]) -> ExecResult<()> {
-        let mut mctx = self.math_ctx();
+        let mut mctx = self.math_ctx_for(&ctx.module);
         // Seed numeric runtime variables that the block references.
         let mut names = Vec::new();
         for it in items {
@@ -526,6 +898,12 @@ impl Interp {
         names.dedup();
         for n in &names {
             if let Some(v) = ctx.env.get(n) {
+                if let Some(quantity) = nested_quantity(&v) {
+                    return Err(Flow::Error(RtError::new(
+                        "DimensionError",
+                        quantity_boundary_message(&format!("`{n}` in an equation block"), quantity),
+                    )));
+                }
                 if let Some(mv) = to_math(&v) {
                     mctx.set_var(n, mv);
                 }

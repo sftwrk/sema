@@ -1,0 +1,13 @@
+[
+  {
+    "subject": {
+      "study_id": "SYNTH-STUDY-A",
+      "subject_id": "PSEUDO-001",
+      "site_id": "SITE-X"
+    },
+    "code": "ALT",
+    "value": "not_a_number",
+    "unit": "U/L",
+    "collected_epoch_s": 1
+  }
+]

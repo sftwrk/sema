@@ -9,6 +9,9 @@ import multimodal_bridge as bridge
 
 class MultimodalBridgeTest(unittest.TestCase):
     def setUp(self) -> None:
+        self.fixture_env = patch.dict(os.environ, {bridge._BACKEND_ENV: "fixture"})
+        self.fixture_env.start()
+        self.addCleanup(self.fixture_env.stop)
         self.image = Path(__file__).with_name("text.png")
 
     def test_fixture_exercises_every_operation(self) -> None:
@@ -47,6 +50,27 @@ class MultimodalBridgeTest(unittest.TestCase):
         with patch.dict(os.environ, {bridge._BACKEND_ENV: "typo"}):
             with self.assertRaisesRegex(ValueError, "must be fixture or real"):
                 bridge.profile()
+
+
+    def test_written_container_and_frames(self):
+        import struct
+        import wave
+        with tempfile.TemporaryDirectory() as directory:
+            audio = Path(directory, "spoken.wav")
+            bridge.speak(bridge._FIXTURE_TEXT, str(audio))
+            self.assertEqual(bridge.validate_audio(str(audio)), {"channels": 1, "sample_width": 2, "sample_rate": 16000, "frames": 4000})
+            with wave.open(str(audio), "rb") as reader:
+                self.assertEqual(reader.readframes(4000), struct.pack("<4000h", *([1200, -1200] * 2000)))
+            audio.write_bytes(b"invalid")
+            with self.assertRaises((wave.Error, EOFError)):
+                bridge.validate_audio(str(audio))
+
+    def test_bad_text_has_no_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory, "forbidden.wav")
+            with self.assertRaisesRegex(ValueError, "accepts only"):
+                bridge.speak("changed text", str(output))
+            self.assertFalse(output.exists())
 
 
 if __name__ == "__main__":

@@ -17,6 +17,8 @@ See also [Project Layout](/start/project-layout/) for where these files live.
 
 `sema add` handles PyPI and native Sema packages with one command:
 
+**Foreign/configuration example — not standalone Sema.** Shell command example, not standalone Sema; substitute project/run identifiers and satisfy the stated prerequisites before running.
+
 ```bash
 sema add numpy          # install a PyPI package into .sema/venv (via uv; pip fallback)
 sema list               # discovery
@@ -42,6 +44,8 @@ install commands remain a planned release channel.
 A native Sema package is a directory with a `sema-pkg.toml` (`[package] name = …`)
 plus `src/*.sema`. Install it from a local path or a git URL:
 
+**Foreign/configuration example — not standalone Sema.** Shell command example, not standalone Sema; substitute project/run identifiers and satisfy the stated prerequisites before running.
+
 ```bash
 sema add ./greetings                 # a local Sema package
 sema add git+https://example.com/greetings.git
@@ -56,6 +60,8 @@ overrides a package module of the same name**.
 
 The `std` package ships embedded in the compiler — its source lives in
 `crates/sema-runtime/assets/stdlib/sema/*.sema` — and is available to every project with no installation:
+
+**Named real-context fragment — not standalone.** Compose with the complete [`guides-packaging-stdlib-imports`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs.
 
 ```sema
 from std.belief import Belief
@@ -78,6 +84,8 @@ ops use a real local GGUF model when the `real-model` backend is linked and
 configured; without a backend they fail with a typed error unless
 `[engine] deterministic = true` opts into the hermetic deterministic engine.
 
+**Foreign/configuration example — not standalone Sema.** TOML configuration fragment, not executable Sema; merge into the named project configuration.
+
 ```toml
 [engine]
 seed = 12345
@@ -97,8 +105,10 @@ level = "audit"            # off | minimal | standard | audit
 retention_days = 186
 ```
 
-Missing file means all defaults; present keys override; an unspecified capability
-keeps its smart default. This is the single place to change model-specific traits,
+Missing file means defaults; present keys override. Unconfigured embeddings use
+the deterministic hash embedder (`model.embed` still applies). Generation and
+semantic judging need a real provider/model or explicit deterministic test mode;
+there is no implicit mock fallback. This is the single place to change model-specific traits,
 register custom models, and adjust compaction behaviour — flexible when you need
 it, invisible when you don't.
 
@@ -108,10 +118,12 @@ For real applications, configuration is *typed program data*, not a bag of strin
 Sema has `args` (a typed CLI), `config` (a validated config tree with ordered
 sources), and a lexical dependency container. `finops-ledger` wires all three:
 
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/finops-ledger/src/config.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/config.sema#L5-L26); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+
 ```sema
 args LedgerCli:
     config: str = option("--config", default="config/ledger.yaml")
-    tenant: str = option("--tenant")
+    tenant: str = option("--tenant", default="demo-tenant")
     dry_run: bool = flag("--dry-run")
     overrides: list[ConfigPatch] = option("--set")
 
@@ -119,11 +131,12 @@ config LedgerConfig:
     source yaml LedgerCli.config
     source env prefix "FINOPS_"
     source cli LedgerCli.overrides
-    tenant: str sem "Tenant id used for ledger reads and regulatory routing"
+    tenant: str = LedgerCli.tenant sem "Tenant bound to the persisted run"
     dry_run: bool = LedgerCli.dry_run
     paths:
         inbound_dir: str = "inbound/statements"
         ledger_snapshot: str = "state/ledger/current.json"
+        regulatory_out: str = "out/regulatory"
     models:
         anomaly_writer:
             temperature: f32 = 0.1 where 0.0 <= value <= 2.0
@@ -139,41 +152,42 @@ config LedgerConfig:
   a type, a `sem` descriptor, and validation (`where …`); a value that fails
   validation never enters the graph.
 
-The container binds components to a lifetime and injects them:
+The container binds components (the only lifetime is `singleton`) and injects them:
+
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/finops-ledger/src/config.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/config.sema#L44-L59); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
 
 ```sema
-component LedgerRuntime:
-    sem "Scoped dependency object for one reconciliation invocation"
-    lifetime scoped(run)
+pub component LedgerRuntime:
+    lifetime singleton
     inject:
         cfg: LedgerConfig
-        writer: ModelClient named "anomaly_writer"
-    def statement_files() -> list[str] !{fs.read}:
-        return []
+        writer: Model named "anomaly_writer"
+    def statement_files(self) -> list[str] !{fs.read}:
+        return discover_statement_files(self.cfg.paths.inbound_dir)
 
-provide configured_anomaly_writer(cfg: LedgerConfig) -> ModelClient lifetime singleton:
-    sem "Attach validated sampling config to the pinned anomaly writer model"
+provide configured_anomaly_writer(cfg: LedgerConfig) -> Model lifetime singleton:
     return anomaly_writer.with(cfg.models.anomaly_writer)
 
-container LedgerApp:
+pub container LedgerApp:
     args LedgerCli
     config LedgerConfig
-    bind ModelClient named "anomaly_writer" = configured_anomaly_writer(LedgerConfig)
-    bind LedgerRuntime lifetime scoped(run)
-    expose main
+    bind Model named "anomaly_writer" = configured_anomaly_writer(LedgerConfig)
+    bind LedgerRuntime lifetime singleton
 ```
 
-The decorated entry point injects the runtime and uses it:
+The decorated entry point injects the runtime and uses its actual statement-file
+discovery. The named `finops-ledger` context includes `discover_statement_files`,
+`run_inputs`, ledger data and the configuration sources; these excerpts are not
+independent applications:
+
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/finops-ledger/src/main.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/main.sema#L27-L31); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
 
 ```sema
 @LedgerApp
 @LedgerOps
-def main() -> None !{fs.read, fs.write, ffi.call, model.invoke, model.embed, net.connect, code.patch, observe.record}:
+pub def main() -> LedgerRunRecord !{fs.read, fs.write, ffi.call}:
     runtime = inject LedgerRuntime
-    batches = runtime.statement_files()
-    for statement_path in batches:
-        summary = run_reconciliation_batch(statement_path, runtime.cfg.paths.ledger_snapshot)
-        log.info("reconciliation batch complete", lines=summary.statement_lines)
+    return run_inputs(runtime.statement_files(), runtime.cfg.paths.ledger_snapshot, runtime.cfg.tenant, runtime.cfg.dry_run)
 ```
 
 `container` is a lexical dependency graph, not a global service locator: every
@@ -198,11 +212,13 @@ precedence: (1) a user-registered Sema provider, (2) the native candle backend,
 `@provides("<cap>")` with the capability's signature — so you can wrap *anything*
 without reimplementing a model in Rust:
 
-```sema
+**Non-runnable sketch.** Adapter sketch, not runnable: supply the actual sentence_transformers_helper module and its admitted Python environment; also import/configure http, endpoints, and the tesseract adapter. Python calls require ffi.call; installing an adapter does not grant authority.
+
+```text
 import python
 
 @provides("embed")                                  # override the embedder
-def my_embed(text: str) -> list[f64] !{proc.run}:
+def my_embed(text: str) -> list[f64] !{ffi.call}:
     return python.call("sentence_transformers_helper", "encode", [text])
 
 @provides("generate")                               # override text generation
@@ -231,6 +247,8 @@ default backend (journaled + stderr) — never a silent break.
 ## Run and verify
 
 From the `sema/` directory:
+
+**Foreign/configuration example — not standalone Sema.** Shell command example, not standalone Sema; substitute project/run identifiers and satisfy the stated prerequisites before running.
 
 ```bash
 sema add ./greetings          # install a native package

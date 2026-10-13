@@ -470,7 +470,6 @@ def has_failed_command(trace: Trajectory):
 
 
 circuit project_episode(trace: Trajectory, exact: Trajectory, branches: any, reduced: any) -> None !{observe.record}:
-    budget agents=1, spawn_depth=0, model_calls=1, tokens=1
     project_trajectory(trace)
     project_replay(trace, exact)
     project_world(branches)

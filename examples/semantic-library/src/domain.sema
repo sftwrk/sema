@@ -17,7 +17,7 @@ pub struct Citation:
 
 pub struct Claim:
     sem "Atomic knowledge claim extracted from a document"
-    id: str sem "Stable claim identifier"
+    id: str sem "Stable source-local claim identifier"
     text: str sem "Single claim stated as plainly as possible"
     citation: Citation sem "Evidence source for the claim"
     status: ClaimStatus sem "Claim lifecycle in the library"
@@ -25,7 +25,7 @@ pub struct Claim:
     invariant len(text) > 0
 
 pub struct Paper:
-    sem "A bounded scholarly or technical paper"
+    sem "A complete scholarly or technical paper; storage is not model-budget bounded"
     title: str sem "Paper title"
     abstract: str sem "Paper abstract or executive summary"
     body: str sem "Full paper text"
@@ -54,22 +54,75 @@ struct ReaderProfile:
     age: int sem "Reader age in whole years; accepts numerals or spelled-out English" where 0 <= value <= 130 coerce by parse_age
     audience: Audience sem "Reader expertise level"
 
-# A model-backed normalizer is a simulate def; a plain def with a contract-only
-# body would be the degenerate-body defect LANGUAGE.md §5.7 lints against.
+# Model-backed normalization is not publication evidence.
 pub simulate def parse_age(raw: str) -> int by library_editor:
     sem "Extract the age expressed by raw text as a whole number of years"
-    budget tokens=32, time="1s"
+    budget tokens=256, time=1s
     ensure 0 <= result <= 130
     check semantics("result is the human age expressed by raw", raw, result, judge=claim_judge, alpha=0.01)
 
+pub def claim_line(claim: Claim) -> str !{}:
+    return f"{claim.text} [{claim.citation.uri}#{claim.id}]"
+
+def status_text(status: ClaimStatus) -> str !{}:
+    match status:
+        case ClaimStatus.asserted:
+            return "asserted"
+        case ClaimStatus.supported:
+            return "supported"
+        case ClaimStatus.contradicted:
+            return "contradicted"
+        case ClaimStatus.removed:
+            return "removed"
+
+pub def claim_projection(claim: Claim) -> str !{}:
+    mut authors = ""
+    for author in claim.citation.authors:
+        authors = authors + author + "; "
+    return f"{claim.id}: {claim_line(claim)} | {status_text(claim.status)} | {claim.citation.title} | {authors}| {claim.citation.year}"
+
 pub def book_claim_text(book: Book) -> str !{}:
-    return book.title
+    mut text = ""
+    for chapter in book.chapters:
+        for claim in chapter.claims:
+            text = text + claim_projection(claim) + "\n"
+    return text
 
 pub def paper_claim_text(paper: Paper) -> str !{}:
-    return paper.title
+    mut text = ""
+    for claim in paper.claims:
+        text = text + claim_projection(claim) + "\n"
+    return text
 
+# Diagnostic embedding under an explicitly named judge; never a dedup gate.
 pub def claim_overlap(a: Book, b: Paper) -> Sim !{model.embed}:
     return book_claim_text(a) ~= paper_claim_text(b) with judge=document_embedder
 
 pub def compatible_audience(book: Book, paper: Paper) -> bool !{}:
     return book.audience == paper.audience or book.audience == Audience.technical
+
+pub def book_claims(book: Book) -> list[Claim] !{}:
+    mut claims: list[Claim] = []
+    for chapter in book.chapters:
+        for claim in chapter.claims:
+            claims.append(claim)
+    return claims
+
+pub def paper_owns(claim: Claim, paper: Paper) -> bool !{}:
+    for incoming in paper.claims:
+        if claim.id == incoming.id and claim.citation.uri == incoming.citation.uri:
+            return true
+    return false
+
+pub def claim_count(book: Book, claim: Claim) -> int !{}:
+    mut count = 0
+    for present in book_claims(book):
+        if present == claim:
+            count = count + 1
+    return count
+
+pub def has_paper(book: Book, paper: Paper) -> bool !{}:
+    for claim in paper.claims:
+        if claim_count(book, claim) == 0 or claim.citation not in book.bibliography:
+            return false
+    return true

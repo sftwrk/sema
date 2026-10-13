@@ -1,6 +1,6 @@
-# The checked-in release example uses the deterministic Python fixture bridge.
-# For the development-only HuggingFace adapters, set SEMA_SDK_MULTIMODAL_BACKEND=real
-# and SEMA_PYTHON to the interpreter prepared by scripts/build-sdk.sh.
+# Select SEMA_SDK_MULTIMODAL_BACKEND=fixture or real explicitly in release lanes.
+# Real mode requires the managed SDK interpreter and independently qualified assets.
+# Configure [python] bin or SEMA_PYTHON to the admitted interpreter.
 
 [engine]
 deterministic = true

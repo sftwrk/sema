@@ -17,7 +17,7 @@ bindings, mutability, and reference semantics work.
 | `f16` `f32` `f64` | IEEE floating point (`f64` is the default float). |
 | `bool` | `true` / `false`. |
 | `str` | Unicode text; implements the `Semantic` trait natively. |
-| `bytes` | Raw byte string. |
+| `bytes` | Immutable sequence of ints in `0..=255` (see [Bytes](#bytes)). |
 
 Static type checking happens at `sema check` time — before the program runs. It
 verifies call arity, struct construction (unknown field names), literal-argument
@@ -38,12 +38,18 @@ the default `int`/`float` is **checked**:
 - Conversions are explicit constructor calls; there is **no implicit widening**
   between the integer and float families.
 
+**Complete executable program — `language-types-1`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 def half(x: int) -> int !{}:
-    return x / 2        # DivisionByZero is impossible here; x / 0 would raise
+    return x // 2       # integer floor division; x // 0 would raise
 
-# Mixing int and float requires an explicit conversion — no silent promotion.
-ratio = f64(hits) / f64(total)
+def main() -> None !{}:
+    hits = 3
+    total = 4
+    ratio = f64(hits) / f64(total)
+    ensure half(7) == 3
+    ensure ratio == 0.75
 ```
 
 ### Width casts round through the real format
@@ -51,6 +57,8 @@ ratio = f64(hits) / f64(total)
 A sized type is **observable**, not cosmetic — casts round `x` through the actual
 IEEE / two's-complement representation, which is exactly the quantization behavior
 ML code needs, native:
+
+**Named real-context fragment — `language-types-2`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 q  = f16(0.1)          # != 0.1 — rounded through IEEE binary16
@@ -83,7 +91,9 @@ are ordinary sum types from the prelude:
 combinators, or `?`/`unwrap`, never with an identity test (`x == None` is not how
 you check absence — there is no null reference to compare against).
 
-```sema
+**Non-runnable sketch.** Database-bound Option shape, not a standalone demo: User decoding, database setup and UI actions are application dependencies.
+
+```text
 def find_user(id: int) -> Option[User] !{db.read}:
     rows = db.query("select * from users where id = ?", [id])
     return Some(User.from_row(rows[0])) if len(rows) > 0 else None
@@ -101,6 +111,8 @@ combinators — is on the [Error Handling](/language/error-handling/) page.
 
 `list[T]`, `dict[K, V]`, and `set[T]` are built in, **homogeneous** (one element
 type), and reference-semantic (see below). Literals and comprehensions are Pythonic:
+
+**Named real-context fragment — `language-types-4`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 xs   = [1, 2, 3]
@@ -132,6 +144,8 @@ plus the free builtins `enumerate`/`zip`/`map`/`filter`/`sorted`/`reversed`/
 
 `str` carries a method surface:
 
+**Non-runnable sketch.** Reference/output diagram, not executable source.
+
 ```
 upper  lower  strip  lstrip  rstrip
 split  join  replace
@@ -143,12 +157,50 @@ isdigit  isalpha  isalnum  isspace
 repeat  len
 ```
 
+**Named real-context fragment — `language-types-6`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 name = "  Ada Lovelace  ".strip()
 slug = name.lower().replace(" ", "-")
 if slug.startswith("ada") and slug.count("-") == 1:
     log.info("slug", value=slug)
 ```
+
+## Bytes
+
+`bytes` is an immutable sequence of integers in `0..=255` — file contents, binary
+frames, digests. It indexes, slices, iterates, and compares like the other
+sequences, in both the interpreter and the bytecode VM:
+
+**Named real-context fragment — `language-types-7`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
+```sema
+def header(path: str) -> list[int] !{fs.read}:
+    raw = fs.read_bytes(path)        # bytes
+    magic = raw[0:4]                 # a slice is bytes
+    last = raw[-1]                   # an index is an int; negative counts from the end
+    return list(magic) + [last]      # list(b) is list[int]
+
+packet = bytes([1, 2]) + "hi".encode("utf-8")
+text = packet[2:].decode()           # "hi"
+```
+
+- **Construct** with `bytes()`, `bytes(b)`, or `bytes([...])` / `bytes((...))` of ints;
+  an element outside `0..=255` is a `ValueError`, a non-int a `TypeError`, each naming
+  its index.
+- **Text needs an explicit encoding.** `bytes("hi")` is a `TypeError`; use
+  `s.encode("utf-8")` → `bytes` and `b.decode("utf-8")` → `str`. UTF-8 is the only
+  supported encoding; invalid UTF-8 on `decode` is a `ValueError` naming the offset.
+- **Sequence surface:** `len(b)`, `b[i]` → `int` (`IndexError` out of range),
+  `b[a:b:step]` → `bytes`, `for x in b` → `int`s, `list(b)` → `list[int]`, `x in b`
+  (an int byte or a `bytes` run), `==`/`!=`, `b1 + b2`; an empty `bytes` is falsy.
+  `decode` is the only method, and there is no item assignment.
+- **Files and hashing:** `fs.read_bytes(path)` returns `bytes`; `fs.write_bytes(path,
+  data)` takes `bytes` or a `list[int]` (never `str`); `crypto.sha256(b)` hashes it.
+- **JSON has no byte type:** `json.dumps(b)` is a `JsonError` — convert explicitly with
+  `list(b)` or `b.decode("utf-8")`.
+- **Printing:** up to 32 bytes render as `bytes([0, 1, 255])` (which evaluates back to
+  an equal value); longer values render as `bytes<N bytes>`.
 
 ## Bindings and mutability
 
@@ -157,8 +209,10 @@ whose aggregate contents may also be mutated in place. Assigning to a plain
 binding is a **compile error**. Every binding is **monomorphic** — one type for
 its lifetime; rebinding cannot change type.
 
+**Named real-context fragment — `language-types-8`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
-let base = 10          # immutable (the `let` keyword is optional for bindings)
+base = 10              # immutable — a plain `name = value` binds; there is no `let`
 count = 10             # also immutable — a plain binding is not rebindable
 mut total = 0          # rebindable
 for x in xs:
@@ -180,6 +234,8 @@ afterwards.
 Structs and collections are **reference-semantic**: assignment and argument
 passing bind another name to the *same* aggregate, and a mutation through any of
 those names is visible through all of them.
+
+**Named real-context fragment — `language-types-9`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 mut a = [1, 2, 3]
@@ -210,6 +266,8 @@ Mutation interacts with the rest of the language in three fixed ways:
 It sits below every binary operator and above `lambda`/`=>` in precedence, and
 its `else` branch chains right-associatively:
 
+**Named real-context fragment — `language-types-10`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 label = "hot" if score > 0.9 else ("warm" if score > 0.5 else "cold")
 ```
@@ -228,7 +286,8 @@ cannot smuggle effects its own row does not admit. See
 ## Prelude type commitments
 
 These types are language-adjacent and committed in the prelude, not user code:
-`Path`, `Duration` (written as quoted duration literals — `"2s"`, `"50ms"`),
+`Path`, `duration` (a time quantity written as a literal — `2s`, `50ms`; see
+[Quantities & Units](/language/quantities/)),
 `Instant`, `JsonValue`, `Tensor[T]`, `Atomic[T]`, `Mutex[T]`, `Task[T]`,
 `Stream[T]`/`Window[T]`, `DebugSnapshot`, and the structured logging surface
 (`log.*`, `print`, `alert`). Their full APIs live in the

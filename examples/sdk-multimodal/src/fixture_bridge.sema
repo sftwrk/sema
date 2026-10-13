@@ -1,0 +1,11 @@
+import python
+pub def profile() -> str !{proc.run, ffi.call}:
+    return python.call("multimodal_bridge", "profile", [])
+pub def exercise(out_path: str) -> dict[str, any] !{proc.run, fs.read, fs.write, ffi.call}:
+    description = python.call("multimodal_bridge", "caption", ["text.png"])
+    text = python.call("multimodal_bridge", "ocr", ["text.png"])
+    answer = python.call("multimodal_bridge", "vqa", ["text.png", "what color is the box?"])
+    python.call("multimodal_bridge", "speak", ["the quick brown fox jumps over the lazy dog", out_path])
+    transcript = python.call("multimodal_bridge", "transcribe", [out_path])
+    metadata = python.call("multimodal_bridge", "validate_audio", [out_path])
+    return {"results": [description, text, answer, transcript], "audio": metadata}

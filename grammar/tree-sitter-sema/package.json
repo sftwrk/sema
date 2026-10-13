@@ -18,7 +18,7 @@
   ],
   "scripts": {
     "generate": "tree-sitter generate",
-    "test": "tree-sitter generate && node scripts/parse-examples.js"
+    "test": "tree-sitter generate && tree-sitter test && node scripts/parse-examples.js"
   },
   "devDependencies": {
     "tree-sitter-cli": "^0.25.6"

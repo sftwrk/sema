@@ -197,7 +197,6 @@ def has_invalid_action(trace: Trajectory):
 
 
 circuit project_shell(solved: Trajectory, exact: Trajectory, branches: any, reduced: any) -> None !{observe.record}:
-    budget agents=1, spawn_depth=0, model_calls=1, tokens=1
     project_trajectory(solved)
     project_replay(solved, exact)
     project_world(branches)

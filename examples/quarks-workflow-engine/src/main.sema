@@ -22,6 +22,8 @@ upstream RunService. The deterministic mock model seam is the in-module
 
 assure silver
 
+model workflow_model = model("workflow-model")
+
 # -- frozen graph: a data projection of app/assets/graphs/research-default/graph.yaml --
 
 def phase_order():
@@ -345,7 +347,7 @@ def run_scenario(scenario: str, profile: str, loop_budget: int, seg1_budget: int
     return render_trace(scenario, checkpoints, completed, executions, invalidations, contexts, loop_budget, loop_iterations, rehydrations, settle, status)
 
 circuit run_suite() -> list[str] !{model.invoke}:
-    budget agents=192, spawn_depth=0, model_calls=192, tokens=65536
+    budget agent_calls=192, model_calls=192, tokens=65536
     mut lines = []
     lines.append(run_scenario("happy_path", "default", 0, 0))
     lines.append(run_scenario("redrive_after_invalidation", "default", 3, 0))

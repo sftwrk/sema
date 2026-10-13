@@ -154,6 +154,22 @@ impl Graph {
     /// [`UnknownReason::InferredRow`] is precisely "the callee's row is the one
     /// being inferred", so it becomes a graph edge when the callee resolves to a
     /// node and stays undetermined when it does not.
+    pub(crate) fn record_resolved(
+        &mut self,
+        node: usize,
+        callee: &str,
+        demand: &EffectDemand,
+        span: Span,
+        target: Option<usize>,
+    ) {
+        if let (Some(target), EffectDemand::Unknown(UnknownReason::InferredRow)) = (target, demand)
+        {
+            self.nodes[node].edges.insert(target);
+        } else {
+            self.record(node, callee, demand, span);
+        }
+    }
+
     pub(crate) fn record(&mut self, node: usize, callee: &str, demand: &EffectDemand, span: Span) {
         match demand {
             EffectDemand::None => {}

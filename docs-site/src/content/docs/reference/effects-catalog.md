@@ -21,13 +21,24 @@ of Sema. An omitted row is not a wildcard: it asks the compiler to *infer* the
 minimal row from the body, which is fail-closed (a function that touches nothing
 infers `!{}`). Authority is always conspicuous.
 
+**Complete executable program — `src/main.sema`; the real project input file is specified below.**
+
 ```sema
-def add(a: int, b: int) -> int !{}:       # provably pure — no model, no I/O
+def add(a: int, b: int) -> int !{}:
     return a + b
 
-def load_config(path: str) -> Config !{fs.read}:   # authority is stated
-    ...
+def load_config(path: str) -> str !{fs.read}:
+    return fs.read_text(path)
+
+def main() -> int !{fs.read}:
+    ensure load_config("config.txt").strip() == "local=true"
+    ensure add(2, 3) == 5
+    return add(2, 3)
 ```
+
+The project also contains `config.txt` with the text `local=true` and an empty
+`sema.toml`. `load_config` intentionally returns text; parsing a configuration
+format would be a separate operation.
 
 `!{*}` is the explicit all-effects top (⊤) — a loud, greppable escape hatch for
 spikes and REPL work, **not** the meaning of silence. `sema check` warns on it at
@@ -62,7 +73,7 @@ namespace (`fs.raed(...)`) is a `NameError` at the call site, never a silently
 journaled no-op. That surface is deliberately a **superset** of the operations
 that map to an effect today; recognized spellings with no current mapping are
 reserved vocabulary (calling an unimplemented one still fails loudly):
-`fs.read_bytes`/`read_csv`/`write_bytes`/`glob`/`walk`/`stat`/`size`/`touch`,
+`fs.glob`/`walk`/`stat`/`size`,
 `net.listen`/`resolve`/`ping`/`download`/`upload`/`send`/`receive` (as *ops* —
 the `net.listen` effect itself is minted by `http.serve`),
 `code.eval`/`format`/`lint`/`parse`/`run`/`compile`, and
@@ -86,8 +97,8 @@ dispatch, after validating the resource: `skills.load`/`dir` (scoped `fs.read`),
 
 | Effect path | Granting operations | Enforcement |
 |---|---|---|
-| `fs.read` | `fs.read`/`read_text`/`read_json`/`list`/`exists`/`is_dir`/`is_file`; `path.exists`; `io.read_file`/`read`/`lines`/`exists`; `csv.read_rows`; `json.parse`/`read`/`items`; `yaml.parse`/`read`; `file_sha256`; skill loads (`skills.load`/`skills.dir`) | Checked per operation, confined to the project root. Skill loads are **instance-scoped**: the declared `fs.read("path")` scope must admit the canonicalized skill path. Capability `sema.effect.fs.read`. |
-| `fs.write` | `fs.write`/`write_text`/`append`/`remove`/`delete`/`mkdir`/`copy`/`move`/`rename`; `io.write_file`/`write` | Checked per operation, confined to the project root. Capability `sema.effect.fs.write`. |
+| `fs.read` | `fs.read`/`read_text`/`read_bytes`/`read_json`/`read_csv`/`list`/`exists`/`is_dir`/`is_file`; `path.exists`; `io.read_file`/`read`/`lines`/`exists`; `csv.read_rows`; `json.parse`/`read`/`items`; `yaml.parse`/`read`; `file_sha256`; skill loads (`skills.load`/`skills.dir`) | Checked per operation, confined to the project root. Skill loads are **instance-scoped**: the declared `fs.read("path")` scope must admit the canonicalized skill path. Capability `sema.effect.fs.read`. |
+| `fs.write` | `fs.write`/`write_text`/`write_bytes`/`append`/`remove`/`delete`/`mkdir`/`touch`/`copy`/`move`/`rename`; `io.write_file`/`write` | Checked per operation, confined to the project root. Capability `sema.effect.fs.write`. |
 
 ## `net`
 
@@ -127,13 +138,14 @@ dispatch, after validating the resource: `skills.load`/`dir` (scoped `fs.read`),
 | `memory.read` | `memory.get`/`recall`/`query`/`has`/`keys`/`list`/`search` | Checked per operation. **Benign** (auto-granted). |
 | `memory.write` | `memory.set`/`put`/`store`/`retain`/`delete`/`remove`/`forget`/`clear` | Checked per operation. **Benign**. |
 | `config.read` | all `config.*` reads (`get`/`model`/`temperature`/`set`/`has`/`all`) | Checked per operation (the §3.6 `config.reload`/`config.watch` vocabulary canonicalizes here today). **Benign**. |
-| `clock.read` | `clock.wall_s`/`wall_now`/`wall_ms`/`mono_ms` (`clock.now` is the fixed deterministic epoch and needs no grant) | Checked per operation. **Benign**. |
+| `clock.read` | `clock.wall_s`/`wall_now`/`wall_ms`/`mono_ms` (`clock.now` is the fixed deterministic epoch and needs no grant) | Checked per operation; a run of consecutive reads with nothing else journaled in between is journaled once. **Benign**. |
+| `clock.sleep` | `clock.sleep(duration)` (a time Quantity, 0 s – 1 day) — wait without polling | Checked and journaled once per call. **Benign**. |
 
 ## `observe`, `event`, `ui`, `human`
 
 | Effect path | Granting operations | Enforcement |
 |---|---|---|
-| `observe.record` | every `observe.*` op; `log.*` at any level; `collector` channels and the `\|>` tap; `monitor` declarations | Check is **deferred-recorded** (journal-backed telemetry *is* the sink). **Benign**. `observe.export` is §3.6 vocabulary; observe ops canonicalize to `observe.record` today. |
+| `observe.record` | the free `print(...)` builtin; every `observe.*` op; `log.*` at any level; `collector` channels and the `\|>` tap; `monitor` declarations | Check is **deferred-recorded** (journal-backed telemetry *is* the sink). **Benign**. `observe.export` is §3.6 vocabulary; observe ops canonicalize to `observe.record` today. |
 | `event.emit` | `emit` statements and `event.*` ops | Checked per delivery, policy-checked and journaled. **Benign** (as is the reserved `event.subscribe`). |
 | `ui.render` | `ui.render`/`show`/`print`/`display`/`update`; `io.print`/`println`/`print_line` | Checked per operation. **Benign**. |
 | `ui.notify` | `ui.notify`/`alert`; `io.eprint`/`error` | Checked per operation. **Benign**. |
@@ -172,12 +184,22 @@ is a `NameError`), so mint one with the **wrapper-module pattern** — a connect
 module whose public defs carry the custom effect *plus* the real underlying
 effects. Callers transitively need BOTH labels, and a policy can deny either:
 
-```sema
-# payments.sema — the connector module is the only place the label is minted.
-def payments_read(account: str) -> list[dict] !{payments.read, db.read}:
-    return db.query("SELECT amount, account FROM payments WHERE account = ?", [account])
+Save the public connector as `src/payments.sema`:
 
-# main.sema
+**Project module — `src/payments.sema`, composed with the real caller below; not a standalone entry point.**
+
+```sema
+pub def payments_read(account: str) -> list[dict] !{payments.read, db.read}:
+    return db.query("SELECT amount, account FROM payments WHERE account = ?", [account])
+```
+
+Save its caller as `src/main.sema` in the same project (empty `sema.toml`).
+Use a disposable project: the program creates and clears its local `payments`
+table so repeated fixture runs start from the same data.
+
+**Complete project entry point — `src/main.sema`, requires the public connector above and a disposable local database.**
+
+```sema
 from payments import payments_read
 
 policy NoPaymentReads:
@@ -188,17 +210,19 @@ policy NoPaymentReads:
 def audit_exposure(account: str) -> int !{payments.read, db.read}:
     return len(payments_read(account))
 
-def main() -> None !{payments.read, db.read, db.write, observe.record, ui.render}:
+def main() -> str !{payments.read, db.read, db.write}:
     db.exec("CREATE TABLE IF NOT EXISTS payments (account TEXT, amount REAL)")
+    db.exec("DELETE FROM payments")
     db.insert("payments", {"account": "acct-1", "amount": 12.5})
-    log.info("payments visible", rows=audit_exposure("acct-1"))
+    ensure audit_exposure("acct-1") == 1
+    mut denied = false
     with policy(NoPaymentReads):
         expect n = audit_exposure("acct-1"):
-            log.info("policy failed to bite", rows=n)
+            ensure false
         except Denied as d:
-            # "policy NoPaymentReads denies effect payments.read in
-            #  audit_exposure(): forbidden capability"
-            log.info("denied as designed", why=d.message)
+            denied = true
+    ensure denied
+    return "custom capability denied"
 ```
 
 A caller whose row omits `payments.read` is rejected by `sema check` (`call to

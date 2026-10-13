@@ -13,6 +13,8 @@ wildcard imports.
 
 Two forms, both resolved at compile time:
 
+**Named real-context fragment — `language-modules-1`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 from finops.domain import LedgerEntry, Money        # bring specific names in
 import finops.policies as policies                  # bind a whole module (with alias)
@@ -29,6 +31,8 @@ A project splits across files under `src/`, each addressed as `<pkg>.<file>`. Th
 (types / embed / similarity / store / api / main) to demonstrate a non-monolithic
 layout:
 
+**Named real-context fragment — `language-modules-2`.** Real GraphRAG embed/similarity/types module source is included in the named finite fixture; this arithmetic embed function is distinct from the model.embed builtin. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 from graphrag.embed import embed, project
 from graphrag.similarity import cosine
@@ -42,7 +46,9 @@ Declarations are **module-private by default**. `pub` (a soft keyword) marks a
 declaration as part of the public surface — a struct, function, trait, or method
 other modules may import:
 
-```sema
+**Non-runnable sketch.** Visibility signature sketch only: ellipses denote omitted reconciliation algorithms, not executable Sema.
+
+```text
 pub struct ReconciliationDecision:
     entry_id: int
     matched: bool
@@ -64,6 +70,8 @@ attachment unit for `assure` grades, module-level policies, and monitor budgets.
 
 Re-export is **explicit** — there is no implicit passthrough:
 
+**Named real-context fragment — `language-modules-4`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+
 ```sema
 pub from finops.domain import Money        # re-export Money from this module
 ```
@@ -78,6 +86,8 @@ Sema draws a clean line between two orthogonal axes:
   — no import needed**.
 - **Standard-library modules** (`math`, `io`, `http`, and the `std.*` libraries)
   are *APIs you call*. They must be brought in with an **explicit `import`**.
+
+**Named real-context fragment — `language-modules-5`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 import math                  # numeric functions + constants
@@ -111,11 +121,14 @@ rationale doesn't apply and they are used pervasively, so they need no import.
 Module initialization is deterministic and effect-checked: top-level statements run
 once, in dependency order, under the module's policy attachment. A module whose
 initializer needs effects beyond `!{}` must declare them in the manifest
-(`[package] init_effects`), which `sema doctor` reports.
+(`[package] init_effects`). Use `sema check <project>` for static diagnostics;
+there is no `sema doctor` command.
 
 ## Grade precedence
 
 Assurance grades attach at three levels, with this precedence:
+
+**Non-runnable sketch.** Reference/output diagram, not executable source.
 
 ```
 manifest [assurance] default  <  module `assure` declaration  <  per-function @assure

@@ -1,8 +1,23 @@
-"""A failed experiment triggers a bounded dynamically admitted proof auditor."""
+"""Bounded scientific-agent orchestration under an explicit synthetic provider.
 
-from std.agents import AgentSpec, AgentEnvelope
+This finite deterministic consumer profile admits two concrete arithmetic
+claims and named observations. A mismatch triggers an envelope-admitted proof
+auditor and guarded revision; an agreeing observation takes the unchanged
+branch. Input-sensitive @provides("agent.execute") outputs are synthetic
+protocol fixtures, not ML inference, experiment validation or proof accuracy.
+The verifier checks exact admitted fixture provenance. Its false outcome is
+a hard failure, never rewritten into approval. Real model/scientific validity
+requires separate configured producers and evidence not supplied here.
+"""
+
+from std.agents import AgentSpec, AgentEnvelope, Budget
 
 assure silver
+
+model monitor_model = model("monitor-model")
+model writer_model = model("writer-model")
+model verifier_model = model("verifier-model")
+model proof_model = model("proof-model")
 
 struct ExperimentState:
     theorem: str
@@ -26,40 +41,172 @@ struct Verification:
 agent monitor(state: ExperimentState) -> ScientificIssue by monitor_model:
     sem "Detect theorem/experiment mismatch and request intervention only on failure"
     budget model_calls=1, tokens=512
-    ensure result.failed == true
 
 agent writer(finding: ProofFinding) -> Paper by writer_model:
     sem "Revise the paper from the proof finding and preserve the correction provenance"
     budget model_calls=2, tokens=1024
-    ensure len(result.body) >= 1
 
 agent verifier(paper: Paper) -> Verification by verifier_model:
     sem "Apply deterministic verification first; never overrule a failed hard gate"
     budget model_calls=1, tokens=512
-    ensure result.passed == true
+
+# Finite adapter admission is exercised by authored tests. These executable
+# gates are not impossible all-string signature properties over fixture names.
+def write_paper(finding: ProofFinding) -> Paper !{model.invoke}:
+    require finding.sound
+    draft = writer(finding)
+    ensure len(draft.body) >= 1
+    return draft
+
+def verify_paper(paper: Paper) -> Verification !{model.invoke}:
+    verification = verifier(paper)
+    # A statement-position bare boolean guard cannot synthesize approval.
+    ensure verification.passed
+    return verification
+
+
+def fixture_detail(theorem: str, observation: str) -> str !{}:
+    ensure result == "Synthetic mismatch: " + theorem + "; " + observation
+    return "Synthetic mismatch: " + theorem + "; " + observation
+
+
+def fixture_correction(detail: str) -> str !{}:
+    ensure result == "Synthetic correction: " + detail
+    return "Synthetic correction: " + detail
+
+
+@provides("agent.execute")
+def scientific_fixture(packet: dict[str, any]) -> any !{}:
+    """Finite declared adapter; unknown agents/inputs fail without fallback."""
+    name = packet["agent"]
+    inputs = packet["inputs"]
+    if name == "monitor":
+        state = inputs["state"]
+        ensure state.theorem in ["1 + 1 = 2", "2 + 2 = 4"]
+        if state.theorem == "1 + 1 = 2":
+            ensure state.observation in ["observed 2", "observed 3"]
+            failed = state.observation != "observed 2"
+            return ScientificIssue(failed=failed, detail=fixture_detail(state.theorem, state.observation) if failed else "Synthetic observation agrees: " + state.observation)
+        ensure state.observation in ["observed 4", "observed 5"]
+        second_failed = state.observation != "observed 4"
+        return ScientificIssue(failed=second_failed, detail=fixture_detail(state.theorem, state.observation) if second_failed else "Synthetic observation agrees: " + state.observation)
+    if name == "proof_auditor":
+        issue = inputs["input"]
+        ensure issue.failed
+        ensure issue.detail in [fixture_detail("1 + 1 = 2", "observed 3"), fixture_detail("2 + 2 = 4", "observed 5")]
+        return ProofFinding(correction=fixture_correction(issue.detail), sound=true)
+    if name == "writer":
+        finding = inputs["finding"]
+        ensure finding.sound
+        return Paper(title="Synthetic correction", body=finding.correction)
+    if name == "verifier":
+        paper = inputs["paper"]
+        passed = paper.title == "Synthetic correction" and paper.body in [fixture_correction(fixture_detail("1 + 1 = 2", "observed 3")), fixture_correction(fixture_detail("2 + 2 = 4", "observed 5"))]
+        return Verification(passed=passed)
+    ensure false
+    return None
+
 
 def proof_auditor(issue: ScientificIssue) !{}:
     return AgentSpec(name="proof_auditor", input_type="ScientificIssue", output_type="ProofFinding",
                      sem="Redo the derivation, isolate the failed premise, and return a sound correction",
-                     model="proof_model", tools=[], completion="contract", model_calls=2, tokens=1024)
+                     model="proof_model", tools=[], completion="contract", budget=Budget(model_calls=2, tokens=1024, agent_calls=0, spawn_depth=0))
 
 circuit publish(state: ExperimentState) -> Paper !{agent.spawn, model.invoke}:
-    budget agents=8, spawn_depth=2, model_calls=16, tokens=12000
+    budget agent_calls=8, spawn_depth=2, model_calls=16, tokens=12000
     issue = monitor(state)
     envelope = AgentEnvelope(input_type="ScientificIssue", output_type="ProofFinding",
-                             allowed_models=["proof_model"], tools=[], max_model_calls=2,
-                             max_tokens=1024, max_children=0, max_spawn_depth=0)
+                             allowed_models=["proof_model"], tools=[],
+                             budget=Budget(model_calls=2, tokens=1024, agent_calls=0, spawn_depth=0))
     if issue.failed:
         spec = proof_auditor(issue)
         specialist = Agent.build(spec, under=envelope)?
         finding = (spawn specialist(issue)).join()?
-        draft = writer(finding)
-        verification = verifier(draft)
+        ensure finding.sound
+        draft = write_paper(finding)
+        verification = verify_paper(draft)
         ensure verification.passed
         return draft
     return Paper(title="No correction required", body=state.observation)
 
-def main() !{agent.spawn, model.invoke}:
-    result = publish(ExperimentState(theorem="H", observation="counterexample"))
-    print(result.title)
-    return result
+
+test "monitor admits both actual outcomes":
+    failed = monitor(ExperimentState(theorem="1 + 1 = 2", observation="observed 3"))
+    healthy = monitor(ExperimentState(theorem="1 + 1 = 2", observation="observed 2"))
+    ensure failed.failed and not healthy.failed
+    ensure failed.detail == fixture_detail("1 + 1 = 2", "observed 3")
+    ensure healthy.detail == "Synthetic observation agrees: observed 2"
+
+
+test "publish branches preserve supplied correction and observation":
+    corrected = publish(ExperimentState(theorem="1 + 1 = 2", observation="observed 3"))
+    unchanged = publish(ExperimentState(theorem="1 + 1 = 2", observation="observed 2"))
+    second = publish(ExperimentState(theorem="2 + 2 = 4", observation="observed 5"))
+    second_healthy = publish(ExperimentState(theorem="2 + 2 = 4", observation="observed 4"))
+    ensure corrected.title == "Synthetic correction"
+    ensure corrected.body == fixture_correction(fixture_detail("1 + 1 = 2", "observed 3"))
+    ensure unchanged.title == "No correction required" and unchanged.body == "observed 2"
+    ensure second.body == fixture_correction(fixture_detail("2 + 2 = 4", "observed 5"))
+    ensure second.body != corrected.body
+    ensure second_healthy.title == "No correction required" and second_healthy.body == "observed 4"
+
+
+test "false verifier result cannot be repaired into publication approval":
+    invalid = Paper(title="Synthetic correction", body="unsupported correction")
+    raw = scientific_fixture({"agent": "verifier", "inputs": {"paper": invalid}})
+    ensure not raw.passed
+    mut rejected = false
+    expect ignored = verify_paper(invalid):
+        pass
+    except ContractViolation as error:
+        rejected = true
+    ensure rejected
+    ensure not raw.passed
+
+
+test "changed title fails the same hard verifier gate":
+    invalid = Paper(title="Unapproved", body=fixture_correction(fixture_detail("1 + 1 = 2", "observed 3")))
+    mut rejected = false
+    expect ignored = verify_paper(invalid):
+        pass
+    except ContractViolation as error:
+        rejected = true
+    ensure rejected
+
+
+test "fixture refuses an unsound finding rather than drafting":
+    mut rejected = false
+    expect ignored = write_paper(ProofFinding(correction="unsupported", sound=false)):
+        pass
+    except ContractViolation as error:
+        rejected = true
+    ensure rejected
+
+
+test "fixture refuses unknown agents and unsupported scientific inputs":
+    mut unknown_rejected = false
+    expect ignored = scientific_fixture({"agent": "unknown", "inputs": {}}):
+        pass
+    except ContractViolation as error:
+        unknown_rejected = true
+    ensure unknown_rejected
+    mut input_rejected = false
+    expect ignored = scientific_fixture({"agent": "monitor", "inputs": {"state": ExperimentState(theorem="Unproved universal claim", observation="observed 2")}}):
+        pass
+    except ContractViolation as error:
+        input_rejected = true
+    ensure input_rejected
+    mut observation_rejected = false
+    expect ignored = scientific_fixture({"agent": "monitor", "inputs": {"state": ExperimentState(theorem="1 + 1 = 2", observation="unmeasured")}}):
+        pass
+    except ContractViolation as error:
+        observation_rejected = true
+    ensure observation_rejected
+
+
+def main() -> dict !{agent.spawn, model.invoke, observe.record}:
+    corrected = publish(ExperimentState(theorem="1 + 1 = 2", observation="observed 3"))
+    unchanged = publish(ExperimentState(theorem="1 + 1 = 2", observation="observed 2"))
+    outcome = {"profile": "fixture", "corrected": corrected, "unchanged": unchanged}
+    print(json_encode(outcome))
+    return outcome

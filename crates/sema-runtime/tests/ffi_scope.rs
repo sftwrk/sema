@@ -388,7 +388,7 @@ fn python_operations_reject_ignored_arguments_before_the_effect_gate() {
         (
             "python-import-kwargs",
             "return python.import(\"builtins\", secret=1)",
-            "python.import does not accept keyword arguments",
+            "python.import does not accept keyword `secret`",
         ),
         (
             "python-call-args-type",
@@ -398,7 +398,7 @@ fn python_operations_reject_ignored_arguments_before_the_effect_gate() {
         (
             "python-free-arity",
             "return python.free()",
-            "python.free expects exactly 1 positional argument",
+            "python.free expects exactly one argument, got 0 positional arguments",
         ),
     ];
     for (name, body, expected) in cases {
@@ -426,7 +426,7 @@ fn python_calls_reject_duplicate_keywords_instead_of_overwriting() {
             format!("import python\n\ndef main() -> any !{{ffi.call(\"python\")}}:\n    {body}\n");
         let error = run(&format!("python-duplicate-kw-{index}"), &source, &[]).unwrap_err();
         assert!(
-            error.contains("JsonError") && error.contains("duplicate Python keyword argument"),
+            error.contains("parse error") && error.contains("duplicate keyword argument `value`"),
             "duplicate Python keyword was not rejected: {error}"
         );
     }

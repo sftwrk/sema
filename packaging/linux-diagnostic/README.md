@@ -12,7 +12,9 @@ weakens those markers.
 - A **native-architecture container diagnostic**: an ephemeral `ubuntu:22.04`
   container on a local Docker Engine daemon (Docker Desktop, `linux/arm64`,
   no CPU emulation for the native lane), with pinned rustup-installed
-  Rust **1.92.0** and deadsnakes CPython **3.12**.
+  Rust **1.98.0** and deadsnakes CPython **3.12**.
+  This is the current qualification target, not a relabeling of historical
+  Rust1.92.0 reports. The pinned Cranelift0.136.2 requires Rust≥1.96.
 - Proof that, on an Ubuntu 22.04 userland with the pinned toolchain, the
   locked Sema source: builds `sema-cli` + `sema-lsp` release binaries with
   zero warnings, passes focused runtime smoke tests, passes representative
@@ -46,7 +48,7 @@ weakens those markers.
 | File | Runs on | Purpose |
 | --- | --- | --- |
 | `run-linux-diagnostic.sh` | host | Driver: preflight, clean source copy, base-image digest pinning, bounded image builds, recorded networked `cargo fetch`, offline gate containers, report assembly/validation, cleanup |
-| `Dockerfile` | image build | ubuntu:22.04 (digest-pinned per run) + checksum-verified rustup-init 1.29.0 + Rust 1.92.0 + deadsnakes CPython 3.12 |
+| `Dockerfile` | image build | ubuntu:22.04 (digest-pinned per run) + checksum-verified rustup-init 1.29.0 + Rust 1.98.0 + deadsnakes CPython 3.12 |
 | `container_gates.py` | container | Ordered gate list; emits the report fragment + incremental `gates.jsonl`; self-enforces the time bound |
 | `lanes.py` | both | Single source of truth for lane constants, size ceilings, ledger format |
 | `assemble_report.py` | host | Wraps the fragment with daemon/source/driver identity into the final report |
@@ -103,7 +105,7 @@ All outputs land under `target/tmp/linux-diagnostic/` (gitignored):
 | --- | --- | --- |
 | `cargo_fetch_locked` | locked dependency graph resolvable; only recorded network use | `Cargo.lock` discipline |
 | `workspace_copy` | snapshot copies cleanly into the container workspace | — |
-| `toolchain_identity` | rustc 1.92.0, host triple, CPython 3.12, Ubuntu 22.04, `uname -m` — all decoded, not assumed | release toolchain pins |
+| `toolchain_identity` | rustc 1.98.0, host triple, CPython 3.12, Ubuntu 22.04, `uname -m` — all decoded, not assumed | release toolchain pins |
 | `release_build_zero_warnings` | `cargo build -q --release --locked --offline -p sema-cli -p sema-lsp` exits 0 with 0 warning lines under `-Dwarnings` | "0 warnings" build gate |
 | `elf_machine_sema`, `elf_machine_sema_lsp` | decoded ELF64/LE `e_machine` equals the lane CPU (183 aarch64 / 62 x86_64) | machine-evidence CPU-header rule |
 | `smoke_lib_observation`, `smoke_lib_journal`, `smoke_test_agent_circuit` | focused `sema-runtime` tests pass (≥ 1 test required per filter — exit 0 alone is not evidence) | W1 runtime smoke set |
@@ -136,7 +138,7 @@ everything below):
 | `docker` | `{server_version, server_os: "linux", server_arch: "arm64", operating_system, platform_requested (= lane platform), network, run_name, image}` |
 | `docker.image` | `{reference, id: sha256:<64hex>, base_reference: "ubuntu:22.04", base_digest: repo@sha256:<64hex>}`; may be `null` only when `status = "skipped"` before an image existed |
 | `source` | `{repo_root, commit: 40hex, dirty_files ≥ 0, cargo_lock_sha256: 64hex, copy_path, file_count > 0, total_bytes > 0, exclusions[], copied_at}` |
-| `toolchain` | `{rustup, rustc, cargo, python, rustc_semver: "1.92.0", host_triple (= lane triple), container_uname_machine (= lane machine), os_pretty_name ~ "Ubuntu 22.04"}`; `null` only when the run did not complete |
+| `toolchain` | `{rustup, rustc, cargo, python, rustc_semver: "1.98.0", host_triple (= lane triple), container_uname_machine (= lane machine), os_pretty_name ~ "Ubuntu 22.04"}`; `null` only when the run did not complete |
 | `time_bound_seconds` | int > 0 (self-enforced inside the container) |
 | `status` | `"complete"` (all gates reached a verdict) \| `"partial"` (time bound / signal interrupted) \| `"skipped"` (lane never produced gates) |
 | `status_cause` | `null` iff `complete`, else nonempty reason |

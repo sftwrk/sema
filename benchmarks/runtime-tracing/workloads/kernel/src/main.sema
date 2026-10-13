@@ -14,7 +14,7 @@ def kernel(rounds: int, size: int) -> float !{observe.record}:
     for index in range(rounds):
         product = matmul(base, base)
         acc = acc + sum(product)
-        observe.record("kernel.round", index=index)
+        observe.record("kernel.round", {"index": index})
     return acc
 
 test "matmul checksum holds for a small case":

@@ -31,60 +31,80 @@ grants (forbid overrides permit). Prompt injection stops being a breach and beco
 ## Syntax
 
 A policy declares `allow:` and `forbid cap:` rules, embedded `examples:` that are
-verified at load, and a mandatory `justification` surfaced in every denial:
+verified at load, and an optional `justification` quoted in every denial. That is
+the whole vocabulary: a `deny` rule (write `forbid`), `where` predicates, policy
+`budget` rules, and unknown words are `sema check` errors and refuse to load —
+`deny:` exists only as the denied-example group inside `examples:`:
+
+**Complete executable project — [`governance-policy-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
 
 ```sema
 policy NoExecFromGen:
     allow:
         fs.read("data/**")
+        net.connect("api.internal:443")
     forbid cap:
         code.exec, proc.spawn
         net.connect except "api.internal:443"
     examples:
         deny:
-            os.exec(generated_cmd)      # verified as code.exec at compile time
+            code.exec("generated command")
         allow:
-            fetch("https://api.internal:443/v1")
+            net.connect("api.internal:443")
     justification "generated artifacts must never gain execution authority"
+
+def main() -> None !{observe.record}:
+    print("policy allow/deny examples admitted")
 ```
 
 The block forms (`allow:` / `forbid cap:` / `examples:` on their own indented lines)
 are the idiomatic spelling and what the corpus uses. They are pure sugar: `allow:`
 followed by effect-list rows expands to one `allow` rule per row, `forbid cap:`
-expands to `forbid cap ...` rules, and `examples:` expands to `example allow:` /
-`example deny:` cases. Commas separate items inside one row; new rows keep
+expands to `forbid cap ...` rules, and each `examples:` group expands to one
+verified allowed/denied case per row (`examples:` is the only spelling; a single
+`example allow:` line is rejected). Commas separate items inside one row; new rows keep
 diagnostics local. The inline form (`allow eff, eff`) stays legal and is the
 canonical AST the formatter prints.
 
-## Attaching a policy: three scopes
+## Attaching a policy: four points
 
 A policy takes effect where it is *attached*. There are three code-level attachment
-sites (plus the manifest root, `sema.toml [policy] root`):
+points plus the manifest root, `sema.toml [policy] root = "P"`, which attaches `P`
+program-wide at load:
 
 **Declaration (a decorator).** `@PolicyName` on a `def` or `simulate def` confines
 that declaration:
 
-```sema
+**Non-runnable sketch.** Decorator/signature sketch, not runnable: Request, MigrationPlan, the writer model and the omitted simulate body are application declarations; ellipsis is not executable Sema.
+
+```text
 @NoExecFromGen
 simulate def draft_migration(req: Request) -> MigrationPlan by models.writer: ...
 ```
 
 **Block (`with policy(...)`).** A lexical scope confined for its dynamic extent:
 
-```sema
+**Non-runnable sketch.** Policy-scope sketch, not runnable: run_pipeline and inputs are application boundaries. Use a real pipeline under this policy; the policy never supplies the implementation.
+
+```text
 with policy(NoExecFromGen):
     run_pipeline(inputs)
 ```
 
-**Module (`@Policy` or `policy attach`).** A module-level attachment confines every
-declaration in the module.
+**Module (`policy attach`).** `policy attach P` confines its own module: every call
+of a callable defined there, and the module's top-level statements.
+
+Module and decorator policies are pushed *before* parameter binding, so parameter
+defaults and `@inject`ed values are evaluated under the callee's policies.
 
 ## Rules reference effect *instances*
 
 Rules match parameterized effects, so a policy can be precise about endpoints and
 paths rather than all-or-nothing:
 
-```sema
+**Non-runnable sketch.** Policy-body sketch, not runnable alone: these clauses belong inside one named policy declaration.
+
+```text
 allow:
     net.connect("api.internal:443")
     fs.read("data/**")
@@ -93,16 +113,10 @@ forbid cap:
 ```
 
 An `except` list takes instances of the row's effects; a bare string abbreviates an
-instance of the row's single effect (`net.connect except "api.internal:443"`). Two
-qualifiers keep the layer Cedar-shaped — total, terminating, analyzable — while
-adding expressiveness:
-
-- **`where <attr-expr>`** restricts a rule by *decidable attributes* of the request:
-  the trust label of the flowing data (`label(data)`), the model tier/role, or effect
-  instance parameters. No recursion, no user-function calls.
-- **`budget <dimension> <= <literal>`** bounds a canonical resource dimension per
-  policy scope; exceeding it is an ordinary typed denial, not a crash. (For ambient
-  spend tracking see [Budgets & Metering](/governance/budget/).)
+instance of the row's single effect (`net.connect except "api.internal:443"`).
+Effect instances are the only refinement: there are no `where` predicates and no
+policy `budget` rules (spend caps live on callables and `with budget(...)` — see
+[Budgets & Metering](/governance/budget/)).
 
 ## `examples:` are verified, not decorative
 
@@ -114,8 +128,10 @@ claims …` error. A policy that claims to forbid `code.exec` but whose `deny:`
 
 From the verified `finops-ledger` corpus (`policies.sema`):
 
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/finops-ledger/src/policies.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/policies.sema#L29-L42); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+
 ```sema
-policy RegulatedExport:
+pub policy RegulatedExport:
     allow:
         fs.write("out/regulatory/**")
         net.connect("regulator-gateway.internal:443")
@@ -151,8 +167,10 @@ The `crisis-logistics` corpus uses several stacked policies for one service —
 `ResponderMobile` for field devices — each forbidding `code.exec`/`proc.spawn` so no
 untrusted report body can ever gain execution authority:
 
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/crisis-logistics/src/policies.sema`](https://github.com/Xpitfire/sema/blob/main/examples/crisis-logistics/src/policies.sema#L29-L43); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+
 ```sema
-policy PublicComms:
+pub policy PublicComms:
     allow:
         fs.write("out/public/**")
         model.invoke, model.embed
@@ -178,9 +196,12 @@ Enforcement is live. `check_effects` denies a function whose declared
 [effect row](/governance/effects/) is forbidden by an active policy, and
 `net.connect` operations are checked against endpoint allow/forbid scopes at the
 effect boundary. A denial is a **typed `Denied` value** carrying the policy name,
-the rule, and the justification — catchable with `except Denied`:
+the rule, and the justification (quoted in the denial message) — catchable with
+`except Denied`:
 
-```sema
+**Non-runnable sketch.** Application export sketch, not runnable: submit, confirm and draft require real domain implementations and endpoint configuration. The policy definition is shown above.
+
+```text
 with policy(RegulatedExport):
     expect result = submit(draft):
         confirm(result)
@@ -219,8 +240,8 @@ Two further guarantees:
 ## See also
 
 - [Effects & Capabilities](/governance/effects/) — the rows a policy confines.
-- [Provenance & Trust](/governance/provenance/) — the `where label(data)` refinement
-  and the endorsement doors.
+- [Provenance & Trust](/governance/provenance/) — trust labels and the endorsement
+  doors.
 - [Supervise & Heal](/governance/supervise/) — how a healer runs under a
   patch-scoped envelope with zero endorsement power.
 - [Construct Catalog](/reference/language-spec/05-construct-catalog/) — the full

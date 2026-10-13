@@ -8,7 +8,7 @@ sidebar:
 
 # python (native adapter)
 
-Governed persistent Python worker — bring it in with `import python`; calls require their declared process effects.
+Governed persistent Python worker; foreign callable keyword forwarding is explicit.
 
 # interop
 
@@ -19,6 +19,7 @@ Import a Python module through the governed persistent worker and return an auth
 - domain: one nonempty dotted ASCII module name, at most 512 UTF-8 bytes
 - shape: scalar
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - effects: `ffi.call`
 - example: `python.import("builtins")`
 
@@ -30,6 +31,7 @@ Call one Python module member with explicit positional arguments and forwarded u
 - shape: scalar
 - returns: `any`
 - keywords: any unique names
+- duplicate keywords and positional/keyword rebinding: rejected
 - effects: `ffi.call`
 - example: `python.call("builtins", "len", [[1, 2]])`
 
@@ -41,6 +43,7 @@ Resolve and call one exact member on an authenticated Python object handle.
 - shape: scalar
 - returns: `any`
 - keywords: any unique names
+- duplicate keywords and positional/keyword rebinding: rejected
 - effects: `ffi.call`
 - example: `python.method(python.import("builtins"), "dict", [])`
 
@@ -51,6 +54,7 @@ Resolve one exact member on an authenticated Python object handle.
 - domain: authenticated Python handle and one ASCII member at most 256 UTF-8 bytes
 - shape: scalar
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - effects: `ffi.call`
 - example: `python.attr(python.import("builtins"), "len")`
 
@@ -61,6 +65,7 @@ Return Python's bounded string representation of an authenticated handle.
 - domain: authenticated Python object handle
 - shape: scalar
 - returns: `str`
+- duplicate keywords and positional/keyword rebinding: rejected
 - effects: `ffi.call`
 - example: `python.str(python.import("builtins"))`
 
@@ -71,6 +76,7 @@ Release an authenticated Python object handle and propagate worker failures.
 - domain: authenticated Python object handle
 - shape: scalar
 - returns: `any`
+- duplicate keywords and positional/keyword rebinding: rejected
 - effects: `ffi.call`
 - example: `python.free(python.import("builtins"))`
 

@@ -1,0 +1,17 @@
+---
+import { releaseLegalTexts } from '../release-legal';
+interface Props { document: keyof typeof releaseLegalTexts }
+const paragraphs = releaseLegalTexts[Astro.props.document].trim().split(/\n\n+/);
+---
+
+<div class="release-legal-text">
+  {paragraphs.map((paragraph) => /^\d+\. [^\n]+$/.test(paragraph)
+    ? <h2>{paragraph}</h2>
+    : <p>{paragraph.replace(/\n/g, ' ')}</p>)}
+</div>
+
+<style>
+  .release-legal-text { max-width: 75ch; overflow-wrap: anywhere; }
+  .release-legal-text p { line-height: 1.7; margin-block: 1rem; }
+  .release-legal-text h2 { margin-block: 2rem 1rem; }
+</style>

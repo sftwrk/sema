@@ -5,8 +5,15 @@ mod agent;
 mod agent_exec;
 mod agent_parallel;
 mod assure;
+mod bounded_model_plan;
+#[cfg(test)]
+mod bounded_model_plan_tests;
+mod bounded_verifier;
 mod bridge_source;
+mod budget;
+mod builtin_types;
 mod bytecode;
+mod byteseq;
 mod cabi;
 mod calls;
 mod capability;
@@ -14,6 +21,9 @@ mod cas_adapter;
 mod circuit;
 mod circuit_exec;
 mod circuit_store;
+mod clauses;
+#[cfg(test)]
+mod complete_value_validation_tests;
 #[cfg_attr(
     all(feature = "no-journal", not(feature = "real-model")),
     allow(dead_code)
@@ -41,6 +51,7 @@ mod env;
 mod errors;
 mod finite;
 mod governor;
+pub mod guidance;
 mod interop;
 mod interp;
 #[cfg_attr(feature = "no-journal", allow(dead_code))]
@@ -51,6 +62,7 @@ mod json;
 mod latex;
 mod lean;
 mod ledger;
+pub mod lint;
 mod math_bridge;
 mod multimodal;
 mod native;
@@ -58,11 +70,14 @@ mod native_ops;
 pub mod native_registry;
 mod numfmt;
 mod observation;
+pub mod physics;
 mod prelude;
 mod pybridge;
 mod realmodel;
 mod repl;
 mod replay;
+mod replay_identity;
+mod resolve;
 mod return_inference;
 mod rex;
 mod run_lifecycle;
@@ -91,6 +106,7 @@ pub mod worktree;
 mod yaml;
 
 pub mod check;
+pub mod kernel_check;
 #[cfg_attr(feature = "no-journal", allow(dead_code))]
 pub mod loader;
 pub mod totality;
@@ -109,6 +125,7 @@ pub use circuit_store::{
 pub use finite::{
     FiniteError, FiniteSetVal, TruthValue, MAX_FINITE_SET_ELEMENTS, MAX_POWER_SET_INPUT,
 };
+pub use typecheck::MemberCompletion;
 pub use worktree::{WorkStatus, WorkTree, WorkUnit};
 
 pub use assure::{

@@ -49,14 +49,13 @@ fn project(name: &str, main_sema: &str) -> PathBuf {
     root.canonicalize().unwrap()
 }
 
-// `ensure`, not `assert`: `assert` is not a Sema construct, and the
-// unrecognized-statement lint now (correctly) warns on it, which would make
-// this "clean project" fixture emit a diagnostic.
+// `ensure`, not `assert`: `assert` is not a Sema construct and is rejected at
+// parse time with a fix-it, so this "clean project" fixture must not use it.
 const OK_PROJECT: &str =
     "def main() -> int !{}:\n    return 42\n\ntest \"answer\":\n    ensure main() == 42\n";
 const WARN_PROJECT: &str = "def main() -> int !{*}:\n    return 7\n";
 
-const USAGE: &str = "usage: sema <tokens|parse|check|run|vm|circuit|debug|lean|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>\n";
+const USAGE: &str = "usage: sema <tokens|parse|check|lint|run|vm|circuit|debug|lean|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>\n";
 
 fn assert_no_sgr(stream: &str, bytes: &[u8]) {
     assert!(
@@ -167,6 +166,32 @@ fn repl_bytes_are_stable_when_piped() {
 }
 
 #[test]
+fn repl_snippets_run_the_clause_validation() {
+    // A bodiless `solve` used to hit a debug_assert panic; clause lines the
+    // REPL cannot read used to be accepted silently.
+    let out = sema(
+        &["repl"],
+        &[],
+        Some("solve all\nrestart limit=1\nbudget model_calls=1\nx = 2\nx\n"),
+    );
+    assert_eq!(out.status.code(), Some(0));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("ClauseError: `solve` takes a block"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("ClauseError: `restart` is a clause of a `supervise:` block"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("ClauseError: `budget` caps a model-backed callable"),
+        "{stderr}"
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("sema> 2"));
+}
+
+#[test]
 fn no_color_outranks_the_force_override() {
     let proj = project("style-no-color", OK_PROJECT);
     for gate in ["NO_COLOR", "SEMA_NO_COLOR"] {
@@ -218,7 +243,7 @@ fn forced_style_usage_shows_the_mascot_and_keeps_the_exit_code() {
     assert_eq!(out.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains('█'), "mascot pixels expected: {stderr}");
-    assert!(stderr.contains("sema <tokens|parse|check|run|vm|circuit|debug|lean|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>"));
+    assert!(stderr.contains("sema <tokens|parse|check|lint|run|vm|circuit|debug|lean|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>"));
 }
 
 #[test]

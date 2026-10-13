@@ -112,6 +112,25 @@ def is_life_safety(incident: Incident):
     # Exact enum checks stay deterministic; no model is needed for routing.
     return incident.severity == Severity.life_safety or incident.kind == IncidentKind.medical
 
+pub def severity_rank(severity: Severity) -> int !{}:
+    # Escalation order: watch < urgent < critical < life_safety.
+    match severity:
+        case Severity.watch:
+            return 0
+        case Severity.urgent:
+            return 1
+        case Severity.critical:
+            return 2
+        case Severity.life_safety:
+            return 3
+
+pub def max_severity(a: Severity, b: Severity) -> Severity !{}:
+    # Merging reports about one incident never downgrades its severity.
+    ensure severity_rank(result) >= severity_rank(a) and severity_rank(result) >= severity_rank(b)
+    if severity_rank(b) > severity_rank(a):
+        return b
+    return a
+
 pub def response_deadline(incident: Incident) -> int !{}:
     require incident.updated_epoch_s >= incident.opened_epoch_s
     if incident.severity == Severity.life_safety:
@@ -121,3 +140,9 @@ pub def response_deadline(incident: Incident) -> int !{}:
     if incident.severity == Severity.urgent:
         return 3600
     return 10800
+
+test "severity merging keeps the more severe level":
+    ensure max_severity(Severity.watch, Severity.critical) == Severity.critical
+    ensure max_severity(Severity.life_safety, Severity.urgent) == Severity.life_safety
+    ensure max_severity(Severity.urgent, Severity.urgent) == Severity.urgent
+    ensure severity_rank(Severity.watch) < severity_rank(Severity.urgent) < severity_rank(Severity.critical) < severity_rank(Severity.life_safety)

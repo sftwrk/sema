@@ -1,0 +1,96 @@
+from trial_safety.domain import AdverseEvent, LabObservation, SafetyReport, SubjectRef
+
+assure gold
+
+pub def safe_identity(value: str) -> bool !{}:
+    return len(value) > 0 and all(ch in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for ch in value)
+
+pub def require_unique_event_ids(events: list[AdverseEvent]) -> None !{}:
+    require len(unique([event.id for event in events])) == len(events)
+    require all(safe_identity(event.id) for event in events)
+
+# Typed bindings and parameters recursively decode JSON objects, enum labels and
+# numeric/null Option values, rejecting missing/extra fields with TypeError.
+# Reconstructing runs the domain invariants; bare Struct.parse is not recursive.
+def admit_subject(value: SubjectRef) -> SubjectRef !{}:
+    require len(value.site_id) > 0
+    return SubjectRef(study_id=value.study_id, subject_id=value.subject_id, site_id=value.site_id)
+
+pub def admit_report(value: SafetyReport) -> SafetyReport !{}:
+    require safe_identity(value.id)
+    require value.received_epoch_s >= 0
+    return SafetyReport(id=value.id, source=value.source, subject=admit_subject(value.subject), received_epoch_s=value.received_epoch_s, narrative=value.narrative, attachments=value.attachments)
+
+pub def admit_event(value: AdverseEvent) -> AdverseEvent !{}:
+    require safe_identity(value.id)
+    require len(unique(value.source_report_ids)) == len(value.source_report_ids)
+    require all(safe_identity(source_id) for source_id in value.source_report_ids)
+    return AdverseEvent(id=value.id, subject=admit_subject(value.subject), term=value.term, seriousness=value.seriousness, expectedness=value.expectedness, onset_epoch_s=value.onset_epoch_s, narrative_summary=value.narrative_summary, source_report_ids=value.source_report_ids)
+
+pub def admit_lab(value: LabObservation) -> LabObservation !{}:
+    require is_finite(value.value)
+    require value.collected_epoch_s >= 0
+    return LabObservation(subject=admit_subject(value.subject), code=value.code, value=value.value, unit=value.unit, collected_epoch_s=value.collected_epoch_s)
+
+pub def admit_reports(values: list[SafetyReport]) -> list[SafetyReport] !{}:
+    require len(unique([value.id for value in values])) == len(values)
+    return [admit_report(value) for value in values]
+
+pub def admit_events(values: list[AdverseEvent]) -> list[AdverseEvent] !{}:
+    require_unique_event_ids(values)
+    return [admit_event(value) for value in values]
+
+pub def admit_labs(values: list[LabObservation]) -> list[LabObservation] !{}:
+    return [admit_lab(value) for value in values]
+
+# Check the original JSON numbers before recursive i64 admission can truncate
+# a floating value. Measurements remain f64 and are deliberately not converted.
+def raw_rows(values: list[dict[str, any]]) -> list[dict[str, any]] !{}:
+    return values
+
+pub def checked_epoch(value: any) -> i64 !{}:
+    require domain_of(value) in ["machine_int", "ZZ", "real"]
+    epoch = machine_int(value)
+    ensure epoch >= 0
+    return epoch
+
+pub def checked_raw_onset(value: any) -> any !{}:
+    if value == None:
+        return None
+    if domain_of(value) == "dict":
+        ensure len(value) == 1 and "Some" in value
+        payload = value["Some"]
+        ensure domain_of(payload) == "list" and len(payload) == 1
+        return checked_epoch(payload[0])
+    return checked_epoch(value)
+
+
+pub def read_safety_reports(path: str) -> list[SafetyReport] !{fs.read}:
+    rows = json.read(path)
+    raw_rows(rows)
+    for row in rows:
+        ensure "received_epoch_s" in row
+        row["received_epoch_s"] = checked_epoch(row["received_epoch_s"])
+    reports: list[SafetyReport] = rows
+    return admit_reports(reports)
+
+pub def read_events(path: str) -> list[AdverseEvent] !{fs.read}:
+    rows = json.read(path)
+    raw_rows(rows)
+    for row in rows:
+        ensure "onset_epoch_s" in row
+        row["onset_epoch_s"] = checked_raw_onset(row["onset_epoch_s"])
+    events: list[AdverseEvent] = rows
+    return admit_events(events)
+
+pub def read_labs(path: str) -> list[LabObservation] !{fs.read}:
+    rows = json.read(path)
+    raw_rows(rows)
+    for row in rows:
+        ensure "value" in row
+        ensure domain_of(row["value"]) in ["machine_int", "real"]
+        ensure is_finite(row["value"])
+        ensure "collected_epoch_s" in row
+        row["collected_epoch_s"] = checked_epoch(row["collected_epoch_s"])
+    labs: list[LabObservation] = rows
+    return admit_labs(labs)

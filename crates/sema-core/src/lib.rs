@@ -12,3 +12,7 @@ pub mod parser;
 pub mod span;
 pub mod token;
 pub mod typed_ir;
+
+/// The unit table and budget vocabulary, shared with the runtime and the
+/// math kernels (LANGUAGE §5.55, §5.54).
+pub use sema_syntax::{budget, units};

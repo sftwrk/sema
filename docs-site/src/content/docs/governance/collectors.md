@@ -1,6 +1,6 @@
 ---
 title: Collectors & Taps
-description: Non-interfering instrumentation in Sema — collector blocks, the |> tap pipe that records a value without changing it, bounded retention, and async export.
+description: Non-interfering instrumentation in Sema — collector blocks, the |> tap pipe that records a value without changing it, bounded retention, and a local JSON export.
 ---
 
 A `collector` is a typed telemetry channel, and `|>` is the **tap pipe** that feeds
@@ -26,18 +26,23 @@ retained, and the compiler enforces it.
 A `collector` block declares typed aggregation channels; a `def` taps values into
 them with `|>`:
 
+**Complete executable project — [`governance-collectors-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+
 ```sema
 collector TrainMetrics:
-    loss: f32 mode series retention ring(100_000)
-    activations: Tensor[f32] mode stack retention sample(rate=0.05)
-    prediction: str mode set retention limit(10_000)
-    batch: TrainingBatch mode bag retention ring(1_000)
-    export wandb project="sema-train" run=TrainConfig.tenant
+    loss: float mode series retention ring(1000)
+    prediction: str mode set retention limit(3)
+    status: str mode last
+    export local
 
-def train_step(batch: TrainingBatch) -> f32 !{model.invoke, observe.record}:
-    logits = model.forward(batch.inputs) |> TrainMetrics.activations(layer="encoder.3")
-    loss = cross_entropy(logits, batch.labels) |> TrainMetrics.loss(split="train")
-    return loss
+def step(x: float) -> float !{observe.record}:
+    y = x * 2.0 |> TrainMetrics.loss(split="train")
+    "ok" |> TrainMetrics.status()
+    return y
+
+def main() -> None !{observe.record}:
+    ensure step(1.0) == 2.0
+    print("collector step: 2")
 ```
 
 ## The tap pipe `|>`
@@ -48,15 +53,22 @@ attach labels, tags, run ids, source spans, or grouping keys, but it **must not
 transform the value**. Because taps are expression-level, they need no special
 assignment form; the verified `finops-ledger` reconciler taps a score inline:
 
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/finops-ledger/src/reconcile.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/reconcile.sema#L33-L36); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+
 ```sema
-score = candidate_score(bank, entry) |> ReconcileMetrics.score(bank_id=bank.id)
+        score = candidate_score(bank, entry) |> ReconciliationMetrics.candidate_score(
+            bank_line_id=bank.id,
+            ledger_entry_id=entry.id,
+        )
 ```
 
 is equivalent, for dataflow, to assigning `candidate_score(...)` directly. The same
 example taps whole decisions and candidates on their way through:
 
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/finops-ledger/src/reconcile.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/reconcile.sema#L61-L61); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+
 ```sema
-return decision |> ReconciliationMetrics.decision(bank_line_id=bank.id)
+        return decision |> ReconciliationMetrics.decision(bank_line_id=bank.id)
 ```
 
 :::caution
@@ -64,72 +76,50 @@ return decision |> ReconciliationMetrics.decision(bank_line_id=bank.id)
 redefinable pipe could be turned into control flow, defeating the non-interference
 guarantee. The left expression's type must be assignable to the collector channel
 type, the whole expression carries the left expression's type and trust label, and
-its [effect row](/governance/effects/) adds `observe.record` (configured exporters add
-`observe.export` at the export boundary).
+its [effect row](/governance/effects/) adds `observe.record`.
 :::
 
-## Retention modes — bounded by construction
+## Modes and retention
 
-Each channel has a value type, a **mode**, a **retention** bound, an export policy,
-and optional labels. Modes are compiler-known:
+Each channel has a value type, an optional **mode**, and an optional **retention**
+bound. The mode vocabulary is closed:
 
-| Mode | For | Behavior |
-| --- | --- | --- |
-| `series` | scalars | append |
-| `histogram` | numeric summaries | streaming summary |
-| `stack` | fixed-shape arrays/tensors | stack fixed shapes |
-| `set` | strings/enums | de-duplicate |
-| `counts` | categorical values | count per category |
-| `bag` | structured objects | collect objects |
-| `last` | gauges | keep the latest |
+| Mode | Behavior |
+| --- | --- |
+| `series` | append every value (the default when the mode is omitted) |
+| `set` | de-duplicate |
+| `bag` | collect objects |
+| `last` | keep only the newest value |
 
-If the mode is omitted the compiler infers the safest bounded mode from the type:
-numeric scalars → `series`, arrays/tensors → `stack`, strings/enums → `set`/`counts`,
-structs → `bag`. Retention bounds — `ring(N)` / `limit(N)` keep the last `N`,
-`sample(rate=…)` subsamples — are **required**: an unbounded collector is a compile
-error outside debug builds, so an experiment run can never quietly grow into the bug.
-Heterogeneous data must use an explicit erased `Any`/`Dyn` collector so mixed bags are
-visible in reviews.
+Retention is `ring(N)` (evict the oldest past `N`) or `limit(N)` (refuse taps past
+`N` and count them as `dropped`), with `N` a positive integer literal. A channel with
+no retention is unbounded. Any other mode or retention (`stack`, `histogram`,
+`counts`, `sample(...)`), or a mode/retention on a non-collector field, is a
+`sema check` error.
 
 ## Non-interference and the hot path
 
-Tap recording is a bounded, hot-path operation: append a typed sample or update a
-sketch in the runtime journal / ring buffer, then return the original value. **The
-runtime never plots, exports over the network, embeds, or calls a model in the tap
-hot path.** Exporters run asynchronously.
+Tap recording is a bounded, hot-path operation: append to the channel and return the
+original value. **The runtime never plots, exports over the network, embeds, or calls
+a model in the tap hot path.** A tap refused by `limit(N)` still returns its value
+unchanged; it is only counted in `dropped`.
 
-Collector failures are non-interfering *by default*: if a sink is unavailable or a
-retention bound is exceeded, the runtime records a `CollectorDropped` /
-`CollectorBackpressure` event and returns the tapped value unchanged. A run does not
-crash because telemetry hiccuped.
+## Export
 
-:::note[Opting into strict]
-A channel may opt into `strict`, in which case failures become typed
-`CollectorError` values and the enclosing function must declare and handle that
-possibility. Use `strict` when a missing metric is itself a correctness bug; leave it
-off (the default) when the telemetry is genuinely best-effort.
-:::
+At run end the runtime writes each collector to `.sema/collectors/<Name>.json`, with
+per-field `mode`, `count`, `dropped`, and `values`, plus `"export": "local"`. The only
+export clause is `export local` (stating that default); network sinks, `path=`, and
+any other destination are rejected by `sema check`. Running the example above with
+`step(1.0)` writes:
 
-## External export
+**Foreign/configuration example — not standalone Sema.** Illustrative output data, not executable Sema or a fresh verification record.
 
-The `export` clause names an asynchronous destination that ships the same payload the
-local artifact holds. At run end the runtime writes each collector to
-`.sema/collectors/<name>.json` — a real, inspectable artifact — and records the
-configured `export` destination; **the local write is always produced, so data is
-never lost** even if the networked sink is down. Supported exporters include local
-Arrow/Parquet, OpenTelemetry, TensorBoard, and Weights & Biases:
-
-```sema
-collector ReconciliationMetrics:
-    candidate_score: f32 mode series retention ring(100_000)
-    candidate: MatchCandidate mode bag retention ring(25_000)
-    decision: ReconciliationDecision mode bag retention ring(50_000)
-    export local path="out/metrics/reconciliation.arrow"
+```json
+{"collector":"TrainMetrics","export":"local","fields":{
+  "loss":{"count":1,"dropped":0,"mode":"series","values":[2.0]},
+  "prediction":{"count":0,"dropped":0,"mode":"set","values":[]},
+  "status":{"count":1,"dropped":0,"mode":"last","values":["ok"]}}}
 ```
-
-Sending secret or `trusted` data to an *external* exporter without a
-[policy](/governance/policy/) grant is a policy denial — telemetry export is
-capability-gated like any other effect.
 
 ## Collectors vs monitors vs events
 
@@ -145,26 +135,20 @@ non-interference rules but is a separate construct.
 
 ## Failure modes
 
-- **Type mismatch** between the tapped value and the channel → compile error.
-- **Tensor/array shape mismatch for `stack`** → compile error when static,
-  `CollectorShapeError` at dynamic boundaries.
-- **Unbounded collector** → compile error outside debug builds.
-- **Secret/trusted data to an external exporter without policy** → policy denial.
-- **Exporter outage** → non-interfering drop/backpressure event, unless the channel
-  is `strict`.
+- **Unknown mode/retention, non-literal `N`, or an export other than `export local`**
+  → `sema check` error; the program does not load.
+- **`limit(N)` exceeded** → the tap is refused and counted in `dropped`; the value
+  flows on unchanged.
 
 ## How it's checked
 
-- `sema check <project>` validates channel types, modes, retention bounds, and tap
-  type assignability.
-- Tap effects (`observe.record`, `observe.export`) appear in the function's row, so
-  export is capability-gated.
-- The local `.sema/collectors/<name>.json` artifact is always produced, so a run's
+- `sema check <project>` validates modes, retention bounds, and the export clause.
+- Taps add `observe.record` to the function's row.
+- The local `.sema/collectors/<Name>.json` artifact is always produced, so a run's
   telemetry is inspectable after the fact.
 
 ## See also
 
 - [Monitors & Drift](/governance/monitor/) — the statistical channel that *can* react.
 - [Events](/governance/events/) — the signal channel that drives control flow.
-- [Effects & Capabilities](/governance/effects/) — `observe.record` / `observe.export`.
-- [Policies](/governance/policy/) — gating export of trusted data.
+- [Effects & Capabilities](/governance/effects/) — `observe.record`.

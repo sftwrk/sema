@@ -180,6 +180,113 @@ All four are exposed identically in-process (Rust), via the C ABI, and through t
 
 ## 5. LSP server
 
+### Shipped static project intelligence
+
+`sema-lsp index <project-or-workspace>` and `sema lsp index <project-or-workspace>`
+emit the same `sema.project-graph/v1` snapshot consumed by the stdio LSP
+(`sema-lsp`, `sema-lsp --stdio`, or `sema lsp --stdio`). Workspace discovery
+finds bounded `sema.toml` projects; nested projects retain separate identities.
+Project/test discovery, installed-package reachability, import spelling and
+source confinement reuse the runtime loader's **non-executing** catalog.
+`sema check` consumes that catalog too, including installed imports. Analysis
+reads the manifest without loading model artifacts or runtime credentials and
+never constructs an interpreter, evaluates source, invokes providers, or runs
+an external process.
+
+Standard methods include definitions, references, type definitions,
+implementations, document highlights, workspace symbols, call hierarchy,
+signature help, resolved hover/completion and conservative prepare/rename.
+Native, unit and budget completion/hover remain backed by their existing
+compiler registries. File URIs round-trip percent encoding; positions are
+UTF-16. F-string references, including decoded escapes and nested
+interpolations, use source maps retained by the canonical lexer/parser rather
+than guessed offsets or string matching.
+
+`sema/projectGraph` accepts `{rootUri?}` or `{textDocument:{uri}}`, with
+`refresh:true` explicitly rescanning the selected catalog. `sema/source`
+accepts `{uri}` and returns `{text,languageId:"sema"}`. Embedded/native URIs
+carry a project-context query key: navigation inside their read-only content
+cannot accidentally select another project's imports. Module and symbol IDs
+are opaque SHA-256 identities; consumers use the explicit URI/range fields.
+`sema lsp source <root> <uri>` and `sema-lsp source <root> <uri>` expose the
+same catalog-owned source to coding tools, including unused installed files
+without parsing them. Reflected native signatures are API text, not invented
+executable implementations.
+
+The graph contains projects, modules, symbols, import/call/reference/type/
+containment/implementation edges, unresolved occurrences, compiler diagnostics,
+declared resources and a generation. Effect facts come from the compiler's
+inference summary, distinguishing known rows from unknown demand. Available
+but unreferenced installed/stdlib/native modules carry `indexed:false`;
+native declarations are indexed when referenced while their full module
+catalog and reflected source remain discoverable. Import resources have a
+filesystem `path` only when it is an actual admitted physical source.
+
+Open/change buffers are overlays; close restores disk, and save/watched
+create/change/delete events invalidate affected snapshots. Unchanged source
+ASTs/tokens and UTF-16 line maps are cached. Document navigation analyzes its
+owning project lazily rather than rebuilding every discovered workspace
+project; workspace-wide graph/symbol queries explicitly cover all roots.
+Invalid overlays discard semantic edges and publish errors instead of retaining
+last-good references. `complete:false`, diagnostics and `limitations` expose
+failed discovery/parse/import prerequisites. The index CLI preserves its JSON
+but exits unsuccessfully for an incomplete snapshot or any error diagnostic;
+`complete:true` describes coverage, not clean compilation. Open buffers share
+the loader's 1,024-module/8-MiB aggregate ceilings. Exceeding the aggregate
+buffer ceiling emits an error log notification and stops the server, rather
+than serving stale navigation.
+
+This is a bounded static view, not a claim of whole-program dynamic dispatch
+or the future Salsa/verification database described below. Unknown calls do
+not acquire invented targets. Rename refuses external definitions, public
+exports with unknown consumers, import/member rewrites, ambiguous writes,
+collisions and unmapped occurrences; accepted edits are versioned for open
+buffers and never written by the indexer. Required declared file sources can
+be missing-source errors; optional sources are not hard errors, literal file
+inputs are only analysis-time warnings, and dynamic/external resources are
+not fetched or asserted available.
+
+### Core source guidance
+
+The runtime's pure lint registry is shared by `sema lint`, graph
+`lintDiagnostics`/`lintRules`, LSP diagnostics and coding-tool adapters.
+Documentation, structural complexity, repeated discriminants, possible
+observer patterns, loop reconstruction and broad authority are guidance with
+stable codes and explanations—not a second type checker or measured speedup
+claim. Unused-binding advice consumes the same lexical binding/use identities,
+and only complete, mapped scopes qualify. Dynamic RUN rules are explicitly
+not evaluated by source analysis; `sema run --guidance` consumes real execution
+coverage only after an explicitly requested run.
+
+`[lint]` selects/enables rules, thresholds and enforcement. Default guidance
+does not make existing programs invalid. `enforce=true` promotes selected
+warnings in both project and single-file `sema check`; heuristic Advice is
+never promoted. Invalid enclosing settings remain errors. Explicit `sema lint`
+runs selected rules even when automatic guidance is disabled. Omitted CLI
+selection/ignore overrides preserve project settings; an explicitly empty
+override clears that list. The LSP setting `sema.lint.enabled=false` hides
+nonfatal guidance only: project-enforced errors remain visible.
+
+Only FMT001 trailing-layout-whitespace fixes are offered. LSP quick fixes use
+the current source hash and document version, reject stale diagnostics, and
+never write files themselves. CLI `--fix` validates every workspace project's
+settings/admission before any write, proves token equivalence, then reanalyzes
+the actual resulting files. It does not generate documentation or rewrite
+enums, observer patterns, effects or aliases.
+
+CLI publication on supported macOS/Linux filesystems uses descriptor-confined
+exclusive capture and no-replace publication, not an unchecked overwrite
+after a preflight read. Concurrent replacement files are never overwritten;
+the old inode remains in an owner-only `.sema/lint-recovery/` directory so
+late writes through an editor's old descriptor survive. Reports expose
+`recoveryFiles`; retain/reconcile those originals rather than blindly rolling
+them back over newer source. macOS preserves file security/extended metadata;
+Linux sources requiring unsupported extended metadata and platforms lacking
+the required atomic operations fail with `FixUnsupported` instead of using an
+unsafe fallback. Publication is per-file, not a whole-workspace transaction.
+
+### Target architecture
+
 - **Same binary, same database** as the compiler (P1); the LSP layer is the only protocol-aware module (rust-analyzer layering). No separate "language server project."
 - **Capabilities v1:** diagnostics (with machine-applicable fixes, §7), completion, hover (types + contracts + descriptors + assurance state), goto-def/refs (SMG-backed), semantic tokens, code actions bridging to `sema.refactor`.
 - **Sema-specific hover/lens payloads:** verification state per function (green/amber/red + mutation score), contract obligations at call sites, policy envelope in scope, distribution-baseline freshness at monitored sites. The IDE renders the guarantee map *in situ*.
@@ -193,7 +300,7 @@ All four are exposed identically in-process (Rust), via the C ABI, and through t
 - **PEG reference grammar + tree-sitter GLR grammar, co-maintained**, CI-checked against one shared conformance corpus (every doctested spec snippet, §8, plus fuzz-derived samples). LANGUAGE §6 now states this co-maintenance + CI drift check. Single-sourcing the two has no strong precedent ([12 open question](./research/12-syntax-dx.md)); we accept hand-sync with corpus CI as the guard and revisit post-0.1.
 - The grammar is **triple-purpose by design**: compiler parser; editor support everywhere tree-sitter runs (Neovim, Helix, Zed, Emacs, GitHub); and the **constrained-decoding artifact** (GBNF/llguidance export) so on-device models can only emit syntactically valid Sema ([grammar prompting, arXiv:2305.19234](https://arxiv.org/abs/2305.19234); llguidance ~50 μs/token masks, [repo](https://github.com/guidance-ai/llguidance)). Constraint applies to the emission phase only — free reasoning first — per the format-restriction degradation evidence ([arXiv:2408.02442](https://arxiv.org/abs/2408.02442), [03 §4](./research/03-harness-archaeology.md)).
 - The same export machinery produces the **per-type wire-schema artifacts** of LANGUAGE §5.22 (JSON Schema + decoding grammar per decode-target struct, derived from fields, refinements, and `sem` descriptors) — public, cached, diffable build products like the meaning IR, regenerated by the stage-4 query stratum and sealed into the artifact set.
-- **VS Code extension shipping order** ([12 §4.3](./research/12-syntax-dx.md)): (1) TextMate grammar day one; (2) LSP client; (3) semantic tokens incl. governance modifiers — a standard-legend v1 shipped 2026-07-13 (declaration names, parameters, effect-row capabilities, decorators; UTF-16 positions; strings deliberately left to the grammar's finer escape/interpolation scopes), governance modifiers still pending; (4) DAP adapter (§6.1). Other editors get tree-sitter + LSP for near-free.
+- **VS Code extension shipping order** ([12 §4.3](./research/12-syntax-dx.md)): (1) TextMate grammar day one; (2) LSP client; (3) semantic tokens incl. governance modifiers — a standard-legend v1 shipped 2026-07-13 (declaration names, parameters, effect-row capabilities, decorators, and — since D-3 — quantity literals as `number`; UTF-16 positions; strings deliberately left to the grammar's finer escape/interpolation scopes), governance modifiers still pending; (4) DAP adapter (§6.1). Other editors get tree-sitter + LSP for near-free. Hovering a `budget` clause key shows the budget vocabulary's own `BudgetKey::hover` text (LANGUAGE §5.54 Budgets).
 
 ### 6.1 Debugging: DAP v1, semantic stepping v2
 

@@ -10,14 +10,22 @@ statement       = import_stmt | ported_import | native_import | def | ported_def
                 | agent_decl | circuit_decl | operator_decl | bridge_decl
                 | template_decl | context_decl | args_decl | config_decl
                 | container_decl | component_decl | provide_decl | collector_decl
-                | worker_decl | struct | enum_decl | trait_decl | impl_decl
+                | struct | enum_decl | trait_decl | impl_decl
                 | model_decl | policy_decl | policy_attach | service_decl
                 | monitor_decl | protocol_decl | supervise | event_decl
                 | subscriber_decl | sem_decl | assure_decl | test_decl
                 | equation_decl | equation_stmt | theorem_decl | solve_stmt
                 | if_stmt | while_stmt | loop_until_stmt | for_stmt
                 | match_stmt | with_stmt | expect_stmt | scope_block
-                | simple_stmt ;
+                | pub_binding | simple_stmt ;
+                  (* `supervise` and `scope:` are executable-body statements:
+                     at top level nothing runs them, so a top-level
+                     `supervise Name:` / `scope:` suite is rejected. *)
+pub_binding     = "pub"? IDENT [ ":" type ] "=" expr NEWLINE ;
+                  (* top level only (§5.18, D158): exports a module-level
+                     binding, e.g. `pub k_B = physical_constant("k_B")`;
+                     importers bind it after its module's top level ran.
+                     `pub` on any other statement is a parse error. *)
 
 import_stmt     = [ "pub"? ] ( "import" qualified_name [ "as" IDENT ]
                 | "from" qualified_name "import" IDENT [ "as" IDENT ]
@@ -47,39 +55,54 @@ field_decl      = IDENT ":" type [ "=" expr ] [ "sem" STRING ] [ "where" expr ]
                      named "q"` parses. *)
 
 def             = { decorator } [ "pub"? ] [ "simulate" ] [ "stream"? ] [ "mut"? ]
-                  "def" IDENT [ type_params ] "(" [ params ] ")" [ "->" type ] [ "!" effect_row ]
-                  [ "by" expr ] ":" block ;
+                  "def" IDENT [ type_params ] "(" [ params ] ")" [ "->" type ]
+                  effects_by ":" block ;
 agent_decl      = { decorator } [ "pub"? ] "agent" IDENT [ type_params ]
-                  "(" [ params ] ")" [ "->" type ] [ "!" effect_row ]
-                  [ "by" expr ] ":" block ;
+                  "(" [ params ] ")" [ "->" type ] effects_by ":" block ;
 circuit_decl    = { decorator } [ "pub"? ] "circuit" IDENT [ type_params ]
                   "(" [ params ] ")" [ "->" type ] [ "!" effect_row ]
                   ":" block ;
+                  (* No `by`: a circuit orchestrates and never binds a model
+                     itself, so `by` on a circuit head is a parse error. *)
+effects_by      = [ "!" effect_row ] [ "by" expr ]
+                | "by" expr "!" effect_row ;
+                  (* The effect row and the model binding, in either order,
+                     each at most once. `by X` names a declared `model X =
+                     model(...)` binding the module declares or imports, or a
+                     `models.<capability>` seam (§5.6, D-4). *)
 params          = param { "," param } ;
 param           = [ "*" | "**" ] IDENT [ ":" type ] [ "=" expr ] ;   (* *args / **kwargs §5.29 *)
 (* `pub` is REJECTED on `operator` and on `theorem`: neither binds an
    importable name, so a visibility marker would mean nothing (§5.18
    Granularity). Every other declaration kind below accepts it. *)
-operator_decl   = { decorator } [ "simulate" ] "operator" operator_head
-                  "(" [ params ] ")" [ "->" type ] [ "!" effect_row ]
-                  [ "by" expr ] ":" block ;
-operator_head   = operator_token
-                | "infix" STRING "precedence" precedence_class ;
+operator_decl   = { decorator } [ "simulate" ] "operator" operator_token
+                  "(" [ params ] ")" [ "->" type ] effects_by ":" block ;
 operator_token  = "+" | "-" | "*" | "/" | "//" | "%" | "&" | "|" | "^" | "<<"
                 | ">>" | "==" | "~=" ;
-precedence_class= "additive" | "multiplicative" | "comparison" | "logical" ;
-                  (* Parsed as a bare IDENT and DISCARDED: any word is accepted
-                     and none of them changes precedence yet. *)
-block           = simple_line { ";" simple_line } NEWLINE          (* inline suite *)
+                  (* Overloads a built-in operator token only; custom infix
+                     operators (`operator infix "…" precedence …`) are a parse
+                     error: no expression form can invoke one. *)
+block           = simple_line NEWLINE                              (* inline suite: one statement *)
                 | NEWLINE INDENT { contract_clause | statement } DEDENT ;
 contract_clause = ( "require" | "ensure" | "invariant" ) expr NEWLINE
                 | "check" expr NEWLINE
                 | "sem"? STRING NEWLINE
-                | "budget" kwargs NEWLINE
-                | "repair" kwargs NEWLINE               (* simulate def bodies only, §5.22 *)
+                | "budget" budget_kw { "," budget_kw } NEWLINE
                 | "use" ( "template" call_expr | "context" call_expr
-                        | "protocol" qualified_name
                         | "tools" "[" [ expr { "," expr } ] "]" ) NEWLINE ;
+                  (* `budget` and `use` are callable clauses: top-level lines
+                     of an agent, a circuit (`budget` only), a simulate def, a
+                     `def … by m`, or a simulate operator. Anywhere else
+                     (a plain def, a nested block) they are rejected. *)
+budget_kw       = ( "model_calls" | "tokens" | "agent_calls" | "spawn_depth"
+                  | "time" ) "=" expr ;
+                  (* The one budget vocabulary (§5.54 Budgets), shared with
+                     `with budget(...)` and the std.agents `Budget` record. One
+                     clause per agent/circuit/simulate def; each key at most
+                     once; an absent key is uncapped. `time` takes a duration
+                     (`time=90s`), every other key a non-negative integer
+                     constant expression; a `simulate def` accepts only
+                     `model_calls`, `tokens`, `time`. *)
 
 if_stmt         = "if" expr ":" block { "elif" expr ":" block }
                   [ "else" ":" block ] ;
@@ -87,7 +110,7 @@ while_stmt      = "while" expr ":" block ;
 loop_until_stmt = "loop" "until" expr [ "max_iters" expr ] ":" block ;
 for_stmt        = "for" pattern "in" expr ":" block ;
 simple_stmt     = simple_line NEWLINE ;
-simple_line     = assign_stmt | return_stmt | yield_stmt | emit_stmt
+simple_line     = assign_stmt | aug_assign_stmt | return_stmt | yield_stmt | emit_stmt
                 | breakpoint_stmt | "pass" | "break" | "continue" | expr ;
 assign_stmt     = "mut" IDENT [ ":" type ] "=" expr
                 | assign_target [ ":" type ] "=" expr ;
@@ -95,6 +118,10 @@ assign_target   = IDENT | tuple_pattern | struct_pattern | enum_pattern
                 | mutation_target ;
 mutation_target = atom { call_suffix | "." IDENT | subscript_suffix }
                   ( "." IDENT | subscript_suffix ) ;
+aug_assign_stmt = ( IDENT | mutation_target ) aug_op expr ;
+                  (* desugars to `target = target op expr` (§3.8); not "mut",
+                     not annotated, not a destructuring pattern *)
+aug_op          = "+=" | "-=" | "*=" | "/=" | "//=" | "%=" ;
 return_stmt     = "return" [ expr ] ;
 
 effect_row      = "{" [ effect { "," effect } ] "}" ;
@@ -104,8 +131,10 @@ effect_row      = "{" [ effect { "," effect } ] "}" ;
 effect          = "*"
                 | ("model" | "fs" | "net" | "proc" | "code" | "memory" | "db"
                 | "env" | "config" | "observe" | "event" | "policy" | "package"
-                | "ui" | "human" | "agent") "." IDENT [ "(" [ args ] ")" ]
+                | "ui" | "human" | "agent") "." IDENT [ "(" [ expr_list ] ")" ]
                 | "clock" | "random" | "ffi.call" ;
+                  (* Scope arguments are positional (`fs.write("out/**")`); a
+                     keyword argument is a parse error. *)
 
 match_stmt      = "match" expr ":" NEWLINE INDENT { case_clause } DEDENT ;
 case_clause     = "case" pattern [ "if" expr ] ":" block ;
@@ -113,7 +142,7 @@ pattern         = or_pattern ;
 or_pattern      = base_pattern { "|" base_pattern } ;
 base_pattern    = "_" | literal_pattern | regex_pattern | struct_pattern
                 | enum_pattern | tuple_pattern | bind_pattern ;
-literal_pattern = literal ;
+literal_pattern = NUMBER | STRING | "true" | "false" | "None" ;     (* no QUANTITY patterns *)
 struct_pattern  = qualified_name "(" [ IDENT "=" pattern
                   { "," IDENT "=" pattern } ] ")" ;
 enum_pattern    = qualified_name [ "(" [ pattern { "," pattern } ] ")" ] ;
@@ -144,15 +173,14 @@ prompt_type     = "Prompt" "[" type "]" ;
 
 context_decl    = [ "pub"? ] "context" IDENT ":" NEWLINE INDENT
                   { context_item } DEDENT ;
-context_item    = "model" expr NEWLINE
-                | "state" IDENT { "|" IDENT } NEWLINE
-                | "slot" IDENT "role" role_name [ "retention" expr ]
-                  [ "budget" kwargs ] "=" expr NEWLINE
+context_item    = "state" IDENT { "|" IDENT } NEWLINE       (* first state is initial *)
+                | "slot" IDENT "=" expr NEWLINE
                 | "transition" IDENT "->" IDENT "on" call_sig ":"
-                  context_block ;
-context_block   = NEWLINE INDENT { context_action | contract_clause | statement } DEDENT ;
-context_action  = ( "replace" | "append" | "drop" ) "slot" IDENT
-                  [ "role" role_name ] [ "=" expr ] NEWLINE ;
+                  context_block
+                | sem_decl | "sem"? STRING NEWLINE ;
+context_block   = NEWLINE INDENT { "replace" "slot" IDENT "=" expr NEWLINE
+                  | "ensure" expr NEWLINE | "check" expr NEWLINE } DEDENT ;
+                  (* Transition endpoints must be declared by `state`. *)
 
 sem_decl        = "sem"? qualified_name "=" STRING NEWLINE ;
 model_decl      = [ "pub"? ] "model"? IDENT "=" "model" "(" args ")" NEWLINE ;
@@ -175,51 +203,51 @@ container_decl  = [ "pub"? ] "container" IDENT ":" NEWLINE INDENT
                   { container_item } DEDENT ;
 container_item  = "args" IDENT NEWLINE
                 | "config" IDENT NEWLINE
-                | "bind" type [ "named" STRING ] [ "=" expr ] [ "lifetime" lifetime ] NEWLINE
-                | "expose" IDENT NEWLINE ;
+                | "bind" type [ "named" STRING ] [ "=" expr ] [ "lifetime" "singleton" ] NEWLINE
+                | sem_decl | "sem"? STRING NEWLINE ;
 component_decl  = [ "pub"? ] "component" IDENT ":" NEWLINE INDENT
                   { component_item } DEDENT ;
-component_item  = "lifetime" lifetime NEWLINE
+component_item  = "lifetime" "singleton" NEWLINE
                 | "inject" ":" NEWLINE INDENT { inject_field } DEDENT
-                | sem_decl | def ;
-inject_field    = IDENT ":" type [ "named" STRING ] [ "=" expr ] NEWLINE ;
+                | sem_decl | "sem"? STRING NEWLINE | def ;
+inject_field    = IDENT ":" type [ "named" STRING ] NEWLINE ;
 provide_decl    = [ "pub"? ] "provide" IDENT "(" [ params ] ")" "->" type
-                  [ "lifetime" lifetime ] ":" block ;
-lifetime        = "transient" | "singleton" | "scoped" "(" IDENT ")" ;
-                  (* Parsed and DISCARDED wherever it appears as a trailing
-                     clause: any word parses, none is enforced yet. *)
+                  [ "lifetime" "singleton" ] ":" block ;
+                  (* `singleton` is the one implemented lifetime: the first
+                     result is reused, different arguments raise
+                     `SingletonConflict`. `transient`/`scoped(...)` are rejected. *)
 inject_expr     = "inject" type [ "named" STRING ] ;
 
 collector_decl  = [ "pub"? ] "collector" IDENT ":" NEWLINE INDENT
                   { collector_item } DEDENT ;
-collector_item  = IDENT ":" type [ "mode" collector_mode ] [ "retention" expr ] NEWLINE
-                | "export" qualified_name kwargs NEWLINE
-                | "strict" NEWLINE ;
-collector_mode  = "series" | "histogram" | "stack" | "set" | "counts" | "bag"
-                | "last" ;
-                  (* Parsed and DISCARDED: `collector_item` swallows the whole
-                     trailing `mode`/`retention` tail, so any word parses. *)
+collector_item  = IDENT ":" type [ "=" expr ]
+                  { "mode" collector_mode | "retention" retention } NEWLINE
+                | "export" "local" NEWLINE ;
+                  (* `mode` and `retention` each at most once, either order.
+                     `export local` writes `.sema/collectors/<Name>.json` at
+                     run end; it is the only sink. *)
+collector_mode  = "series" | "set" | "bag" | "last" ;   (* default `series` *)
+retention       = ( "ring" | "limit" ) "(" NUMBER ")" ;   (* positive int literal *)
 tap_expr        = expr "|>" collector_sink ;
 collector_sink  = qualified_name [ "(" [ args ] ")" ] ;
 
-worker_decl     = [ "pub"? ] "worker" IDENT ":" NEWLINE INDENT
-                  { worker_item } DEDENT ;
-worker_item     = "lane" IDENT NEWLINE
-                | "workers" ( "auto" | expr ) NEWLINE
-                | "batch" kwargs NEWLINE | queue_clause
-                | "merge" parallel_merge NEWLINE
-                | "on_error" parallel_error NEWLINE
-                | "budget" kwargs NEWLINE ;
 parallel_expr   = "parallel" [ "stream" ] postfix_expr parallel_op lambda_expr
                   [ parallel_opts ]
                 | "parallel" postfix_expr "reduce" postfix_expr "with" lambda_expr
                   [ parallel_opts ]
                 | "parallel" list_comp ;
 parallel_op     = "map" | "filter" | "find" | "any" | "all" ;
-parallel_opts   = [ "by" expr ] [ parallel_merge ] [ "limit" expr ]
-                  [ "chunk" expr ] [ "on_error" parallel_error ] ;
+parallel_opts   = [ parallel_merge ] [ "limit" expr ] [ "chunk" expr ]
+                  [ "on_error" parallel_error ] ;
 parallel_merge  = "ordered" | "unordered" | "stable" ;
 parallel_error  = "fail_fast" | "collect" | "skip" ;
+                  (* §5.17, D153: the reference executor runs `parallel`
+                     sequentially in input order, so every merge mode,
+                     `limit` and `chunk` hold by construction; only
+                     `parallel [agent(x) for x in xs]` fans out, sized by
+                     `[scheduler] max_agent_parallel`. `collect` applies to
+                     `map` only, `skip` to `map`/`filter`. `by <profile>` and
+                     `worker` declarations are rejected. *)
 
 expr            = lambda_expr ;
 lambda_expr     = conditional_expr
@@ -280,51 +308,67 @@ semantics_pred  = "semantics" "(" STRING { "," expr } [ "," kwargs ] ")" ;
 policy_decl     = [ "pub"? ] "policy" IDENT ":" NEWLINE INDENT
                   { policy_rule } DEDENT ;
 policy_attach   = "policy" "attach" IDENT NEWLINE ;     (* module-level attachment, §5.8 *)
-policy_rule     = policy_single | policy_group | example_single | example_group
-                | "budget" IDENT comparator expr NEWLINE
-                | "justification" STRING NEWLINE ;
-policy_single   = "allow" effect_list [ "except" except_list ] [ "where" expr ] NEWLINE
-                | "forbid" [ "cap" ] effect_list [ "except" except_list ]
-                  [ "where" expr ] NEWLINE ;
-policy_group    = "allow" ":" NEWLINE INDENT
-                  { effect_list [ "except" except_list ] [ "where" expr ] NEWLINE } DEDENT
-                | "forbid" [ "cap" ] ":" NEWLINE INDENT
-                  { effect_list [ "except" except_list ] [ "where" expr ] NEWLINE } DEDENT ;
+policy_rule     = policy_single | policy_group | example_group
+                | "justification" STRING NEWLINE ;      (* quoted in every denial *)
+policy_single   = ( "allow" | "forbid" [ "cap" ] ) effect_list
+                  [ "except" except_list ] NEWLINE ;
+policy_group    = ( "allow" | "forbid" [ "cap" ] ) ":" NEWLINE INDENT
+                  { effect_list [ "except" except_list ] NEWLINE } DEDENT ;
 effect_list     = effect { "," effect } ;
 except_list     = ( effect | STRING ) { "," ( effect | STRING ) } ;
-comparator      = "<=" | "<" | "==" ;
-example_single  = "example" ( "allow" | "deny" ) ":" expr NEWLINE ;
 example_group   = "examples" ":" NEWLINE INDENT { example_case } DEDENT ;
 example_case    = ( "allow" | "deny" ) ":" NEWLINE INDENT { expr NEWLINE } DEDENT ;
+                  (* A denial rule is `forbid`; `deny:` exists only as the
+                     denied-example group inside `examples:`. Policy `deny`
+                     rules, `where` predicates and `budget` rules are
+                     rejected: the governor decides on the effect path and
+                     its scope only. *)
 
 monitor_decl    = [ "pub"? ] "monitor"? IDENT "on" qualified_name ":"
-                  NEWLINE INDENT
-                  "capture" expr_list NEWLINE
-                  "baseline" ( "from" IDENT | STRING ) NEWLINE
-                  "test" expr NEWLINE
-                  { "on" IDENT ":" block } DEDENT ;
+                  NEWLINE INDENT { monitor_item } DEDENT ;
+monitor_item    = "capture" expr_list NEWLINE
+                | "test" "conformal_martingale" "(" [ "alpha" "=" NUMBER ] ")" NEWLINE
+                | "on" ( "drifted" | "undecided" ) ":" block
+                | "sem"? STRING NEWLINE ;
+                  (* `capture` names the scored channels (required when the
+                     target returns a struct; a bare result-field name
+                     abbreviates `result.<name>`). `alpha` is a float literal
+                     in (0, 0.5], default 0.01. *)
 
-supervise       = [ "pub"? ] "supervise"? IDENT ":" NEWLINE INDENT
-                  [ "restart" kwargs NEWLINE ] [ "fallback" expr NEWLINE ]
-                  [ "heal" kwargs ":" heal_block ] { statement } DEDENT ;
-heal_block      = NEWLINE INDENT { "require" expr NEWLINE }
-                  [ "rollout" IDENT { "->" IDENT } NEWLINE ] DEDENT ;
+supervise       = "supervise"? [ IDENT ] ":" NEWLINE INDENT
+                  { supervise_item } DEDENT ;
+supervise_item  = "restart" restart_kw { "," restart_kw } NEWLINE
+                | "fallback" expr NEWLINE
+                | "heal" [ heal_kw { "," heal_kw } ] ":" heal_block
+                | statement ;
+                  (* `restart`/`fallback`/`heal` are read only as direct lines
+                     of the `supervise:` block; kwargs on the `supervise`
+                     line itself are rejected. *)
+restart_kw      = ( "limit" | "window" ) "=" expr ;
+heal_kw         = ( "attempts" | "window" ) "=" expr ;
+                  (* `limit`/`attempts` count admissions inside a sliding
+                     `window` (a duration such as `60s` or `1h`), both
+                     enforced (§5.11). *)
+heal_block      = NEWLINE INDENT { "require" expr NEWLINE
+                  | "rollout" IDENT { "->" IDENT } NEWLINE } DEDENT ;
 
 event_decl      = [ "pub"? ] "event"? IDENT ":" NEWLINE INDENT
-                  { field_decl | sem_decl | contract_clause
-                  | "key" qualified_name NEWLINE } DEDENT ;
+                  { field_decl | sem_decl | "sem"? STRING NEWLINE } DEDENT ;
 emit_stmt       = "emit" qualified_name "(" [ args ] ")" ;
+                  (* checked against the declared fields: unknown or missing
+                     fields are TypeErrors, defaults fill omitted fields, a
+                     field `where` refinement is checked at the emit. *)
 subscriber_decl = [ "pub"? ] "subscriber"? IDENT "on" qualified_name ":"
                   NEWLINE INDENT
-                  [ "sem"? STRING NEWLINE ] [ "where" expr NEWLINE ]
-                  [ queue_clause ]
-                  "handle" IDENT [ "!" effect_row ] ":" block DEDENT ;
-queue_clause    = "queue" expr [ "," "on_full" "=" IDENT ] NEWLINE ;
+                  [ "sem"? STRING NEWLINE ]
+                  "handle" [ IDENT ] [ "!" effect_row ] ":" block DEDENT ;
+                  (* Exactly one `handle`. A row confines the handler like a
+                     function row; without one it runs under the emitter's
+                     frame. Delivery is synchronous at the `emit`. *)
 
 ported_def      = "ported"? "def" IDENT "(" [ params ] ")" [ "->" type ]
                   "from" STRING ":" ported_block ;
-ported_block    = NEWLINE INDENT { contract_clause
-                  | "differential" "against" IDENT NEWLINE } DEDENT ;
+ported_block    = NEWLINE INDENT { contract_clause } DEDENT ;
 ported_import   = "ported"? "import" STRING "as" IDENT NEWLINE ;
 native_import   = "native"? "import" ( qualified_name | STRING ) [ "as" IDENT ] NEWLINE ;
 bridge_decl     = [ "pub"? ] "bridge" bridge_mode IDENT [ "from" STRING ] ":"
@@ -337,11 +381,11 @@ bridge_expose   = "expose" def
 foreign_block   = "begin" IDENT NEWLINE FOREIGN_TEXT "end" IDENT NEWLINE ;
 bridge_meta     = ( "deps" STRING { [ "," ] STRING } | "link" STRING kwargs
                 | "checksum" STRING | "symbol" STRING
-                | "timeout_ms" ( NUMBER | STRING ) ) NEWLINE ;
+                | "timeout" QUANTITY ) NEWLINE ;
                   (* One `deps` line may pin several requirements and the
-                     separating commas are optional. `timeout_ms` is the
-                     per-request ceiling: at most one per bridge, one base-10
-                     integer or a quoted string holding one. *)
+                     separating commas are optional. `timeout` is the
+                     per-request ceiling: at most one per bridge, a duration
+                     literal within 1ms..=300s (`timeout 5s`). *)
 
 scope_block     = "scope" ":" block ;
 spawn_expr      = "spawn" call_expr ;
@@ -353,8 +397,9 @@ assure_decl     = "assure"? ( "bronze" | "silver" | "gold" ) NEWLINE ;
 test_decl       = "test"? STRING ":" block ;            (* verification entry point, §5.7 *)
 service_decl    = [ "pub"? ] "service"? IDENT "at" expr ":" NEWLINE INDENT
                   { def_sig | sem_decl | "sem"? STRING NEWLINE
-                  | "budget" kwargs NEWLINE
-                  | "use" "protocol" qualified_name NEWLINE } DEDENT ;
+                  | "budget" service_kw { "," service_kw } NEWLINE } DEDENT ;
+service_kw      = "time" "=" expr                       (* a duration, 1ms..=60s *)
+                | "retries" "=" NUMBER ;                (* 0..=5 *)
 yield_stmt      = "yield" expr ;                        (* stream def bodies only, §5.25 *)
 breakpoint_stmt = "breakpoint" [ "when" ( semantics_pred | expr ) ] ;  (* §5.26 *)
 equation_decl   = [ "pub"? ] "equation" IDENT "(" [ params ] ")" [ "->" type ]
@@ -413,12 +458,26 @@ call_sig        = qualified_name "(" [ params ] ")" ;
 
 type            = union_type ;
 union_type      = primary_type { "|" primary_type } ;
-primary_type    = qualified_name [ "[" type { "," type } "]" ]
+primary_type    = "Quantity" "[" unit_expr "]"              (* §5.55: dimension *)
+                | qualified_name [ "[" type { "," type } "]" ]
                 | "(" [ type { "," type } [ "," ] ] ")"
                 | "(" [ type { "," type } ] ")" "->" type [ "!" effect_row ]
                 | "None" ;
 qualified_name  = IDENT { "." IDENT } ;
-literal         = NUMBER | STRING | "true" | "false" | "None" ;
+literal         = NUMBER | QUANTITY | STRING | "true" | "false" | "None" ;
+
+(* Quantity literals (§5.55, D149, D154). A numeric literal immediately
+   followed by a unit is ONE lexer token; `2.5nm` denotes Quantity(2.5, "nm").
+     QUANTITY     = NUMBER unit_symbol [ "^" [ "-" | "+" ] DIGITS ] ;
+                                    (* no spaces: `310K`, `5mM`, `2m^2`, `1s^-1` *)
+     unit_symbol  = UNIT | PREFIX UNIT ;   (* exact symbol first, then one SI
+                                              prefix + prefixable unit *)
+   UNIT/PREFIX are the fixed tables of `sema_syntax::units`; any other
+   identifier glued to a number (`5x`) is a lex error. *)
+unit_expr       = unit_factor { ( "*" | "/" ) unit_factor } ;   (* left-assoc *)
+unit_factor     = ( IDENT | "1" | "(" unit_expr ")" ) [ "^" [ "-" ] INT ] ;
+                  (* the same grammar as unit strings `Quantity(x, "m^2/s")`,
+                     which also accept `·` and juxtaposition for products *)
 
 (* Interpolated token bodies are lexer-delimited; the parser recursively parses
    each expression and preserves the optional format suffix verbatim. *)
@@ -426,6 +485,7 @@ interpolation   = "{" expr [ ":" format_spec ] "}" ;
 format_spec     = { FORMAT_CHAR } ;
 
 (* INDENT/DEDENT are emitted from leading spaces after NEWLINE. Blank and
-   comment-only lines do not affect indentation. IDENT, NUMBER, STRING,
-   FORMAT_CHAR, CHAR, RAW, and HEX are lexer tokens; `#` starts a line comment. *)
+   comment-only lines do not affect indentation. IDENT, NUMBER, QUANTITY,
+   STRING, FORMAT_CHAR, CHAR, RAW, and HEX are lexer tokens; `#` starts a line
+   comment. *)
 ```

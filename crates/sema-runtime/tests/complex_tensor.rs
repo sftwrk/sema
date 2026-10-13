@@ -163,7 +163,7 @@ fn oracle(python: &OsStr, cases: &[Case]) -> Vec<(String, Vec<usize>, Vec<(f64, 
     const SCRIPT: &str = r#"
 import numpy as np, torch, sys
 assert np.__version__ == '2.4.6', np.__version__
-assert torch.__version__.split('+', 1)[0] == '2.12.1', torch.__version__
+assert torch.__version__.split('+', 1)[0] == '2.14.1', torch.__version__
 print('VERSIONS|' + np.__version__ + '|' + torch.__version__)
 for line in sys.stdin:
     fields = line.split()
@@ -217,7 +217,7 @@ for line in sys.stdin:
     let mut lines = stdout.lines();
     let versions = lines.next().unwrap().split('|').collect::<Vec<_>>();
     assert_eq!(versions[..2], ["VERSIONS", "2.4.6"]);
-    assert_eq!(versions[2].split('+').next(), Some("2.12.1"));
+    assert_eq!(versions[2].split('+').next(), Some("2.14.1"));
     lines
         .map(|line| {
             let mut fields = line.split('|');
@@ -291,7 +291,7 @@ fn reduction_oracle(
     const SCRIPT: &str = r#"
 import numpy as np, torch, sys
 assert np.__version__ == '2.4.6', np.__version__
-assert torch.__version__.split('+', 1)[0] == '2.12.1', torch.__version__
+assert torch.__version__.split('+', 1)[0] == '2.14.1', torch.__version__
 print('VERSIONS|' + np.__version__ + '|' + torch.__version__)
 for line in sys.stdin:
     raw = list(map(float, line.split()))
@@ -352,7 +352,7 @@ print(','.join(map(str, nout.shape)) + '|' + ';'.join(repr(float(x.real))+','+re
     let mut lines = stdout.lines();
     let versions = lines.next().unwrap().split('|').collect::<Vec<_>>();
     assert_eq!(versions[..2], ["VERSIONS", "2.4.6"]);
-    assert_eq!(versions[2].split('+').next(), Some("2.12.1"));
+    assert_eq!(versions[2].split('+').next(), Some("2.14.1"));
     lines
         .map(|line| {
             let (shape, values) = line.split_once('|').unwrap();

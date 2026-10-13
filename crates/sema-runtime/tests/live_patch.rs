@@ -87,21 +87,24 @@ def repair(prompt: str, max_tokens: int) -> str !{}:
     return \"def risky() -> int:\\n    return 42\"
 def risky() -> int !{code.patch}:
     return 1 / (7 - 7)
-def main() -> None !{code.patch, model.invoke}:
+def main() -> int !{code.patch, model.invoke, observe.record}:
     supervise batch:
-        restart limit=1, window=\"60s\"
+        restart limit=1, window=60s
         fallback 0
-        heal budget=1, window=\"24h\", scope=patch:
+        heal attempts=1, window=24h:
             require true
             rollout shadow -> canary -> full
-        print(risky())
-    print(\"complete\")
+        return risky()
 ";
 
 #[test]
 fn heal_live_applies_patch_and_reruns() {
     let (res, lines) = run(LIVE, HEAL_LIVE);
-    assert!(res.is_ok(), "the run recovers by self-repair: {res:?}");
+    assert_eq!(
+        res.as_deref(),
+        Ok("42"),
+        "live repair returns the repaired work value"
+    );
     // The patch was accepted AND applied live, then the work retried.
     assert!(
         lines.iter().any(
@@ -127,7 +130,11 @@ fn heal_live_applies_patch_and_reruns() {
 #[test]
 fn heal_stays_staged_when_live_disabled() {
     let (res, lines) = run(STAGED, HEAL_LIVE);
-    assert!(res.is_ok(), "still recovers, but via fallback");
+    assert_eq!(
+        res.as_deref(),
+        Ok("0"),
+        "staged repair returns the fallback value"
+    );
     // Gates hold, but with live off the patch is only staged, not applied.
     assert!(lines.iter().any(|l| l.contains("\"kind\":\"modification\"") && l.contains("\"status\":\"staged\"")), "staged, not applied");
     assert!(
@@ -143,7 +150,7 @@ fn heal_stays_staged_when_live_disabled() {
 }
 
 // A provider whose "fix" still fails, so a live-applied patch fails again and
-// the gauntlet re-enters — proving `heal budget=N` bounds the attempts.
+// the gauntlet re-enters — proving `heal attempts=N` bounds the attempts.
 const HEAL_BUDGET_TWO: &str = "\
 @provides(\"generate\")
 def repair(prompt: str, max_tokens: int) -> str !{}:
@@ -151,24 +158,24 @@ def repair(prompt: str, max_tokens: int) -> str !{}:
 def boom() -> int !{code.patch}:
     ensure false
     return 1
-def main() -> None !{code.patch, model.invoke}:
+def main() -> int !{code.patch, model.invoke, observe.record}:
     supervise s:
         restart limit=0
         fallback 7
-        heal budget=2:
+        heal attempts=2:
             require true
-        print(boom())
-    print(\"recovered\")
+        return boom()
 ";
 
 #[test]
 fn heal_budget_bounds_gauntlet_attempts() {
     let (res, lines) = run(LIVE, HEAL_BUDGET_TWO);
-    assert!(
-        res.is_ok(),
-        "recovers via fallback after the budget: {res:?}"
+    assert_eq!(
+        res.as_deref(),
+        Ok("7"),
+        "exhausted healing returns the fallback value"
     );
-    // Exactly two gauntlet attempts (budget=2), numbered in the journal.
+    // Exactly two gauntlet attempts (attempts=2), numbered in the journal.
     let attempts: Vec<&String> = lines
         .iter()
         .filter(|l| l.contains("\"decision\":\"heal\"") && l.contains("\"verdict\":\"attempt\""))
@@ -176,16 +183,16 @@ fn heal_budget_bounds_gauntlet_attempts() {
     assert_eq!(
         attempts.len(),
         2,
-        "budget=2 allows exactly two gauntlet attempts: {attempts:?}"
+        "attempts=2 allows exactly two gauntlet attempts: {attempts:?}"
     );
     assert!(attempts[0].contains("\"attempt\":\"1\""));
     assert!(attempts[1].contains("\"attempt\":\"2\""));
-    // The budget exhausted → the scope recovered via fallback.
+    // The attempts exhausted → the scope recovered via fallback.
     assert!(
         lines
             .iter()
             .any(|l| l.contains("\"decision\":\"fallback\"")),
-        "fallback after budget exhaustion"
+        "fallback after attempts exhaustion"
     );
 }
 
@@ -193,11 +200,11 @@ const HEAL_BUDGET_INVALID: &str = "\
 def boom() -> int !{}:
     ensure false
     return 1
-def main() -> None !{code.patch, model.invoke}:
+def main() -> None !{code.patch, model.invoke, observe.record}:
     supervise s:
         restart limit=0
         fallback 7
-        heal budget=0:
+        heal attempts=0:
             require true
         print(boom())
     print(\"recovered\")
@@ -205,12 +212,28 @@ def main() -> None !{code.patch, model.invoke}:
 
 #[test]
 fn heal_budget_is_fail_closed() {
-    // `budget=0` (or any non-positive/non-integer) is a typed error at the
-    // first gauntlet attempt — never a silent default.
+    // `attempts=0` (or any non-positive/non-integer) is a typed error —
+    // never a silent default. A literal is now rejected before execution.
     let (res, _) = run(STAGED, HEAL_BUDGET_INVALID);
     let err = res.unwrap_err();
     assert!(
-        err.contains("HealConfigError") && err.contains("positive integer"),
-        "fail-closed budget parse: {err}"
+        err.contains("`heal attempts=` must be a positive integer"),
+        "fail-closed attempts parse: {err}"
+    );
+}
+
+#[test]
+fn hotpatch_runs_the_clause_validation() {
+    // A patched body may not smuggle in a clause nothing reads: the same
+    // `ClauseError` the loader raises, before anything is installed.
+    let (res, _) = run(
+        LIVE,
+        "def v() -> int !{}:\n    return 1\ndef main() -> int !{code.patch}:\n    code.hotpatch(\"def v() -> int:\\n    restart limit=1\\n    return 2\")\n    return v()\n",
+    );
+    let err = res.unwrap_err();
+    assert!(
+        err.contains("ClauseError")
+            && err.contains("`restart` is a clause of a `supervise:` block"),
+        "{err}"
     );
 }

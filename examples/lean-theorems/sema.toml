@@ -5,6 +5,9 @@ version = "0.1.0"
 
 [assurance]
 default = "gold"
+# Whole-project Gold tests require managed real Lean 4.10.0 on PATH.
+# Ordinary run --profile hermetic remains no-kernel; Gold is not that lane.
 
 [notes]
-status = "runnable; deterministic (no model calls); theorems elaborate without spawning Lean"
+# Development and Gold process evidence remain CheckedUntrusted, not Verified.
+status = "runnable hermetic six-declaration elaboration and 31 concrete regressions; --profile development requires actual installed Lean 4.10.0 and returns only CheckedUntrusted; confined immutable production remains unavailable"

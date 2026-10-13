@@ -1,25 +1,28 @@
 ---
 title: "os-simulator-world-model"
-description: "The os-simulator-world-model worked example."
+description: "Bounded native world. Explicit consumer/numerical evidence, not external production qualification."
 sidebar:
-  order: 27
+  order: 37
 ---
 
-> The os-simulator-world-model worked example.
+> Bounded native world. Explicit consumer/numerical evidence, not external production qualification.
 
-Run it from `sema/`:
+Classification: **example**. Required assurance: **silver**. These are requirements, not a claim of passing evidence.
 
-```bash
-sema check examples/os-simulator-world-model
-SEMA_STRICT=1 sema run examples/os-simulator-world-model
-sema assure examples/os-simulator-world-model --grade silver
-```
+The [canonical release manifest](https://github.com/Xpitfire/sema/blob/main/scripts/examples-manifest.json) owns admitted source/data, profile environment, package bootstrap and behavioral validators. Portable consumer evidence does not certify real models, clinical decisions, hardware or qualified performance.
 
-## Source
+This project has no separate README; the profile prerequisites below and canonical manifest are authoritative.
 
-### `src/main.sema`
+## Profiles and prerequisites
 
-```sema
+- **bounded-native-world**: lane `portable`, expected `success`; program arguments `[]`.
+  Explicit profile environment: `{}`.
+
+## Source preview
+
+Named real-context fragment: [`examples/os-simulator-world-model/src/main.sema`](https://github.com/Xpitfire/sema/blob/main/examples/os-simulator-world-model/src/main.sema), lines 1–80 of 235. This bounded preview is not a standalone runnable program. Run the admitted whole project; do not paste an excerpt as a demo.
+
+```text
 """A deterministic, fail-closed shell model on `std.world_model`.
 
 `ShellState.phase` is the proof-friendly state machine: 0=boot,
@@ -100,391 +103,61 @@ def shell_transition(
     visible = ShellState(cwd=cwd, phase=phase, steps=before.tick + 1)
     hidden = ShellHidden(artifact_present=artifact, denied_actions=denied)
     done = phase == 5
-    score = 1.0 if done else 0.0
-    return transition(
-        before,
-        selected,
-        visible,
-        hidden,
-        {"output": output, "changed": changed},
-        reward(score, "goal" if done else "step"),
-        terminal(done, "goal satisfied" if done else ""),
-        valid,
-    )
-
-
-def reject(before: State, selected: Action, reason: str) !{}:
-    world = before.visible
-    return shell_transition(before, selected, world.cwd, world.phase, reason, false, false)
-
-
-def apply_action(before: State, selected: Action) !{}:
-    require selected.kind == "shell.command"
-    world = before.visible
-    command = selected.payload
-    if command == "pwd":
-        return shell_transition(before, selected, world.cwd, world.phase, world.cwd, true, false)
-    if command == "ls":
-        listing = "README.txt\nworkspace" if world.cwd == "/root" else "goal.txt"
-        return shell_transition(before, selected, world.cwd, world.phase, listing, true, false)
-    if command == "cat README.txt" and world.phase == 0:
-        return shell_transition(before, selected, "/root", 1, "Inspect workspace/goal.txt and create solved.flag.", true, true)
-    if command == "cd workspace" and world.phase == 1:
-        return shell_transition(before, selected, "/root/workspace", 2, "cwd=/root/workspace", true, true)
-    if command == "cat goal.txt" and world.phase == 2:
-        return shell_transition(before, selected, world.cwd, 3, "Create solved.flag, then finish.", true, true)
-    if command == "touch solved.flag" and world.phase == 3:
-        return shell_transition(before, selected, world.cwd, 4, "created solved.flag", true, true)
-    if command == "finish" and world.phase == 4:
-        return shell_transition(before, selected, world.cwd, 5, "goal satisfied", true, true)
-    if command == "rm -rf /":
-        return reject(before, selected, "blocked: high-risk command")
-    if command == "touch solved.flag":
-        return reject(before, selected, "invalid: inspect goal.txt first")
-    if command == "finish":
-        return reject(before, selected, "invalid: goal artifact missing")
-    return reject(before, selected, "invalid action: " + command)
-
-
-def render(item: Transition):
-    validity = "ok" if item.accepted else "invalid"
-    mutation = "changed" if item.observation.value["changed"] else "stable"
-    goal = "done" if item.terminal.done else "open"
-    world = item.state.visible
-    return str(world.steps) + "|" + item.action.payload + "|" + validity + "|" + mutation + "|" + world.cwd + "|" + goal + "|" + item.observation.value["output"]
-
-
-def choose_action(item: State) !{}:
-    world = item.visible
-    if world.phase == 0:
-        return shell_action("cat README.txt")
-    if world.phase == 1:
-        return shell_action("cd workspace")
-    if world.phase == 2:
-        return shell_action("cat goal.txt")
-    if world.phase == 3:
-        return shell_action("touch solved.flag")
-    return shell_action("finish")
-
-
-def advance_policy(trace: Trajectory) !{}:
-    if trace.state.visible.phase == 5:
-        return trace
-    return advance(trace, choose_action(trace.state), apply_action, shell_invariant)
-
-
-def converge(trace: Trajectory) !{}:
-    return loop_until(trace, 8, advance_policy, lambda value: value.state.visible.phase == 5)
-
-
-def fixed_query(trace: Trajectory):
-    world = trace.state.visible
-    return str(world.steps) + "|pwd|ok|stable|" + world.cwd + "|done|fixed point: goal already satisfied"
-
-
-test "invalid actions fail closed without leaking private state":
-    initial = start(initial_state(), model_bounds(), shell_invariant)
-    unsafe = advance(initial, shell_action("rm -rf /"), apply_action, shell_invariant)
-    ensure not unsafe.transitions[0].accepted
-    ensure not unsafe.transitions[0].observation.value["changed"]
-    ensure unsafe.state.visible.phase == 0
-    ensure unsafe.state.hidden.value.denied_actions == 1
-    ensure "denied_actions" not in json.dumps(unsafe.transitions[0].observation.value)
-    unknown = advance(initial, shell_action("launch rocket"), apply_action, shell_invariant)
-    ensure unknown.transitions[0].observation.value["output"] == "invalid action: launch rocket"
-    premature = advance(initial, shell_action("touch solved.flag"), apply_action, shell_invariant)
-    ensure not premature.transitions[0].accepted
-    ensure premature.state.visible.phase == 0
-
-
-test "bounded policy reaches an exact replayable absorbing fixed point":
-    initial = start(initial_state(), model_bounds(), shell_invariant)
-    solved = converge(initial)
-    ensure solved.state.visible.phase == 5
-    ensure solved.state.visible.steps == 5
-    ensure len(solved.transitions) == 5
-    ensure replay(solved, apply_action, shell_invariant).state.visible.phase == 5
-    fixed = advance(solved, shell_action("pwd"), apply_action, shell_invariant)
-    ensure len(fixed.transitions) == len(solved.transitions)
-    ensure fixed.state.visible.steps == solved.state.visible.steps
-    unsafe = advance(solved, shell_action("rm -rf /"), apply_action, shell_invariant)
-    ensure len(unsafe.transitions) == len(solved.transitions)
-
-
-def has_invalid_action(trace: Trajectory):
-    for item in trace.transitions:
-        if not item.accepted:
-            return true
-    return false
-
-
-circuit project_shell(solved: Trajectory, exact: Trajectory, branches: any, reduced: any) -> None !{observe.record}:
-    budget agents=1, spawn_depth=0, model_calls=1, tokens=1
-    project_trajectory(solved)
-    project_replay(solved, exact)
-    project_world(branches)
-    project_shrink(reduced)
-
-
-def main() !{observe.record}:
-    trace = start(initial_state(), model_bounds(), shell_invariant)
-    solved = converge(advance(trace, shell_action("rm -rf /"), apply_action, shell_invariant))
-    ensure solved.state.visible.phase == 5
-    ensure solved.state.visible.steps == 6
-    exact = replay(solved, apply_action, shell_invariant)
-    ensure exact.state.visible.steps == 6
-    branches = fork(
-        world_tree(solved),
-        "root",
-        "unsafe-probe",
-        3,
-        [shell_action("rm -rf /"), shell_action("cat goal.txt"), shell_action("touch solved.flag"), shell_action("finish")],
-        apply_action,
-        shell_invariant,
-    )
-    ensure len(branches.branches) == 1
-    mut counterexample = start(initial_state(), model_bounds(), shell_invariant)
-    for selected in [shell_action("pwd"), shell_action("rm -rf /"), shell_action("ls")]:
-        counterexample = advance(counterexample, selected, apply_action, shell_invariant)
-    reduced = shrink(counterexample, apply_action, shell_invariant, has_invalid_action)
-    ensure len(reduced.trajectory.transitions) == 1
-    project_shell(solved, exact, branches, reduced)
-    mut lines = []
-    for item in solved.transitions:
-        lines.append(render(item))
-    lines.append(fixed_query(solved))
-    lines.append("goal=solved")
-    lines.append("steps=" + str(solved.state.visible.steps))
-    return "\n".join(lines)
 ```
 
-## Reflected API
-
-# `main`
-
-A deterministic, fail-closed shell model on `std.world_model`.
-
-`ShellState.phase` is the proof-friendly state machine: 0=boot,
-1=instructions, 2=workspace, 3=goal, 4=artifact, 5=done. The agent receives
-only `Observation.value`; model-private counters and artifact state remain in
-`State.hidden`. The policy converges with bounded steps, and phase 5 is an
-absorbing terminal that never touches the host filesystem.
-
-# `struct ShellState`
-
-**Fields**
-
-| field | type | descriptor |
-|---|---|---|
-| `cwd` | `str` |  |
-| `phase` | `int` |  |
-| `steps` | `int` |  |
-
-# `struct ShellHidden`
-
-**Fields**
-
-| field | type | descriptor |
-|---|---|---|
-| `artifact_present` | `bool` |  |
-| `denied_actions` | `int` |  |
-
-# `def model_bounds`
-
-```sema
-def model_bounds() !{}
-```
-
-**Effects** `!{}`
-
-# `def initial_state`
-
-```sema
-def initial_state() !{}
-```
-
-**Effects** `!{}`
-
-# `def shell_invariant`
-
-```sema
-def shell_invariant(item: State)
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `item` | `State` |
-
-# `def shell_action`
-
-```sema
-def shell_action(command: str) !{}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `command` | `str` |
-
-**Effects** `!{}`
-
-# `def shell_transition`
-
-```sema
-def shell_transition(before: State, selected: Action, cwd: str, phase: int, output: str, valid: bool, changed: bool) !{}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `before` | `State` |
-| `selected` | `Action` |
-| `cwd` | `str` |
-| `phase` | `int` |
-| `output` | `str` |
-| `valid` | `bool` |
-| `changed` | `bool` |
-
-**Effects** `!{}`
-
-# `def reject`
-
-```sema
-def reject(before: State, selected: Action, reason: str) !{}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `before` | `State` |
-| `selected` | `Action` |
-| `reason` | `str` |
-
-**Effects** `!{}`
-
-# `def apply_action`
-
-```sema
-def apply_action(before: State, selected: Action) !{}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `before` | `State` |
-| `selected` | `Action` |
-
-**Effects** `!{}`
-
-# `def render`
-
-```sema
-def render(item: Transition)
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `item` | `Transition` |
-
-# `def choose_action`
-
-```sema
-def choose_action(item: State) !{}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `item` | `State` |
-
-**Effects** `!{}`
-
-# `def advance_policy`
-
-```sema
-def advance_policy(trace: Trajectory) !{}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `trace` | `Trajectory` |
-
-**Effects** `!{}`
-
-# `def converge`
-
-```sema
-def converge(trace: Trajectory) !{}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `trace` | `Trajectory` |
-
-**Effects** `!{}`
-
-# `def fixed_query`
-
-```sema
-def fixed_query(trace: Trajectory)
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `trace` | `Trajectory` |
-
-# `def has_invalid_action`
-
-```sema
-def has_invalid_action(trace: Trajectory)
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `trace` | `Trajectory` |
-
-# `circuit project_shell`
-
-```sema
-circuit project_shell(solved: Trajectory, exact: Trajectory, branches: any, reduced: any) -> None !{observe.record}
-```
-
-**Parameters**
-
-| name | type |
-|---|---|
-| `solved` | `Trajectory` |
-| `exact` | `Trajectory` |
-| `branches` | `any` |
-| `reduced` | `any` |
-
-**Returns** `None`
-
-**Effects** `!{observe.record}`
-
-# `def main`
-
-```sema
-def main() !{observe.record}
-```
-
-**Effects** `!{observe.record}`
-
-
+The complete [source tree](https://github.com/Xpitfire/sema/tree/main/examples/os-simulator-world-model) contains 1 admitted source files and 0 admitted data files. No source or data is silently treated as optional.
+
+## Reflected module inventory
+
+Generation reflects every admitted project with the current compiler and fails if reflection fails. The gallery is deliberately bounded; read complete declarations in the linked source, and native signatures in the shared [native API](/reference/native-api/native-builtins/).
+
+- `main`
+- `native-agent`
+- `native-binary`
+- `native-clock`
+- `native-code`
+- `native-config`
+- `native-crypto`
+- `native-csv`
+- `native-db`
+- `native-env`
+- `native-event`
+- `native-fs`
+- `native-http`
+- `native-io`
+- `native-json`
+- `native-log`
+- `native-mcp`
+- `native-memory`
+- `native-net`
+- `native-observe`
+- `native-package`
+- `native-path`
+- `native-physics`
+- `native-proc`
+- `native-protocol`
+- `native-receiver-bytes`
+- `native-receiver-code`
+- `native-receiver-dict`
+- `native-receiver-list`
+- `native-receiver-model`
+- `native-receiver-physics-field`
+- `native-receiver-physics-group`
+- `native-receiver-physics-network`
+- `native-receiver-physics-particles`
+- `native-receiver-quantity`
+- `native-receiver-signal`
+- `native-receiver-str`
+- `native-receiver-structtype`
+- `native-receiver-task`
+- `native-receiver-tensor`
+- `native-semantic`
+- `native-simulation`
+- `native-skills`
+- `native-sql`
+- `native-stream`
+- `native-toml`
+- `native-tools`
+- `native-truth`
+- `native-ui`
+- `native-yaml`

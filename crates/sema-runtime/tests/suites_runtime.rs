@@ -49,8 +49,12 @@ fn collector_ring_and_set_and_export() {
     let src = "collector M:\n\
 \x20   loss: f64 mode series retention ring(3)\n\
 \x20   label: str mode set\n\
-\x20   export local path=\"out/m.json\"\n\n\
+\x20   gauge: f64 mode last\n\
+\x20   capped: f64 mode series retention limit(2)\n\
+\x20   export local\n\n\
 def push(x: f64) -> f64 !{}:\n\
+\x20   x |> M.gauge()\n\
+\x20   x |> M.capped()\n\
 \x20   return x |> M.loss()\n\n\
 def main() -> str !{}:\n\
 \x20   for v in [1.0, 2.0, 3.0, 4.0, 5.0]:\n\
@@ -76,6 +80,36 @@ def main() -> str !{}:\n\
         doc.contains("\"export\":\"local\""),
         "export dest recorded: {doc}"
     );
+    // `last` keeps only the newest value.
+    assert!(
+        doc.contains("\"gauge\":{\"count\":1,\"dropped\":0,\"mode\":\"last\",\"values\":[5.0]}"),
+        "gauge last: {doc}"
+    );
+    // `limit(2)` refuses taps past 2 and counts them.
+    assert!(
+        doc.contains(
+            "\"capped\":{\"count\":2,\"dropped\":3,\"mode\":\"series\",\"values\":[1.0,2.0]}"
+        ),
+        "capped limit(2): {doc}"
+    );
+}
+
+#[test]
+fn collector_export_other_than_local_is_rejected() {
+    for export in ["export local path=\"out/m.json\"", "export wandb"] {
+        let src = format!(
+            "collector M:\n    loss: f64\n    {export}\n\ndef main() -> str !{{}}:\n    return \"done\"\n"
+        );
+        let root = proj(&src);
+        let err = sema_runtime::run_project(&root)
+            .err()
+            .expect("rejected at load");
+        assert!(
+            err.to_string()
+                .contains("the implemented collector export is `export local`"),
+            "{err}"
+        );
+    }
 }
 
 // --- monitor drift (§5.9) --------------------------------------------------

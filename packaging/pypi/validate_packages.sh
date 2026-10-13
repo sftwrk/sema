@@ -13,12 +13,15 @@ fi
 
 test "$($UV --version | awk '{print $2}')" = "0.9.17"
 test "$($PYTHON -c 'import platform; print(platform.python_version())')" = "3.12.12"
-test "$(cargo --version | awk '{print $2}')" = "1.92.0"
+test "$(cargo --version | awk '{print $2}')" = "1.98.0"
 "$PYTHON" "$ROOT/packaging/pypi/sync_runtime_assets.py" --check
 "$PYTHON" "$ROOT/packaging/pypi/sync_runtime_assets.py" --self-test-limit
 PYTHONOPTIMIZE=1 "$PYTHON" "$ROOT/packaging/pypi/validate_packages.py" \
     --self-test-optimized
 "$PYTHON" "$ROOT/packaging/pypi/validate_packages.py" --self-test-archive
+"$PYTHON" "$ROOT/packaging/pypi/validate_packages.py" --self-test-sdist-graph
+"$PYTHON" -W error::ResourceWarning -m unittest discover -s "$ROOT/packaging" \
+    -p test_validate_packages.py
 
 for project in packaging/pypi sdk/python crates/sema-py; do
     UV_CACHE_DIR="$WORK/uv-cache" "$UV" lock --check --offline \
@@ -40,12 +43,19 @@ for item in "packaging/pypi:sema-lang" "sdk/python:sema-lang-sdk" \
     artifacts="$WORK/$name-dist"
     direct_artifacts="$WORK/$name-direct-dist"
     source="$ROOT/$project"
+    sdist_source="$source"
     if [[ "$name" == "sema-lang-sdk" ]]; then
         source="$WORK/sema-lang-sdk-source"
+        sdist_source="$source"
         mkdir -p "$source/sema_lang_sdk"
         cp "$ROOT/sdk/python/pyproject.toml" "$ROOT/sdk/python/README.md" \
             "$ROOT/sdk/python/uv.lock" "$source/"
         cp "$ROOT/sdk/python/sema_lang_sdk/"*.py "$source/sema_lang_sdk/"
+    else
+        # Rust sdists are built from a copy laid out like the sdist itself so
+        # the vendored [patch.crates-io] trees ship and resolve after extraction.
+        sdist_source="$("$PYTHON" "$ROOT/packaging/pypi/validate_packages.py" \
+            --stage-sdist-source "$name" "$WORK/$name-sdist-stage")"
     fi
     UV_CACHE_DIR="$WORK/uv-cache" UV_PROJECT_ENVIRONMENT="$environment" \
         "$UV" sync --locked --only-group build --no-install-project \
@@ -59,7 +69,7 @@ for item in "packaging/pypi:sema-lang" "sdk/python:sema-lang-sdk" \
     fi
     if ! UV_CACHE_DIR="$WORK/uv-cache" "$UV" build --sdist --no-build-isolation \
         --python "$environment/bin/python" --out-dir "$artifacts" \
-        --no-create-gitignore "$source" >>"$build_log" 2>&1; then
+        --no-create-gitignore "$sdist_source" >>"$build_log" 2>&1; then
         cat "$build_log"
         exit 1
     fi
@@ -69,6 +79,10 @@ for item in "packaging/pypi:sema-lang" "sdk/python:sema-lang-sdk" \
     "$PYTHON" "$ROOT/packaging/pypi/validate_packages.py" --extract-sdist \
         "${sdists[0]}" "$extracted" "$name"
     extracted_source="$extracted/${name//-/_}-0.1.0"
+    if [[ "$name" != "sema-lang-sdk" ]]; then
+        "$PYTHON" "$ROOT/packaging/pypi/validate_packages.py" --verify-sdist-graph \
+            "$extracted_source" "$name"
+    fi
     if ! UV_CACHE_DIR="$WORK/uv-cache" "$UV" build --wheel --no-build-isolation \
         --python "$environment/bin/python" --out-dir "$artifacts" \
         --no-create-gitignore "$extracted_source" >>"$build_log" 2>&1; then

@@ -35,7 +35,9 @@ inserts checks at the boundary between them.
 The most concrete marker of the core/edge split is the **effect row** on every
 function signature. It lists the capabilities the function may use:
 
-```sema
+**Non-runnable sketch.** Effect-boundary syntax sketch, not a complete application: the file loader body and writer backend are intentionally omitted. Generation needs a real configured model/provider or explicit deterministic test mode.
+
+```text
 def normalize(x: str) -> str !{}:              # provably pure: no model, no I/O
     return x.strip().lower()
 
@@ -71,6 +73,8 @@ Because the two regions coexist, Sema needs a way to say *how much* is guarantee
 about any given value or obligation — a type check, a contract clause, a semantic
 predicate, a policy conformance. Every obligation carries a status on this
 lattice, strongest to weakest:
+
+**Non-runnable sketch.** Reference/output diagram, not executable source.
 
 ```
 proved  >  checked  >  statistical(α)  >  best_effort  >  unchecked
@@ -149,8 +153,9 @@ When you read a Sema function, read it in these terms:
    `best_effort`).
 3. **If it's statistical, is it monitored?** No monitor means the label has
    already decayed.
-4. **Could anything here be a silent no-op?** In Sema, no — it would have failed
-   `check` or been typed as failed.
+4. **Could anything here be a silent no-op?** Inspect project diagnostics and
+   exercise the path with its real prerequisites. The no-silent-no-ops principle
+   is an implementation obligation, not a substitute for execution evidence.
 
 Everything else in the language is an application of this model.
 

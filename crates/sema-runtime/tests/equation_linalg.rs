@@ -121,6 +121,34 @@ fn typed_linalg_failures_survive_top_level_equation_calls() {
 }
 
 #[test]
+fn symbolic_solve_is_not_checked_against_the_matrix_solve_signature() {
+    let errors = |source: &str| -> Vec<String> {
+        sema_runtime::check::check_project(&project(source))
+            .unwrap()
+            .into_iter()
+            .filter(|diagnostic| diagnostic.severity == sema_runtime::check::Severity::Error)
+            .map(|diagnostic| diagnostic.message)
+            .collect()
+    };
+    let symbolic = "equation roots() -> list[QQ]:\n    return solve(\"x\"^2 - 5*\"x\" + 6, \"x\")\n\ndef main() -> any !{}:\n    return roots()\n";
+    assert_eq!(errors(symbolic), Vec::<String>::new());
+    for vm in [false, true] {
+        assert_eq!(run(symbolic, vm).unwrap(), "[2, 3]", "vm={vm}");
+    }
+    for (name, matrix) in [
+        ("x", "equation x() -> str:\n    return solve([[2.0, 0.0], [0.0, 4.0]], [2.0, 8.0])\n\ndef main() -> any !{}:\n    return x()\n"),
+        ("f", "equation f(M) -> str:\n    return det(M)\n\ndef main() -> any !{}:\n    return f([[1.0]])\n"),
+    ] {
+        let rejected = errors(matrix);
+        let expected = format!("but equation `{name}` declares `str`");
+        assert!(
+            rejected.iter().any(|message| message.contains(&expected)),
+            "{rejected:?}"
+        );
+    }
+}
+
+#[test]
 fn empty_dense_tensor_matrices_fail_in_both_engines() {
     for name in [
         "det",

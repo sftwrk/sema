@@ -1168,9 +1168,14 @@ impl EvalCtx {
         let max_iterations_value = self.eval(&args[4])?;
         let max_iterations = exact_u32(&max_iterations_value, "nonlinear_program max_iterations")?;
         let tolerance = program_scalar(&self.eval(&args[5])?, "tolerance")?;
+        let native = self.native_callback(&callback)?;
         let mut callback_error = None;
         let mut objective = |point: &[f64]| {
-            let value = match self.apply(&callback, vec![MathValue::Vector(point.to_vec())]) {
+            let value = match self.apply_callback(
+                &callback,
+                native.as_ref(),
+                vec![MathValue::Vector(point.to_vec())],
+            ) {
                 Ok(value) => value,
                 Err(error) => {
                     callback_error = Some(error);

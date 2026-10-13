@@ -1,0 +1,99 @@
+# IOM2 (Marinelli, Fletcher, Sherman, Satin, Bertram 2021, FrontP_21.ode) with
+# the Chen-Wang-Sherman 2008 microdomain Ca2+ and granule-pool cascade, as one
+# 20-state f64-lane right-hand side for `physics.network` (science spec §4.2-4.4).
+#
+# Unit system (the engine passes values in it): time ms, voltage mV,
+# conductance pS, current fA, concentrations uM, fluxes uM/ms, pools in
+# granules per cell. State order:
+#   0 v, 1 n, 2 c, 3 c_er, 4 c_m, 5 adp, 6 f6p, 7 fbp, 8 adp_m, 9 nadh_m,
+#   10 psi_m, 11 c_md, 12 n1, 13 n2, 14 n3, 15 n4, 16 n5, 17 n6, 18 nf, 19 nr
+# Parameters: j_gk (glucokinase flux, uM/ms), g_kca (pS), v_pdh (uM/ms),
+# amp (resupply amplification A(G), dimensionless), s_md (microdomain m_inf
+# slope, mV).
+
+equation iom2(t: f64, y: Vec[f64], j_gk: f64, g_kca: f64, v_pdh: f64, amp: f64, s_md: f64) -> any:
+    v := y[0]
+    n := y[1]
+    c := y[2]
+    c_er := y[3]
+    c_m := y[4]
+    adp := y[5]
+    f6p := y[6]
+    fbp := y[7]
+    adp_m := y[8]
+    nadh_m := y[9]
+    psi_m := y[10]
+    c_md := y[11]
+    n1 := y[12]
+    n2 := y[13]
+    n3 := y[14]
+    n4 := y[15]
+    n5 := y[16]
+    n6 := y[17]
+    nf := y[18]
+    nr := y[19]
+    # Electrical / Ca2+
+    m_inf := 1.0 / (1.0 + exp((-20.0 - v) / 12.0))
+    i_ca := 1000.0 * m_inf * (v - 25.0)
+    q_inf := c * c / (0.25 + c * c)
+    rad := sqrt(max(-4.0 * adp * adp + (3000.0 - adp) * (3000.0 - adp), 0.0))
+    atp := (3000.0 + rad - adp) / 2.0
+    mgadp := 0.165 * adp
+    adp3m := 0.135 * adp
+    atp4m := 0.05 * atp
+    topo := 0.08 + 0.89 * mgadp * mgadp / 289.0 + 0.16 * mgadp / 17.0
+    bot := (1.0 + mgadp / 17.0) * (1.0 + mgadp / 17.0) * (1.0 + atp4m / 1.0 + adp3m / 26.0)
+    g_katp := 19700.0 * (topo / bot)
+    i_k := 2700.0 * n * (v + 75.0)
+    i_kca := g_kca * q_inf * (v + 75.0)
+    i_katp := g_katp * (v + 75.0)
+    j_mem := -(5.18e-18 / 1.15e-12 * i_ca + 0.2 * c)
+    j_er := 0.4 * c - 2.0e-4 * (c_er - c)
+    j_uni := (0.013 * psi_m - 1.6) * c * c
+    j_naca := 0.0015 * (c_m - c) * exp(0.016 * psi_m)
+    j_m := j_uni - j_naca
+    # Glycolysis (PFK)
+    amp_c := adp * adp / atp
+    a1 := amp_c / 30.0
+    f2 := fbp
+    f3 := f6p * f6p / 50000.0
+    a4 := atp * atp / 1000.0
+    w_max := a1 * f2 * f3 / 0.004
+    w_f6p := f3 * (1.0 + a4 / 20.0 + f2 / 0.2 + f2 / 20.0 * a4 / 4.0 + a1 / 0.02 + a1 / 20.0 * a4 / 0.4 + a1 / 20.0 * f2 / 20.0 * a4 / 0.08)
+    w_no := 1.0 + a4 + f2 + f2 / 20.0 * a4 + a1 + a1 / 20.0 * a4 + a1 * f2 + a1 / 20.0 * f2 / 20.0 * a4
+    j_pfk := 0.01 * (w_max + 0.06 * w_f6p) / (w_max + w_f6p + w_no)
+    # Mitochondria
+    j_gpdh := c_m / (c_m + 1.5) * sqrt(max(fbp, 0.0))
+    atp_m := 15000.0 - adp_m
+    j_ant := 0.6 / (1.0 + 2.0 * adp_m / atp_m) * exp(0.037 / 2.0 * psi_m)
+    j_hyd := (1.864e-6 * c + 6.48e-7) * atp
+    b2 := (4.0 * 10000.0) / (10000.0 + atp_m)
+    j_f1f0 := b2 / (1.0 + exp((190.0 - psi_m) / 8.5))
+    j_o := 5.28 * nadh_m / (250.0 + nadh_m) / (1.0 + exp((psi_m - 165.0) / 5.0))
+    nad_m := 10000.0 - nadh_m
+    j_pdh := v_pdh * j_gpdh / (1.3 + nadh_m / nad_m)
+    j_dh := 1.1 * c_m / (c_m + 0.08) / (1.3 + nadh_m / nad_m)
+    j_hleak := 0.0014 * psi_m - 0.02
+    j_hres := 7.4 * nadh_m / (100.0 + nadh_m) / (1.0 + exp((psi_m - 165.0) / 5.0))
+    n_inf := 1.0 / (1.0 + exp((-16.0 - v) / 5.0))
+    # CWS08 microdomain Ca2+ and granule pools (rates per ms)
+    m_inf_md := 1.0 / (1.0 + exp((-20.0 - v) / s_md))
+    i_l := 250.0 * m_inf_md * (v - 25.0)
+    j_l := -5.18e-18 * i_l / 4.2e-15
+    k1 := 20.0e-3
+    km1 := 100.0e-3
+    r1 := 0.6e-3
+    rm1 := 1.0e-3
+    rm2 := 0.001e-3
+    rm3 := 0.0001e-3
+    u1 := 2000.0e-3
+    u2 := 3.0e-3
+    u3 := 0.02e-3
+    r2 := 0.006e-3 * c / (c + 2.3)
+    r3 := amp * 1.205e-3 * c / (c + 2.3)
+    return [-(i_ca + i_k + i_kca + i_katp) / 5300.0, (n_inf - n) / 20.0, 0.01 * (j_mem - j_m / 290.0 - j_er), 0.31 * j_er, 0.01 * j_m, j_hyd - j_ant / 290.0, 0.3 * (j_gk - j_pfk), j_pfk - j_pdh / 2.0 / 290.0, j_ant - j_f1f0, j_pdh + j_dh - j_o, (j_hres - 3.0 * j_f1f0 - j_ant - j_hleak - j_naca - 2.0 * j_uni) / 180.0, 0.01 * (j_l - 0.2 * (c_md - c)), -(3.0 * k1 * c_md + rm1) * n1 + km1 * n2 + r1 * n5, 3.0 * k1 * c_md * n1 - (2.0 * k1 * c_md + km1) * n2 + 2.0 * km1 * n3, 2.0 * k1 * c_md * n2 - (k1 * c_md + 2.0 * km1) * n3 + 3.0 * km1 * n4, k1 * c_md * n3 - (3.0 * km1 + u1) * n4, rm1 * n1 - (r1 + rm2) * n5 + r2 * n6, r3 + rm2 * n5 - (rm3 + r2) * n6, u1 * n4 - u2 * nf, u2 * nf - u3 * nr]
+
+# Fusion rate per cell, granules/ms (u1 * N4); its time integral is the
+# cumulative fused-granule count.
+equation iom2_fusion(t: f64, y: Vec[f64]) -> any:
+    return [2.0 * y[15]]

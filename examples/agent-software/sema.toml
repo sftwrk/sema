@@ -7,4 +7,7 @@ version = "0.1.0"
 default = "silver"
 
 [engine]
-deterministic = true
+deterministic = false
+
+[notes]
+status = "Explicit input-sensitive synthetic proposal pipeline; no deployed code claim"

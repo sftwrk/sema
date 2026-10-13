@@ -819,7 +819,7 @@ class Runner:
         )
         self.gate(
             "toolchain_identity",
-            "Assert pinned rustc 1.92.0, CPython 3.12, Ubuntu 22.04, and the lane CPU by decoded values",
+            "Assert pinned rustc 1.98.0, CPython 3.12, Ubuntu 22.04, and the lane CPU by decoded values",
             "rustup --version; rustc -vV; cargo --version; python3.12 --version; uname -m",
             ("workspace_copy",),
             self.gate_toolchain_identity,

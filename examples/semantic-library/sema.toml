@@ -7,11 +7,11 @@ version = "0.1.0-design"
 default = "gold"
 
 [engine]
-deterministic = true
+# Consumer lane explicitly opts in with SEMA_DETERMINISTIC=1; model lane cannot inherit a mock fallback.
+deterministic = false
 
 [policy]
 root = "LibrarySynthesis"
-registry_trust = "threshold+transparency"
 
 [notes]
-status = "illustrative source; not executable"
+status = "executable local consumer fixture; real semantic editing requires admitted model and judge backends"

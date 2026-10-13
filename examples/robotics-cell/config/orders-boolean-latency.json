@@ -1,0 +1,9 @@
+[
+  {
+    "id": "order-near",
+    "source_bin": "A1",
+    "target_bin": "A2",
+    "sku": "synthetic-near",
+    "max_latency_ms": true
+  }
+]

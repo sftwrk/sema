@@ -28,106 +28,86 @@ and the compiler sees the complete emit/subscribe graph at load time.
 An `event` declares a nominal payload record; a function `emit`s it; a `subscriber`
 handles it:
 
-```sema
+**Non-runnable sketch.** Application event sketch, not runnable: Incident and audit_store must be real domain types/storage code. The next excerpt names the actual crisis-logistics subscriber context.
+
+```text
 event IncidentQuarantined:
     sem "An ingested item was quarantined by a semantic guard"
     incident: Incident
-    evidence: SemanticsViolation
-    key incident.region                    # optional per-key ordering/partition
+    reason: str
 
-def quarantine(i: Incident, v: SemanticsViolation) -> None !{event.emit, fs.write}:
-    audit_store(i, v)
-    emit IncidentQuarantined(incident=i, evidence=v)
+def quarantine(i: Incident, why: str) -> None !{event.emit, fs.write}:
+    audit_store(i)
+    emit IncidentQuarantined(incident=i, reason=why)
 
 subscriber quarantine_review on IncidentQuarantined:
     sem "Queue quarantined incidents for analyst review"
-    where event.incident.severity >= Severity.high     # deterministic, effect-free filter
-    queue ring(4096), on_full=block
-    handle event !{db.write, event.emit}:
-        review_queue.push(event.incident, event.evidence)
+    handle event !{observe.record}:
+        if event.incident.severity >= 3:     # filtering is ordinary handler code
+            print(event.incident.region)
 ```
 
-The verified `crisis-logistics` corpus uses exactly this shape to quarantine a public
-briefing that fails a semantic guard, so the block becomes a persisted record for
-review instead of a silent drop:
+The current `crisis-logistics` source declares this event for its live public
+briefing guard. A denied candidate emits a withheld/redacted briefing and private
+verdict evidence; the declaration itself neither installs a persistence subscriber
+nor proves that a live publication/backend profile has been qualified:
+
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/crisis-logistics/src/dispatch.sema`](https://github.com/Xpitfire/sema/blob/main/examples/crisis-logistics/src/dispatch.sema#L147-L150); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
 
 ```sema
 event IncidentQuarantined:
     sem "A public briefing was blocked by a semantic guard before publication"
     briefing: PublicBriefing sem "The withheld briefing, redacted but unpublished"
     evidence: SemanticsViolation sem "Guard verdict with predicate, judge, and excerpts"
-
-# ... inside publish_public_briefing, under an except SemanticsViolation branch:
-        emit IncidentQuarantined(briefing=safe, evidence=violation)
-
-subscriber quarantine_review on IncidentQuarantined:
-    sem "Persist quarantined briefings for analyst review"
-    queue ring(256), on_full=block
-    handle event !{fs.write}:
-        write_quarantine_record("state/quarantine/briefings.jsonl", event.briefing, event.evidence)
 ```
 
 ## The payload is a boundary contract at the emit site
 
-An `event` declaration is a nominal payload record: its fields carry `sem`
-descriptors, `where` refinements, and `coerce by` normalizers exactly as struct fields
-do. The whole payload is a **full boundary contract at the emit site** — a payload
-that fails its contract *never enters the stream*. The failure is a typed
-`ContractViolation` blamed on the emitter, not on some downstream handler. `emit` adds
-`event.emit` to the caller's [effect row](/governance/effects/), and policies confine
-it *per event type*:
+An `event` declaration is a nominal payload record of fields and `sem` only (a `key`
+clause is rejected). `emit E(...)` is checked against it: an unknown field or a
+missing required field is a `TypeError`; an omitted field with a default
+(`tag: str = "x"`) gets the default evaluated in the event's module; a field
+refinement (`n: int where value > 0`) is checked at emit and fails as a
+`ContractViolation` blamed on the emitter — the payload *never enters the stream*.
+`emit` adds `event.emit` to the caller's [effect row](/governance/effects/), and
+policies confine it *per event type*:
 
-```sema
+**Non-runnable sketch.** Policy-clause sketch, not runnable alone: place this clause inside a policy whose module defines or imports IncidentQuarantined.
+
+```text
 forbid event.emit except event.emit(IncidentQuarantined)
 ```
 
-## Subscribers: static, bounded, policy-confined
+## Subscribers: static and row-confined
 
 A `subscriber` is a **static declaration**, parallel in shape to a `monitor`.
-Registration happens at container/module load, so the compiler sees the complete
-delivery graph — it **warns on events with no subscriber** (a dead signal) and on
-statically detectable **emit cycles**. Three parts matter:
-
-- **`where <filter>`** — an *effect-free* deterministic filter. It cannot perform I/O
-  or call a model; it only decides whether this delivery is relevant.
-- **`queue ring(n), on_full=<mode>`** — a **bounded** queue. `ring(n)` is required;
-  an unbounded queue is a compile error (same rule as collectors). `on_full` is one of
-  `block` (default — backpressure to the emitter), `drop_oldest`, or `fail`. Drops are
-  journaled as `EventDropped` records — never silent.
-- **`handle event !{...}`** — the handler, with its **own** effect row. It runs under
-  the *subscriber's* policy envelope, never the emitter's.
+Registration happens at module load, so the compiler sees the complete delivery
+graph. Besides `sem`, its body is exactly one **`handle [name] [!{row}]:`** block;
+`where` filters and `queue` clauses are rejected (filter inside the handler). The
+row confines the handler exactly like a function row: `!{}` is pure, scoped entries
+such as `fs.write("out/**")` keep their scope, `!{*}` is the wildcard, and with no
+row the handler runs under the emitter's frame.
 
 The `robotics-cell` corpus brings the cell to a deterministic safe stop when a
 [monitor](/governance/monitor/) emits a fault event — the monitor detects drift, the
 event carries it, the subscriber reacts:
 
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/robotics-cell/src/monitors.sema`](https://github.com/Xpitfire/sema/blob/main/examples/robotics-cell/src/monitors.sema#L18-L22); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+
 ```sema
 subscriber safe_stop on CellFaultDetected:
-    sem "Bring the cell to a deterministic safe stop when telemetry drifts"
-    queue ring(64), on_full=block
-    handle event !{ffi.call}:
+    sem "Bring the cell to a deterministic safe stop when a telemetry fault is detected"
+    handle event !{ffi.call, observe.record}:
         hardware_safe_stop()
-        log.info("cell safe-stopped after telemetry drift", order=event.order_id)
+        log.info("cell safe-stop requested after telemetry fault", order=event.order_id)
 ```
 
-## Delivery semantics: journaled, ordered, exactly-once
+## Delivery semantics: journaled and isolated
 
-Emission appends an `EventEmitted` record to the **same hash-chained journal** as
-model calls and contract verdicts — the event bus is *not* a side channel, and replay
-reproduces delivery order and handler effect traces exactly. Delivery is:
-
-- **Asynchronous**, with per-subscriber FIFO order per emitter (per `key` value when
-  declared; cross-key deliveries are concurrent).
-- **Exactly-once per subscriber within a run.**
-- **Structured** — handlers run as structured children of the scope that owns the
-  subscriber (the module's container scope by default, or the enclosing
-  [`supervise`](/governance/supervise/) when declared inside one). There are no orphan
-  handler tasks. A handler failure is a typed `SubscriberFailure` routed to the owning
-  supervision scope; **the emitter is never affected.**
-
-Shutdown drains queues under the container deadline and journals undelivered events as
-`EventUndelivered`. Handler-emitted events are depth-budgeted (default 16) against
-cycles; exceeding it is a typed `EventCycleBudgetExceeded` on the emitting handler.
+Emission is recorded in the **same hash-chained journal** as model calls and
+contract verdicts — the event bus is *not* a side channel, and replay reproduces
+delivery order and handler effect traces exactly. A handler failure is isolated and
+journaled as `subscriber.error`; **the emitter is never affected.**
 
 :::caution[Emitting endorses nothing]
 The payload's trust label is the meet of its field labels at emission and **travels
@@ -144,9 +124,10 @@ target of the `alert(...)` sugar), `MonitorVerdictChanged`, `HealEvent`,
 "page someone when a heal escalates" are ordinary subscribers, not special runtime
 hooks:
 
-```sema
+**Non-runnable sketch.** Subscriber adapter sketch, not runnable: page is an application-owned on-call transport and requires real endpoint configuration plus net.connect authority.
+
+```text
 subscriber page_oncall on RepairExhausted:
-    queue ring(64), on_full=block
     handle event !{net.connect}:
         page(event.supervisor, event.outcome)
 ```
@@ -154,21 +135,19 @@ subscriber page_oncall on RepairExhausted:
 ## Failure modes
 
 - **Emit under a policy without `event.emit`** → typed denial.
-- **A handler effect row exceeding the subscriber's policy** → compile error.
+- **A handler doing an effect outside its `handle` row** → denied like any
+  out-of-row effect.
 - **A contract-failing payload** → emitter-blamed `ContractViolation`; nothing is
   delivered.
-- **Queue overflow under `on_full=fail`** → typed `EventBackpressure` at the emit site.
-- **An event with no subscriber** → dead-signal warning at compile time.
-- **A calibrated `semantics()` guard inside a `where` filter** → a decision site like
-  any other; monitor coverage applies.
+- **`where`, `queue`, or more than one `handle` on a subscriber** → `sema check`
+  error.
 
 ## How it's checked
 
-- `sema check <project>` builds the emit/subscribe graph, warns on dead signals and
-  static emit cycles, verifies handler effect rows against subscriber policies, and
-  rejects unbounded queues.
-- Emission and delivery are journaled (`EventEmitted`, `EventDropped`,
-  `EventUndelivered`), so replay reproduces the exact delivery sequence.
+- `sema check <project>` builds the emit/subscribe graph and rejects any subscriber
+  clause other than `sem` and one `handle`.
+- Emission and delivery are journaled, so replay reproduces the exact delivery
+  sequence.
 - An event stream is a valid [monitor](/governance/monitor/) target
   (`monitor X on IncidentQuarantined:`).
 
@@ -178,6 +157,6 @@ subscriber page_oncall on RepairExhausted:
   on drift.
 - [Collectors & Taps](/governance/collectors/) — the observation-only channel that
   cannot react.
-- [Supervise & Heal](/governance/supervise/) — the scope that owns subscriber tasks
-  and receives `SubscriberFailure`.
+- [Supervise & Heal](/governance/supervise/) — scope-level recovery for the code
+  that emits.
 - [Policies](/governance/policy/) — confining `event.emit` per event type.

@@ -545,7 +545,7 @@
         },
         {
           "comment": "operator declarations",
-          "match": "^\\s*(?:(simulate)\\s+)?(operator)\\s*(\\+|-|\\*|/|%|&|\\||\\^|<<|>>|==|~=|infix)",
+          "match": "^\\s*(?:(simulate)\\s+)?(operator)\\s*(\\+|-|\\*|/|%|&|\\||\\^|<<|>>|==|~=)",
           "captures": {
             "1": { "name": "storage.modifier.sema" },
             "2": { "name": "storage.type.function.sema" },
@@ -572,7 +572,7 @@
         },
         {
           "comment": "type-introducing declarations (soft keywords in declaration position)",
-          "match": "^\\s*(?:(pub)\\s+)?(struct|enum|agent|circuit|event|policy|template|context|protocol|collector|worker|args|config|component|container|service|monitor|subscriber|supervise|impl|trait)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "^\\s*(?:(pub)\\s+)?(struct|enum|agent|circuit|event|policy|template|context|protocol|collector|args|config|component|container|service|monitor|subscriber|supervise|impl|trait)\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": { "name": "storage.modifier.sema" },
             "2": { "name": "keyword.declaration.sema" },
@@ -664,18 +664,25 @@
         },
         {
           "comment": "block-item soft keywords in clause position",
-          "match": "^\\s*(capture|baseline|test|handle|queue|restart|fallback|enter|heal|rollout|lane|workers|batch|merge|on_error|export|strict|source|lifetime|inject|bind|expose|deps|link|checksum|key|state|slot|transition|replace|append|drop|allow|forbid|examples|example|deny|justification|differential|symbol|scope|emit|expect|breakpoint)\\b",
+          "match": "^\\s*(capture|test|handle|restart|fallback|heal|rollout|export|source|lifetime|inject|bind|expose|deps|link|checksum|state|slot|transition|replace|var|constraint|allow|forbid|examples|deny|justification|symbol|scope|emit|expect|breakpoint)\\b",
           "captures": {
             "1": { "name": "keyword.other.clause.sema" }
           }
         },
         {
-          "comment": "monitor/subscriber on-handlers: `on drifted:`",
-          "match": "^\\s*(on)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(:)",
+          "comment": "monitor verdict handlers: `on drifted:` / `on undecided:`",
+          "match": "^\\s*(on)\\s+(drifted|undecided)\\s*(:)",
           "captures": {
             "1": { "name": "keyword.other.clause.sema" },
             "2": { "name": "entity.name.tag.outcome.sema" },
             "3": { "name": "punctuation.separator.sema" }
+          }
+        },
+        {
+          "comment": "bridge per-request ceiling: `timeout 5s` (a duration literal)",
+          "match": "^\\s*(timeout)\\s+(?=[0-9])",
+          "captures": {
+            "1": { "name": "keyword.other.clause.sema" }
           }
         }
       ]
@@ -684,7 +691,7 @@
       "patterns": [
         {
           "name": "keyword.control.contract.sema",
-          "match": "^\\s*(require|ensure|check|invariant|sem|budget|repair|use)\\b"
+          "match": "^\\s*(require|ensure|check|invariant|sem|budget|use)\\b"
         },
         {
           "comment": "inline field metadata: `x: T sem \"...\" where ... coerce by f`",
@@ -741,7 +748,7 @@
         },
         {
           "name": "keyword.other.parallel.sema",
-          "match": "\\b(map|filter|find|reduce|any|all|ordered|unordered|stable|limit|chunk)\\b(?=\\s|$)"
+          "match": "\\b(map|filter|find|reduce|any|all|ordered|unordered|stable|limit|chunk|on_error)\\b(?=\\s|$)"
         },
         {
           "name": "keyword.control.exception.sema",
@@ -753,11 +760,16 @@
         },
         {
           "name": "keyword.other.by.sema",
-          "match": "\\b(by|at|against|named|retention|mode|prefix|precedence)\\b(?=\\s)"
+          "match": "\\b(by|at|named|retention|mode|prefix)\\b(?=\\s)"
         },
         {
           "name": "constant.language.lifetime.sema",
-          "match": "\\b(transient|singleton|scoped|auto|fail_fast|collect|skip|series|histogram|stack|counts|bag|last|yaml|json|toml)\\b"
+          "match": "\\b(singleton|fail_fast|collect|skip|series|bag|last|yaml|json|toml)\\b|(?<=\\bexport\\s)local\\b|(?<=\\bmode\\s)set\\b|\\b(ring|limit)(?=\\()"
+        },
+        {
+          "comment": "the one monitor drift test: `test conformal_martingale(alpha=0.05)`",
+          "name": "support.function.monitor-test.sema",
+          "match": "(?<=\\btest\\s)conformal_martingale\\b"
         }
       ]
     },
@@ -777,6 +789,15 @@
     "numbers": {
       "patterns": [
         {
+          "comment": "quantity literals (§5.55): a number glued to a unit symbol with an optional glued integer power, `250ms`, `2.5nm`, `310K`, `5mM`, `2m^2`, `1s^-1`, `3µM`, `1.5Å`, `10kΩ`",
+          "name": "constant.numeric.quantity.sema",
+          "match": "\\b([0-9][0-9_]*(?:\\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9]+)?)([A-Za-zµμÅΩ°℃℉]+(?:\\^[+-]?[0-9]+)?)(?![A-Za-z0-9_µμÅΩ°℃℉])",
+          "captures": {
+            "1": { "name": "constant.numeric.sema" },
+            "2": { "name": "keyword.other.unit.sema" }
+          }
+        },
+        {
           "name": "constant.numeric.sema",
           "match": "\\b[0-9][0-9_]*(\\.[0-9][0-9_]*)?([eE][+-]?[0-9]+)?\\b"
         }
@@ -785,13 +806,23 @@
     "types": {
       "patterns": [
         {
+          "comment": "dimension annotation (§5.55): `Quantity[m/s]`, `Quantity[J/(mol*K)]`",
+          "match": "\\b(Quantity)\\s*(\\[)([^\\[\\]\\n]*)(\\])",
+          "captures": {
+            "1": { "name": "support.type.quantity.sema" },
+            "2": { "name": "punctuation.bracket.sema" },
+            "3": { "name": "entity.name.type.unit.sema" },
+            "4": { "name": "punctuation.bracket.sema" }
+          }
+        },
+        {
           "comment": "PascalCase identifiers are types (structs, enums, events, policies)",
           "name": "entity.name.type.sema",
           "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
         },
         {
           "name": "support.type.primitive.sema",
-          "match": "\\b(str|int|bool|f32|f64|i32|i64|u32|u64|list|dict|tuple|set)\\b(?=\\s*[\\[,:\\)\\]]|\\s*$|\\s+where|\\s+sem)"
+          "match": "\\b(str|int|bool|float|f32|f64|i32|i64|u32|u64|list|dict|tuple|set|quantity|duration)\\b(?=\\s*[\\[,:\\)\\]]|\\s*$|\\s+where|\\s+sem)"
         }
       ]
     },
@@ -831,6 +862,11 @@
         {
           "name": "keyword.operator.comparison.sema",
           "match": "==|!=|<=|>=|<|>"
+        },
+        {
+          "comment": "augmented assignment (§3.8): sugar for `x = x op e`",
+          "name": "keyword.operator.assignment.augmented.sema",
+          "match": "//=|\\+=|-=|\\*=|/=|%="
         },
         {
           "name": "keyword.operator.arithmetic.sema",

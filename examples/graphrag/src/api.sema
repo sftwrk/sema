@@ -4,29 +4,10 @@
 from graphrag.types import Answer
 from graphrag.store import GraphRAG
 
-pub def json_ints(ids: list[int]) -> str !{}:
-    out = "["
-    i = 0
-    for x in ids:
-        if i > 0:
-            out = out + ", "
-        out = out + str(x)
-        i = i + 1
-    return out + "]"
-
-pub def json_floats(xs: list[f64]) -> str !{}:
-    out = "["
-    i = 0
-    for x in xs:
-        if i > 0:
-            out = out + ", "
-        out = out + str(x)
-        i = i + 1
-    return out + "]"
+from std.json import encode as encode_json
 
 pub def json_answer(a: Answer) -> str !{}:
-    txt = a.answer.replace("\"", "'")
-    return "{\"answer\": \"" + txt + "\", \"sources\": " + json_ints(a.sources) + "}"
+    return encode_json({"answer": a.answer, "sources": a.sources})
 
 def qparam(query: str, key: str) !{}:
     for p in query.split("&"):
@@ -38,20 +19,20 @@ def qparam(query: str, key: str) !{}:
     return ""
 
 # GET /query?q=...  -> {answer, sources};  GET /search?q=... -> {query, ids}
-pub def handle(g: GraphRAG, req: dict) -> str !{}:
+# http.serve handlers return a response dict (status + JSON body); a missing
+# `q` is a client error, not a 200.
+pub def handle(g: GraphRAG, req: dict) -> dict[str, any] !{}:
     q = qparam(req.get("query"), "q")
     if len(q) == 0:
-        return "{\"error\": \"missing q parameter\"}"
+        return {"status": 400, "body": encode_json({"error": "missing q parameter"})}
     if req.get("path") == "/search":
-        return "{\"query\": \"" + q + "\", \"ids\": " + json_ints(g.full_text_search(q)) + "}"
-    return json_answer(g.query(q, 3))
+        return {"status": 200, "body": encode_json({"query": q, "ids": g.full_text_search(q)})}
+    return {"status": 200, "body": json_answer(g.query(q, 3))}
 
 test "API encoding and query parsing are deterministic and fail closed without q":
-    ensure json_ints([3, 1, 4]) == "[3, 1, 4]"
-    ensure json_floats([1.5, 2.25]) == "[1.5, 2.25]"
-    ensure json_answer(Answer(answer="quoted \"text\"", sources=[2], scores=[0.5])) == "{\"answer\": \"quoted 'text'\", \"sources\": [2]}"
+    ensure json_answer(Answer(answer="quoted \"text\"", sources=[2], scores=[0.5])) == "{\"answer\":\"quoted \\\"text\\\"\",\"sources\":[2]}"
     ensure qparam("a=1&q=graph&empty", "q") == "graph"
     ensure qparam("a=1&empty", "q") == ""
     empty = GraphRAG(chunks=[], adj=dict([]), proj=tensor([[1.0]]), dim=1, kdim=1)
-    ensure handle(empty, {"query": "", "path": "/query"}) == "{\"error\": \"missing q parameter\"}"
-    ensure handle(empty, {"query": "q=graph", "path": "/search"}) == "{\"query\": \"graph\", \"ids\": []}"
+    ensure handle(empty, {"query": "", "path": "/query"}) == {"status": 400, "body": "{\"error\":\"missing q parameter\"}"}
+    ensure handle(empty, {"query": "q=graph", "path": "/search"}) == {"status": 200, "body": "{\"ids\":[],\"query\":\"graph\"}"}

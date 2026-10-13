@@ -1,0 +1,26 @@
+[
+  {
+    "id": "ambulance-1",
+    "kind": "ambulance",
+    "base": {
+      "lat": 48.2,
+      "lon": 16.4,
+      "label": "Synthetic district A"
+    },
+    "capacity": 1,
+    "available_epoch_s": 1759999900,
+    "owning_agency": "Synthetic exercise agency"
+  },
+  {
+    "id": "rescue-1",
+    "kind": "rescue_boat",
+    "base": {
+      "lat": 48.2,
+      "lon": 16.4,
+      "label": "Synthetic district A"
+    },
+    "capacity": 1,
+    "available_epoch_s": 1759999900,
+    "owning_agency": "Synthetic exercise agency"
+  }
+]

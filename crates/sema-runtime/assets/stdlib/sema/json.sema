@@ -1,10 +1,10 @@
 """Bounded native JSON codec."""
 
-pub def read(pathname: str) -> Any !{fs.read}:
+pub def read(pathname: str) -> any !{fs.read}:
     return json_read(pathname)
 
-pub def decode(text: str) -> Any !{}:
+pub def decode(text: str) -> any !{}:
     return json_decode(text)
 
-pub def encode(value: Any) -> str !{}:
+pub def encode(value: any) -> str !{}:
     return json_encode(value)

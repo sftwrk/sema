@@ -61,7 +61,7 @@ The language can encode these concepts but currently makes every project rebuild
 
 Sema tensor shape checking is not physical dimensional analysis. The scientific matrix explicitly records units/dimensions as missing.
 
-**Decision:** add a bounded `std.quantities` foundation in Sema: seven-base-dimension exponent vectors, scaled units, SI-normalized quantities, checked conversion, arithmetic, and derivative-dimension validation. The Lorenz benchmark is dimensionless, but its time variable and derivative contract still exercise the boundary. This is a foundation, not a claim of affine-unit or symbolic-unit completeness.
+**Decision:** use the native quantities of LANGUAGE §5.55 (D-8; they replaced the earlier library `std.quantities`): seven-base-dimension exponent vectors, SI-prefixed units, checked conversion, arithmetic, and derivative-dimension validation. The Lorenz benchmark is dimensionless, but its time variable and derivative contract still exercise the boundary. This is a foundation, not a claim of affine-unit or symbolic-unit completeness.
 
 ### G5 — Horizon estimation
 
@@ -166,7 +166,7 @@ Pure scientific equations and estimators stay effect-free. Execution and present
 ### M1 — Reusable foundations
 
 - Generic `ode(rhs, t0, y0, t1, rtol, atol, max_steps, params, method)` keeps the numerical method last, rejects unknown methods, has no method-specific public alias, and works identically in tree and VM execution.
-- `std.epistemic`, `std.adaptive_dynamics`, and `std.quantities` are importable, bounded, check-clean Sema modules.
+- `std.epistemic` and `std.adaptive_dynamics` are importable, bounded, check-clean Sema modules; dimensions use the native quantities (§5.55).
 - Uncertainty/evidence/assumptions survive composition, and uncertain values require an explicit accept/abstain match.
 - Model activation rejects unvalidated candidates.
 

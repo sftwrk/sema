@@ -34,6 +34,23 @@ fn logic_hygiene_strict_bitwise_semantic() {
 }
 
 #[test]
+fn templates_declare_parameters_and_prompt_result_type() {
+    ok("template brief(name: str) -> Prompt[str]:\n    role user:\n        text f\"Summarize {name}\"\n");
+    ok("template stable() -> Prompt[str]:\n    role system:\n        text \"fixed\"\n");
+    for source in [
+        "template brief(name: str):\n    role user:\n        text name\n",
+        "template brief:\n    role user:\n        text \"x\"\n",
+    ] {
+        let error = parse(source).expect_err("an untyped template head must not parse");
+        assert!(
+            error.message.contains("template declares its"),
+            "{}",
+            error.message
+        );
+    }
+}
+
+#[test]
 fn coercion_protocol_methods() {
     ok(concat!(
         "struct Image:\n",
@@ -76,7 +93,7 @@ fn native_agent_and_circuit_declarations() {
         "    budget model_calls=12, tokens=16_000\n",
         "    ensure len(result) >= 1\n",
         "circuit publish(goal: str) -> str !{agent.spawn, model.invoke}:\n",
-        "    budget agents=4, spawn_depth=2, model_calls=16\n",
+        "    budget agent_calls=4, spawn_depth=2, model_calls=16\n",
         "    task = spawn researcher(goal)\n",
         "    return task.join()?\n",
     ))

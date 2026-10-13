@@ -9,6 +9,21 @@ struct StateSpace:
     c: any
     d: any
     sample_period_s: f64
+    invariant shape(a) == [2, 2]
+    invariant shape(b) == [2, 1]
+    invariant shape(c) == [1, 2]
+    invariant shape(d) == [1, 1]
+    invariant sample_period_s > 0.0
+
+
+def double_integrator(sample_period_s: f64) -> StateSpace !{}:
+    return StateSpace(
+        a=tensor([[1.0, sample_period_s], [0.0, 1.0]]),
+        b=tensor([[0.5 * sample_period_s * sample_period_s], [sample_period_s]]),
+        c=tensor([[1.0, 0.0]]),
+        d=tensor([[0.0]]),
+        sample_period_s=sample_period_s,
+    )
 
 
 equation controllability_determinant(a: any, b: any) -> any:
@@ -16,47 +31,142 @@ equation controllability_determinant(a: any, b: any) -> any:
     return b[0][0] * ab[1][0] - b[1][0] * ab[0][0]
 
 
-def state_step(system: StateSpace, state: any, control: any):
+def state_step(system: StateSpace, state: any, control: any) -> any !{}:
+    require shape(state) == [2]
+    require shape(control) == [1]
     return matmul(system.a, state) + matmul(system.b, control)
 
 
-def observe(system: StateSpace, state: any, control: any):
+def observe(system: StateSpace, state: any, control: any) -> any !{}:
+    require shape(state) == [2]
+    require shape(control) == [1]
     return matmul(system.c, state) + matmul(system.d, control)
 
 
-def main() !{}:
+def closed_loop(system: StateSpace, initial_state: any, steps: int) -> dict[str, any] !{}:
+    require steps >= 0 and steps <= 10000
+    require shape(initial_state) == [2]
+    # This fixed, normalized example uses an explicit numerical conditioning gate.
+    require abs(controllability_determinant(system.a, system.b)) > 0.000001
+    mut state = initial_state
+    mut trajectory = []
+    for _ in range(steps):
+        control = tensor([0.0 - 2.0 * state[0] - 1.5 * state[1]])
+        state = state_step(system, state, control)
+        trajectory.append([state[0], state[1]])
+    return {"state": [state[0], state[1]], "trajectory": trajectory}
+
+
+def main() -> dict[str, any] !{observe.record}:
+    system = double_integrator(0.1)
+    initial_state = tensor([1.0, 0.0])
+    first_control = tensor([-2.0])
+    next_state = state_step(system, initial_state, first_control)
+    output = observe(system, initial_state, first_control)
+    result = closed_loop(system, initial_state, 40)
+    final_state = result["state"]
+    ensure abs(final_state[0]) < 0.1
+    ensure abs(final_state[1]) < 0.1
+    determinant = controllability_determinant(system.a, system.b)
+    print(f"state_space determinant={determinant:.6f} steps={len(result['trajectory'])} final=({final_state[0]:.6f}, {final_state[1]:.6f})")
+    return {
+        "sample_period_s": system.sample_period_s,
+        "controllability_determinant": determinant,
+        "initial_state": [initial_state[0], initial_state[1]],
+        "next_state": [next_state[0], next_state[1]],
+        "initial_output": output[0],
+        "final_state": final_state,
+        "trajectory": result["trajectory"],
+    }
+
+
+test "one-step dynamics, output and controllability have independent values":
+    system = double_integrator(0.1)
+    next_state = state_step(system, tensor([1.0, 0.0]), tensor([-2.0]))
+    output = observe(system, tensor([1.0, 0.0]), tensor([-2.0]))
+    ensure abs(next_state[0] - 0.99) < 0.000000000001
+    ensure abs(next_state[1] + 0.2) < 0.000000000001
+    ensure abs(output[0] - 1.0) < 0.000000000001
+    ensure abs(controllability_determinant(system.a, system.b) + 0.001) < 0.000000000001
+
+
+test "feedback trajectory follows the independently evaluated closed-loop matrix":
+    result = closed_loop(double_integrator(0.1), tensor([1.0, 0.0]), 40)
+    ensure len(result["trajectory"]) == 40
+    ensure abs(result["trajectory"][0][0] - 0.99) < 0.000000000001
+    ensure abs(result["trajectory"][0][1] + 0.2) < 0.000000000001
+    ensure abs(result["state"][0] + 0.011878882161811134) < 0.0000000001
+    ensure abs(result["state"][1] - 0.07942831758876097) < 0.0000000001
+
+
+test "zero input preserves velocity while position advances":
+    system = double_integrator(0.1)
+    first = state_step(system, tensor([1.0, 0.5]), tensor([0.0]))
+    second = state_step(system, first, tensor([0.0]))
+    ensure abs(first[0] - 1.05) < 0.000000000001
+    ensure abs(second[0] - 1.1) < 0.000000000001
+    ensure second[1] == 0.5
+
+
+test "zero iterations preserve the nontrivial initial state":
+    result = closed_loop(double_integrator(0.1), tensor([0.4, -0.2]), 0)
+    ensure result["state"] == [0.4, -0.2]
+    ensure result["trajectory"] == []
+
+
+test "uncontrollable input cannot enter feedback rollout":
     system = StateSpace(
         a=tensor([[1.0, 0.1], [0.0, 1.0]]),
-        b=tensor([[0.005], [0.1]]),
+        b=tensor([[0.0], [0.0]]),
         c=tensor([[1.0, 0.0]]),
         d=tensor([[0.0]]),
         sample_period_s=0.1,
     )
-    StateSpace(sample_period_s=sample_period_s) = system
-    check sample_period_s == 0.1
-    sample_indices = [
-        sample_index
-        for re"^sample-(?P<sample_index:int>[0-9]+)$"
-        in ["sample-1", "invalid", "sample-2"]
-    ]
-    check sample_indices == [1, 2]
-    check abs(controllability_determinant(system.a, system.b)) > 0.000001
+    mut rejected = false
+    expect result = closed_loop(system, tensor([1.0, 0.0]), 40):
+        rejected = false
+    except ContractViolation:
+        rejected = true
+    ensure rejected
 
-    mut state = tensor([1.0, 0.0])
-    mut control = tensor([-2.0])
-    next_state = state_step(system, state, control)
-    output = observe(system, state, control)
-    check abs(next_state[0] - 0.99) < 0.000000001
-    check abs(next_state[1] + 0.2) < 0.000000001
-    check abs(output[0] - 1.0) < 0.000000001
 
-    mut trajectory = []
-    for _ in range(40):
-        control = tensor([0.0 - 2.0 * state[0] - 1.5 * state[1]])
-        state = state_step(system, state, control)
-        trajectory = trajectory + [[state[0], state[1]]]
-    check len(trajectory) == 40
-    (final_position, final_velocity) = (state[0], state[1])
-    check abs(final_position) < 0.1
-    check abs(final_velocity) < 0.1
-    print(f"state_space controllable=true samples={sample_indices} steps={len(trajectory)} final=({final_position:.6f}, {final_velocity:.6f})")
+test "invalid sample period and plant shape fail at construction":
+    for period in [0.0, -0.1]:
+        mut rejected = false
+        expect system = double_integrator(period):
+            rejected = false
+        except ContractViolation:
+            rejected = true
+        ensure rejected
+    mut rejected = false
+    expect system = StateSpace(a=tensor([[1.0]]), b=tensor([[0.0], [0.1]]), c=tensor([[1.0, 0.0]]), d=tensor([[0.0]]), sample_period_s=0.1):
+        rejected = false
+    except ContractViolation:
+        rejected = true
+    ensure rejected
+
+
+test "scalar and oversized control/state inputs cannot broadcast into dynamics":
+    system = double_integrator(0.1)
+    mut rejected = false
+    expect result = state_step(system, tensor([[1.0], [0.0]]), tensor([-2.0])):
+        rejected = false
+    except ContractViolation:
+        rejected = true
+    ensure rejected
+    rejected = false
+    expect result = observe(system, tensor([1.0, 0.0]), tensor([-2.0, 1.0])):
+        rejected = false
+    except ContractViolation:
+        rejected = true
+    ensure rejected
+
+
+test "rollout rejects negative and over-limit iteration counts":
+    for steps in [-1, 10001]:
+        mut rejected = false
+        expect result = closed_loop(double_integrator(0.1), tensor([1.0, 0.0]), steps):
+            rejected = false
+        except ContractViolation:
+            rejected = true
+        ensure rejected

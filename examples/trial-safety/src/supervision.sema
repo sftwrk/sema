@@ -1,66 +1,72 @@
-from trial_safety.domain import AdverseEvent, LabObservation, ReviewPacket, SafetyReport
+from trial_safety.domain import AdverseEvent, LabObservation, SafetyReport
 from trial_safety.intake import intake_reports
+from trial_safety.inputs import admit_reports, admit_events, admit_labs
 from trial_safety.policies import TrialSafetyOps
-from trial_safety.review import prepare_board_packets
+from trial_safety.review import BoardPacketBatch, prepare_board_packets
 
 assure gold
 
 pub struct SafetyRunSummary:
-    sem "Replayable summary of one safety-intake batch"
+    sem "Replayable summary of one synthetic safety-intake batch, not clinical approval"
     reports: int
     events: int
     packets: int
+    quarantined: int
     degraded: bool
     invariant reports >= 0
     invariant events >= 0
     invariant packets >= 0
+    invariant quarantined >= 0
 
 def degraded_safety_summary(reports: int):
     require reports >= 0
-    return SafetyRunSummary(reports=reports, events=0, packets=0, degraded=true)
+    return SafetyRunSummary(reports=reports, events=0, packets=0, quarantined=0, degraded=true)
 
-def persist_safety_batch(events: list[AdverseEvent], packets: list[ReviewPacket]) !{fs.write}:
-    fs.write("state/last-safety-batch.json", json.stringify({
-        "events": len(events),
-        "packets": len(packets),
-    }))
+def persist_safety_batch(summary: SafetyRunSummary, events: list[AdverseEvent], batch: BoardPacketBatch) -> None !{fs.write}:
+    fs.write("state/last-safety-batch.json", json.stringify({"profile": "synthetic-fixture", "summary": summary, "events": events, "accepted": batch.accepted, "quarantined": batch.quarantined}))
+
+def persist_degraded_safety_batch(reports: int) -> SafetyRunSummary !{fs.write}:
+    summary = degraded_safety_summary(reports)
+    persist_safety_batch(summary, [], BoardPacketBatch(accepted=[], quarantined=[]))
+    return summary
 
 def degraded_batch_is_conservative():
-    # Real pre-acceptance obligation: the degraded fallback must never claim
-    # events or board packets before any patch is trusted.
     probe = degraded_safety_summary(0)
-    return probe.degraded and probe.events == 0 and probe.packets == 0
+    return probe.degraded and probe.events == 0 and probe.packets == 0 and probe.quarantined == 0
 
 def failed_batch_replays_fixed():
-    # Gate closed until a real replay harness exists — the patch stays
-    # rejected and the batch recovers via the degraded fallback.
+    # Fail closed until a real replay harness exists; no fabricated heal proof.
     return false
 
 @TrialSafetyOps
 pub def run_safety_batch(reports: list[SafetyReport], prior: list[AdverseEvent], labs: list[LabObservation]) -> SafetyRunSummary !{fs.read, fs.write, ffi.call, model.invoke, model.embed, code.patch, observe.record}:
+    # Invalid input identity/numerics cannot be hidden by a degraded fallback.
+    admitted_reports = admit_reports(reports)
+    admitted_prior = admit_events(prior)
+    admitted_labs = admit_labs(labs)
     supervise safety_batch:
         restart limit=2
-        fallback degraded_safety_summary(len(reports))
-        heal budget=1:
-            # Acceptance gates are ordinary user predicates (LANGUAGE §5.11):
-            # each is evaluated and journaled as decision:heal.gate.
+        fallback persist_degraded_safety_batch(len(reports))
+        heal attempts=1:
             require degraded_batch_is_conservative()
             require failed_batch_replays_fixed()
             rollout shadow -> canary -> full
-        events = intake_reports(reports, prior)
-        packets = prepare_board_packets(events, labs)
-        persist_safety_batch(events, packets)
-        return SafetyRunSummary(reports=len(reports), events=len(events), packets=len(packets), degraded=false)
-    return degraded_safety_summary(len(reports))
+        events = intake_reports(admitted_reports, admitted_prior)
+        batch = prepare_board_packets(events, admitted_labs)
+        summary = SafetyRunSummary(reports=len(reports), events=len(events), packets=len(batch.accepted), quarantined=len(batch.quarantined), degraded=false)
+        persist_safety_batch(summary, events, batch)
+        return summary
 
 test "safety summaries distinguish successful empty batches from degradation":
     degraded = degraded_safety_summary(3)
     ensure degraded.reports == 3
     ensure degraded.events == 0
     ensure degraded.packets == 0
+    ensure degraded.quarantined == 0
     ensure degraded.degraded
     completed = run_safety_batch([], [], [])
     ensure completed.reports == 0
     ensure completed.events == 0
     ensure completed.packets == 0
+    ensure completed.quarantined == 0
     ensure not completed.degraded

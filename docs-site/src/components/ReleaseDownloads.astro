@@ -1,0 +1,86 @@
+---
+import { loadDownloads, TERMS_URL, TERMS_VERSION } from '../downloads.mjs';
+const releases = loadDownloads();
+---
+
+{releases.length === 0 ? (
+  <p role="status">No release downloads are enabled. A release is listed only after its artifacts, checksums, notices and supported-platform evidence have passed the release gates.</p>
+) : releases.map((release) => (
+  <section class="release-downloads" data-release-downloads aria-labelledby={`release-${release.version}`}>
+    <h2 id={`release-${release.version}`}>SEMA {release.version}</h2>
+    <p>Read the <a href={TERMS_URL}>SEMA Release and Evaluation Terms, version {TERMS_VERSION}</a> and the <a href="/legal/licenses/">component licenses and notices</a> before downloading.</p>
+    <p id={`scope-${release.version}`}>The native toolchain is proprietary; the editor extension is MIT-licensed. Separate upstream rights remain unchanged. Only the targets below are offered for this release.</p>
+    <fieldset>
+      <legend>Download agreement</legend>
+      <label class="release-agreement">
+        <input type="checkbox" autocomplete="off" data-release-agreement aria-describedby={`scope-${release.version} status-${release.version}`} />
+        <span>I have read and agree to the SEMA Release and Evaluation Terms, version {TERMS_VERSION}. If acting for an organization, I am authorized to agree on its behalf.</span>
+      </label>
+    </fieldset>
+    <p id={`status-${release.version}`} role="status" aria-live="polite" data-release-status>Downloads are disabled until you agree to the terms.</p>
+    <noscript><p>JavaScript is required for the download agreement. No release download buttons are enabled without it. You can still read the terms, licenses, checksums and evidence.</p></noscript>
+    <ul class="release-artifacts">
+      {release.artifacts.map((artifact) => (
+        <li>
+          <h3>{artifact.label}</h3>
+          <p>{artifact.target} · {artifact.bytes.toLocaleString('en-US')} bytes</p>
+          <p class="release-filename">{artifact.filename}</p>
+          <button type="button" disabled data-release-download={artifact.path}>Download {artifact.label}</button>
+          <details>
+            <summary>SHA-256 checksum and notices</summary>
+            <p><code class="release-checksum">{artifact.sha256}</code></p>
+            <ul>{artifact.notices.map((notice, index) => <li><a href={notice.path}>Included third-party notices {index + 1}</a> — SHA-256 <code class="release-checksum">{notice.sha256}</code></li>)}</ul>
+          </details>
+        </li>
+      ))}
+    </ul>
+    <p><a href={release.evidence.path}>Release qualification evidence</a> — SHA-256 <code class="release-checksum">{release.evidence.sha256}</code></p>
+  </section>
+))}
+
+<style>
+  .release-downloads { margin-block: 2rem; }
+  .release-downloads fieldset { border: 1px solid var(--sl-color-gray-4); padding: 1rem; border-radius: 0.25rem; }
+  .release-downloads legend { font-weight: 600; padding-inline: 0.25rem; }
+  .release-agreement { display: flex; align-items: start; gap: 0.75rem; cursor: pointer; }
+  .release-agreement input { flex: none; width: 1.25rem; height: 1.25rem; margin-block-start: 0.25rem; accent-color: var(--sl-color-accent); }
+  .release-artifacts { list-style: none; padding-inline-start: 0; }
+  .release-artifacts > li { border-block-start: 1px solid var(--sl-color-gray-5); padding-block: 1rem; }
+  .release-downloads button { min-height: 2.75rem; padding: 0.6rem 1rem; border: 1px solid var(--sl-color-accent); border-radius: 0.25rem; background: var(--sl-color-accent-low); color: var(--sl-color-accent-high); font: inherit; font-weight: 600; cursor: pointer; }
+  .release-downloads button:disabled { border-color: var(--sl-color-gray-4); color: var(--sl-color-gray-3); background: transparent; cursor: not-allowed; }
+  .release-downloads :is(input, button, a, summary):focus-visible { outline: 2px solid var(--sl-color-accent-high); outline-offset: 3px; }
+  .release-checksum, .release-filename { overflow-wrap: anywhere; word-break: break-word; }
+  .release-artifacts details { margin-block-start: 1rem; }
+</style>
+
+<script>
+  const initialized = new WeakSet<HTMLElement>();
+  function initializeDownloads() {
+    document.querySelectorAll<HTMLElement>('[data-release-downloads]').forEach((section) => {
+      const agreement = section.querySelector<HTMLInputElement>('[data-release-agreement]');
+      const status = section.querySelector<HTMLElement>('[data-release-status]');
+      const buttons = section.querySelectorAll<HTMLButtonElement>('[data-release-download]');
+      if (!agreement || !status) return;
+      const synchronize = () => {
+        buttons.forEach((button) => { button.disabled = !agreement.checked; });
+        status.textContent = agreement.checked
+          ? 'Agreement selected. Downloads for this release are enabled.'
+          : 'Downloads are disabled until you agree to the terms.';
+      };
+      // Never retain consent in storage, URL parameters, browser history or a restored form.
+      agreement.checked = false;
+      synchronize();
+      if (initialized.has(section)) return;
+      initialized.add(section);
+      agreement.addEventListener('change', synchronize);
+      buttons.forEach((button) => button.addEventListener('click', () => {
+        if (!agreement.checked || button.disabled) return;
+        const path = button.dataset.releaseDownload;
+        if (path?.startsWith('/downloads/artifacts/')) window.location.assign(path);
+      }));
+    });
+  }
+  initializeDownloads();
+  document.addEventListener('astro:page-load', initializeDownloads);
+  window.addEventListener('pageshow', initializeDownloads);
+</script>

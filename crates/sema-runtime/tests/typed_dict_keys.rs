@@ -151,11 +151,17 @@ fn public_hash_rejects_unhashable_values_and_invalid_calls() {
             ),
             ("    return hash([])", "unhashable dictionary key"),
             ("    return hash({1: \"x\"})", "unhashable dictionary key"),
-            ("    return hash()", "exactly one positional argument"),
-            ("    return hash(1, 2)", "exactly one positional argument"),
+            (
+                "    return hash()",
+                "hash expects exactly one argument, got 0 positional arguments",
+            ),
+            (
+                "    return hash(1, 2)",
+                "hash expects exactly one argument, got 2 positional arguments",
+            ),
             (
                 "    return hash(value=1)",
-                "exactly one positional argument",
+                "hash does not accept keyword `value`",
             ),
         ] {
             let error = eval(body, vm).unwrap_err();

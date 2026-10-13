@@ -139,7 +139,7 @@ The computation is exact:
 
 Driving `remaining-to-ship` to zero is necessary but not sufficient: flipping
 a row to `shipping` still runs the ledgers' own shipping validation,
-including exact `sema.scientific-machine-evidence/v2` artifacts for
+including exact `sema.scientific-machine-evidence/v3` artifacts for
 scientific rows. `scripts/validate_advertised_profile.py --propose
 --proposer <name> --date <iso-date> --out <path>` regenerates a fresh
 conservative proposal (every ledger-green `implemented`/`partial` row, every

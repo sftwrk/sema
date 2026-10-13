@@ -9,10 +9,10 @@ args LedgerCli:
     overrides: list[ConfigPatch] = option("--set")
 
 config LedgerConfig:
-    source yaml LedgerCli.config optional
+    source yaml LedgerCli.config
     source env prefix "FINOPS_"
     source cli LedgerCli.overrides
-    tenant: str = LedgerCli.tenant sem "Tenant id used for ledger reads and regulatory routing"
+    tenant: str = LedgerCli.tenant sem "Tenant bound to the persisted run"
     dry_run: bool = LedgerCli.dry_run
     paths:
         inbound_dir: str = "inbound/statements"
@@ -25,22 +25,35 @@ config LedgerConfig:
             max_tokens: int = 2048 where value > 0
     require tenant == LedgerCli.tenant
 
+pub def discover_statement_files(inbound_dir: str) -> list[str] !{fs.read}:
+    require path.is_relative_to(inbound_dir, "inbound") and not path.contains_parent_ref(inbound_dir)
+    require fs.is_dir(inbound_dir)
+    mut files: list[str] = []
+    for name in sorted(fs.list(inbound_dir)):
+        ensure not path.contains_parent_ref(name) and "/" not in name and "\\" not in name
+        if not name.endswith(".csv"):
+            continue
+        input_path = f"{inbound_dir}/{name}"
+        ensure path.is_relative_to(input_path, inbound_dir)
+        ensure fs.is_file(input_path)
+        files.append(input_path)
+    # No work is not a successful reconciliation invocation.
+    ensure len(files) > 0
+    return files
+
 pub component LedgerRuntime:
-    sem "Scoped dependency object for one reconciliation invocation"
-    lifetime scoped(run)
+    lifetime singleton
     inject:
         cfg: LedgerConfig
-        writer: ModelClient named "anomaly_writer"
-    def statement_files() -> list[str] !{fs.read}:
-        return []
+        writer: Model named "anomaly_writer"
+    def statement_files(self) -> list[str] !{fs.read}:
+        return discover_statement_files(self.cfg.paths.inbound_dir)
 
-provide configured_anomaly_writer(cfg: LedgerConfig) -> ModelClient lifetime singleton:
-    sem "Attach validated sampling config to the pinned anomaly writer model"
+provide configured_anomaly_writer(cfg: LedgerConfig) -> Model lifetime singleton:
     return anomaly_writer.with(cfg.models.anomaly_writer)
 
 pub container LedgerApp:
     args LedgerCli
     config LedgerConfig
-    bind ModelClient named "anomaly_writer" = configured_anomaly_writer(LedgerConfig)
-    bind LedgerRuntime lifetime scoped(run)
-    expose main
+    bind Model named "anomaly_writer" = configured_anomaly_writer(LedgerConfig)
+    bind LedgerRuntime lifetime singleton

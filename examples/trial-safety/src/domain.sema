@@ -84,6 +84,23 @@ pub def requires_rapid_review(event: AdverseEvent) -> bool !{}:
 pub def same_subject(a: SubjectRef, b: SubjectRef) -> bool !{}:
     return a.study_id == b.study_id and a.subject_id == b.subject_id and a.site_id == b.site_id
 
+pub def labs_for_subject(labs: list[LabObservation], subject: SubjectRef) -> list[LabObservation] !{}:
+    # Board packets may only cite the event subject's own labs; the feed's
+    # order is preserved so the packet reads in the order labs were received.
+    ensure len(result) <= len(labs)
+    ensure all(same_subject(lab.subject, subject) for lab in result)
+    return [lab for lab in labs if same_subject(lab.subject, subject)]
+
+test "subject lab selection keeps only that subject's labs in feed order":
+    alice = SubjectRef(study_id="study-a", subject_id="subject-1", site_id="site-x")
+    bob = SubjectRef(study_id="study-a", subject_id="subject-2", site_id="site-x")
+    first = LabObservation(subject=alice, code="ALT", value=88.0, unit="U/L", collected_epoch_s=200)
+    other = LabObservation(subject=bob, code="ALT", value=20.0, unit="U/L", collected_epoch_s=100)
+    second = LabObservation(subject=alice, code="AST", value=61.0, unit="U/L", collected_epoch_s=50)
+    ensure labs_for_subject([first, other, second], alice) == [first, second]
+    ensure labs_for_subject([first, other, second], bob) == [other]
+    ensure labs_for_subject([], alice) == []
+
 test "seriousness and rapid-review decision tables are complete":
     subject = SubjectRef(study_id="study", subject_id="subject", site_id="site")
     non_serious = AdverseEvent(id="n", subject=subject, term="headache", seriousness=Seriousness.non_serious, expectedness=Expectedness.expected, onset_epoch_s=None, narrative_summary="reported headache", source_report_ids=["r1"])

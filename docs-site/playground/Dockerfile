@@ -1,9 +1,10 @@
-# Rust >= 1.88 required: the pinned txm 0.1.4 (latex module) uses
-# `unsigned_is_multiple_of` and let-chains, stabilized in 1.87/1.88.
-FROM rust:1.92-bookworm AS build
+# The pinned Cranelift 0.136.2 requires Rust >= 1.96.
+# Match the release toolchain exercised by the native gates.
+FROM rust:1.98.0-bookworm AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
+COPY vendor ./vendor
 COPY stdlib ./stdlib
 RUN cargo build --locked --release -p sema-cli
 

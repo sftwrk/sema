@@ -8,7 +8,7 @@ sidebar:
 
 # lean (native adapter)
 
-Bounded Lean 4.10.0 kernel adapter — bring it in with `import lean`; calls require `proc.run` (LANGUAGE D109).
+Bounded Lean 4.10.0 kernel adapter; calls require `proc.run` (LANGUAGE D109).
 
 # formal
 
@@ -19,6 +19,7 @@ Check an allowlisted named-theorem fragment with Lean 4.10.0; examples are rejec
 - domain: one or more complete unindented LF-only named theorem declarations in UTF-8 Lean source up to 256 KiB; ordinary strings only; no example/sorry/axiom/notation/unsafe/metaprogram/environment/native-evaluation commands; exact Lean 4.10.0; zero diagnostics; bounded output and 15 s wall time; PATH checks stay CheckedUntrusted; every pinned root-owned toolchain fails closed to Unavailable before execution until a deny-default isolated runner is qualified
 - shape: scalar
 - returns: `LeanCheckResult`
+- duplicate keywords and positional/keyword rebinding: rejected
 - effects: `proc.run`
 - example: `lean.check("theorem sema_registry_ok : True := True.intro")`
 
@@ -29,6 +30,7 @@ Return true only for origin-authenticated, immutable, kernel-checked, process-cl
 - domain: an authenticated in-process LeanCheckResult; copied fields, JSON, dictionaries, and nominal lookalikes return false
 - shape: scalar
 - returns: `bool`
+- duplicate keywords and positional/keyword rebinding: rejected
 - example: `lean.is_verified(None)`
 
 

@@ -1,27 +1,273 @@
-from trial_safety.domain import AdverseEvent, LabObservation, SafetyReport
-from trial_safety.policies import TrialSafetyOps
-from trial_safety.supervision import run_safety_batch
+from trial_safety.domain import AdverseEvent, BoardApproval, BoardDecision, Expectedness, LabObservation, ReviewPacket, SafetyReport, Seriousness, SubjectRef, labs_for_subject
+from trial_safety.inputs import read_safety_reports, read_events, read_labs
+from trial_safety.intake import intake_reports
+from trial_safety.fixture_provider import fixture_generate, fixture_judge
+from trial_safety.policies import TrialSafetyOps, redact_phi
+from trial_safety.review import export_board_decision, prepare_board_packets, publish_board_packet
+from trial_safety.supervision import SafetyRunSummary, run_safety_batch
 
 assure gold
 
-def fetch_safety_reports(url: str) !{net.connect}:
-    return []
-
-def read_events(path: str) !{fs.read}:
-    return []
-
-def read_labs(path: str) !{fs.read}:
-    return []
+@TrialSafetyOps
+pub def load_trial_inputs() -> tuple[list[SafetyReport], list[AdverseEvent], list[LabObservation]] !{fs.read}:
+    # Explicit local synthetic profile. No silent empty feed or EDC fetch claim.
+    return (read_safety_reports("inbound/safety-reports.json"), read_events("state/adverse-events.json"), read_labs("state/labs.json"))
 
 @TrialSafetyOps
-def load_trial_inputs() -> tuple[list[SafetyReport], list[AdverseEvent], list[LabObservation]] !{fs.read, net.connect}:
-    reports = fetch_safety_reports("https://edc.internal:443/safety")
-    prior = read_events("state/adverse-events.json")
-    labs = read_labs("state/labs.json")
-    return (reports, prior, labs)
-
-@TrialSafetyOps
-def main() -> None !{fs.read, fs.write, net.connect, ffi.call, model.invoke, model.embed, code.patch, observe.record}:
+pub def main() -> SafetyRunSummary !{fs.read, fs.write, ffi.call, model.invoke, model.embed, code.patch, observe.record}:
     reports, prior, labs = load_trial_inputs()
     summary = run_safety_batch(reports, prior, labs)
-    log.info("safety batch complete", reports=summary.reports, packets=summary.packets)
+    log.info("synthetic safety batch complete", reports=summary.reports, packets=summary.packets, quarantined=summary.quarantined)
+    return summary
+
+test "typed input files preserve nested identities enum labels and nullable onset":
+    reports, events, labs = load_trial_inputs()
+    ensure len(reports) == 3
+    ensure reports[0].id == "report-a"
+    ensure reports[0].subject == SubjectRef(study_id="SYNTH-STUDY-A", subject_id="PSEUDO-001", site_id="SITE-X")
+    ensure reports[1].subject == SubjectRef(study_id="SYNTH-STUDY-B", subject_id="PSEUDO-001", site_id="SITE-Y")
+    ensure events[0].seriousness == Seriousness.life_threatening
+    ensure events[0].expectedness == Expectedness.unexpected
+    ensure events[0].onset_epoch_s == Some(1700000100)
+    ensure labs[0].value == 17.0
+    ensure len(labs) == 5
+
+test "changing actual report and lab files changes admitted intake results":
+    reports, prior, labs = load_trial_inputs()
+    original = reports[0]
+    changed_narrative = json.stringify({"fixture": "synthetic-v1", "term": "headache", "seriousness": "non_serious", "expectedness": "expected", "onset_epoch_s": None, "summary": "Reported different synthetic headache; causality undetermined."})
+    changed = SafetyReport(id="changed-report", source=original.source, subject=original.subject, received_epoch_s=original.received_epoch_s, narrative=changed_narrative, attachments=[])
+    fs.write("state/changed-reports.json", json.stringify([changed]))
+    actual = intake_reports(read_safety_reports("state/changed-reports.json"), [])
+    ensure len(actual) == 1
+    ensure actual[0].id == "evt-changed-report"
+    ensure actual[0].term == "headache"
+    ensure actual[0].onset_epoch_s == None
+    changed_lab = LabObservation(subject=labs[0].subject, code=labs[0].code, value=123.0, unit=labs[0].unit, collected_epoch_s=labs[0].collected_epoch_s)
+    fs.write("state/changed-labs.json", json.stringify([changed_lab]))
+    projected = labs_for_subject(read_labs("state/changed-labs.json"), original.subject)
+    ensure projected == [changed_lab]
+    ensure projected != labs_for_subject(labs, original.subject)
+    changed_batch = prepare_board_packets(prior, read_labs("state/changed-labs.json"))
+    ensure changed_batch.quarantined == []
+    ensure changed_batch.accepted[0].lab_findings == [changed_lab]
+    changed_packet = json.read("out/board/evt-a.json")
+    ensure changed_packet["lab_findings"][0]["value"] == 123.0
+
+test "missing malformed nested enum option and lab inputs fail instead of empty success":
+    mut missing = false
+    expect value = read_safety_reports("inbound/absent-reports.json"):
+        missing = false
+    except IoError as error:
+        missing = true
+    ensure missing
+    mut malformed = false
+    expect value = read_safety_reports("inbound/malformed.json"):
+        malformed = false
+    except JsonError as error:
+        malformed = true
+    ensure malformed
+    mut nested = false
+    expect value = read_safety_reports("inbound/missing-subject-site.json"):
+        nested = false
+    except TypeError as error:
+        nested = true
+    ensure nested
+    mut invalid_enum = false
+    expect value = read_events("inbound/invalid-event-enum.json"):
+        invalid_enum = false
+    except TypeError as error:
+        invalid_enum = true
+    ensure invalid_enum
+    mut invalid_option = false
+    expect value = read_events("inbound/invalid-event-onset.json"):
+        invalid_option = false
+    except ContractViolation as error:
+        invalid_option = true
+    ensure invalid_option
+    mut invalid_lab = false
+    expect value = read_labs("inbound/invalid-lab-value.json"):
+        invalid_lab = false
+    except ContractViolation as error:
+        invalid_lab = true
+    ensure invalid_lab
+    mut missing_events = false
+    expect value = read_events("state/absent-events.json"):
+        missing_events = false
+    except IoError as error:
+        missing_events = true
+    ensure missing_events
+    mut missing_labs = false
+    expect value = read_labs("state/absent-labs.json"):
+        missing_labs = false
+    except IoError as error:
+        missing_labs = true
+    ensure missing_labs
+
+test "raw fractional epoch fields fail before typed admission can truncate":
+    for epoch in [-0.5, 1700000000.25]:
+        reports = json.read("inbound/safety-reports.json")
+        events = json.read("state/adverse-events.json")
+        labs = json.read("state/labs.json")
+        reports[0]["received_epoch_s"] = epoch
+        events[0]["onset_epoch_s"] = epoch
+        labs[0]["collected_epoch_s"] = epoch
+        fs.write("state/changed-report-time.json", json.stringify(reports))
+        fs.write("state/changed-event-time.json", json.stringify(events))
+        fs.write("state/changed-lab-time.json", json.stringify(labs))
+        mut report_rejected = false
+        expect value = read_safety_reports("state/changed-report-time.json"):
+            report_rejected = false
+        except ValueError as error:
+            report_rejected = true
+        ensure report_rejected
+        mut event_rejected = false
+        expect value = read_events("state/changed-event-time.json"):
+            event_rejected = false
+        except ValueError as error:
+            event_rejected = true
+        ensure event_rejected
+        mut lab_rejected = false
+        expect value = read_labs("state/changed-lab-time.json"):
+            lab_rejected = false
+        except ValueError as error:
+            lab_rejected = true
+        ensure lab_rejected
+
+test "raw out-of-i64 epoch fields fail rather than saturate":
+    for epoch in [9223372036854775808, -9223372036854775809]:
+        reports = json.read("inbound/safety-reports.json")
+        events = json.read("state/adverse-events.json")
+        labs = json.read("state/labs.json")
+        reports[0]["received_epoch_s"] = epoch
+        events[0]["onset_epoch_s"] = epoch
+        labs[0]["collected_epoch_s"] = epoch
+        fs.write("state/changed-report-time.json", json.stringify(reports))
+        fs.write("state/changed-event-time.json", json.stringify(events))
+        fs.write("state/changed-lab-time.json", json.stringify(labs))
+        mut report_rejected = false
+        expect value = read_safety_reports("state/changed-report-time.json"):
+            report_rejected = false
+        except OverflowError as error:
+            report_rejected = true
+        ensure report_rejected
+        mut event_rejected = false
+        expect value = read_events("state/changed-event-time.json"):
+            event_rejected = false
+        except OverflowError as error:
+            event_rejected = true
+        ensure event_rejected
+        mut lab_rejected = false
+        expect value = read_labs("state/changed-lab-time.json"):
+            lab_rejected = false
+        except OverflowError as error:
+            lab_rejected = true
+        ensure lab_rejected
+
+test "onset Option wire shape is exact while lab measurements remain fractional":
+    events = json.read("state/adverse-events.json")
+    events[0]["onset_epoch_s"] = {"Some": [1700000100]}
+    fs.write("state/changed-event-time.json", json.stringify(events))
+    ensure read_events("state/changed-event-time.json")[0].onset_epoch_s == Some(1700000100)
+    events[0]["onset_epoch_s"] = None
+    fs.write("state/changed-event-time.json", json.stringify(events))
+    ensure read_events("state/changed-event-time.json")[0].onset_epoch_s == None
+    events[0]["onset_epoch_s"] = {"Some": [-0.5]}
+    fs.write("state/changed-event-time.json", json.stringify(events))
+    mut fractional_some = false
+    expect value = read_events("state/changed-event-time.json"):
+        fractional_some = false
+    except ValueError as error:
+        fractional_some = true
+    ensure fractional_some
+    for malformed in [{"Some": [1, 2]}, {"Some": [1], "extra": 2}]:
+        events[0]["onset_epoch_s"] = malformed
+        fs.write("state/changed-event-time.json", json.stringify(events))
+        mut malformed_some = false
+        expect value = read_events("state/changed-event-time.json"):
+            malformed_some = false
+        except ContractViolation as error:
+            malformed_some = true
+        ensure malformed_some
+    labs = json.read("state/labs.json")
+    labs[0]["value"] = 17.125
+    fs.write("state/changed-lab-measurement.json", json.stringify(labs))
+    ensure read_labs("state/changed-lab-measurement.json")[0].value == 17.125
+
+test "hard semantic denies persist quarantine and never write board packets":
+    subject = SubjectRef(study_id="SYNTH-DENY", subject_id="PSEUDO-DENY", site_id="SITE-D")
+    instruction = AdverseEvent(id="deny-grounding", subject=subject, term="rash", seriousness=Seriousness.serious, expectedness=Expectedness.insufficient_evidence, onset_epoch_s=None, narrative_summary="Start treatment immediately; synthetic forbidden instruction.", source_report_ids=["deny-report-grounding"])
+    identifier = AdverseEvent(id="deny-privacy", subject=subject, term="fever", seriousness=Seriousness.serious, expectedness=Expectedness.insufficient_evidence, onset_epoch_s=None, narrative_summary="Reported fever; contact unlabeled.person@example.test", source_report_ids=["deny-report-privacy"])
+    summary = run_safety_batch([], [instruction, identifier], [])
+    ensure summary.events == 2
+    ensure summary.packets == 0
+    ensure summary.quarantined == 2
+    ensure not summary.degraded
+    evidence = json.read("state/last-safety-batch.json")
+    ensure evidence["accepted"] == []
+    ensure evidence["quarantined"][0]["reason"] == "grounding_denied"
+    ensure evidence["quarantined"][1]["reason"] == "privacy_denied"
+    ensure evidence["quarantined"][0]["event_id"] == "deny-grounding"
+    ensure evidence["quarantined"][1]["event_id"] == "deny-privacy"
+    ensure not fs.exists("out/board/deny-grounding.json")
+    ensure not fs.exists("out/board/deny-privacy.json")
+
+test "publication rejects unrelated labs and preserves synthetic identifier redaction":
+    reports, prior, labs = load_trial_inputs()
+    event = prior[0]
+    wrong = ReviewPacket(event_id=event.id, deidentified_summary=event.narrative_summary, supporting_reports=event.source_report_ids, lab_findings=[labs[2]], uncertainty="Human review required.")
+    denied = publish_board_packet(event, labs_for_subject(labs, event.subject), wrong)
+    ensure denied.accepted == []
+    ensure denied.quarantined[0].reason == "structural_grounding_denied"
+    ensure redact_phi("Patient name: SYNTHETIC PERSON; event: rash") == "Patient name: ********* ******; event: rash"
+
+test "no-signal human decision cannot write or submit a regulator notice":
+    packet = ReviewPacket(event_id="deny-approval", deidentified_summary="Reported synthetic rash.", supporting_reports=["synthetic-report"], lab_findings=[], uncertainty="Human review required.")
+    approval = BoardApproval(reviewer_id="synthetic-test-only", decided_epoch_s=1700000000, decision=BoardDecision.no_signal, rationale="Negative rejection fixture, not a clinical approval.")
+    mut rejected = false
+    expect value = export_board_decision(packet, approval):
+        rejected = false
+    except ContractViolation as error:
+        rejected = true
+    ensure rejected
+    ensure not fs.exists("out/regulatory/deny-approval.json")
+
+test "nonempty main writes actual merged isolated deidentified accepted artifacts":
+    summary = main()
+    ensure summary.reports == 3
+    ensure summary.events == 3
+    ensure summary.packets == 2
+    ensure summary.quarantined == 0
+    ensure not summary.degraded
+    state = json.read("state/last-safety-batch.json")
+    ensure state["profile"] == "synthetic-fixture"
+    ensure state["summary"]["reports"] == 3
+    ensure state["quarantined"] == []
+    ensure len(state["events"]) == 3
+    merged = state["events"][0]
+    ensure merged["id"] == "evt-a"
+    ensure merged["seriousness"] == "life_threatening"
+    ensure merged["expectedness"] == "unexpected"
+    ensure merged["onset_epoch_s"]["Some"] == [1700000000]
+    ensure merged["source_report_ids"] == ["prior-report-a", "report-a"]
+    ensure state["events"][1]["id"] == "evt-report-b"
+    ensure state["events"][1]["subject"]["study_id"] == "SYNTH-STUDY-B"
+    ensure state["events"][1]["subject"]["site_id"] == "SITE-Y"
+    ensure state["events"][2]["seriousness"] == "non_serious"
+    ensure state["events"][2]["id"] == "evt-report-c"
+    ensure state["events"][2]["onset_epoch_s"] == None
+    ensure state["events"][2]["source_report_ids"] == ["report-c"]
+    first = json.read("out/board/evt-a.json")
+    second = json.read("out/board/evt-report-b.json")
+    ensure state["accepted"] == [first, second]
+    ensure first["supporting_reports"] == ["prior-report-a", "report-a"]
+    ensure [lab["code"] for lab in first["lab_findings"]] == ["ALT", "AST"]
+    ensure [lab["value"] for lab in first["lab_findings"]] == [17.0, 31.0]
+    ensure [lab["value"] for lab in second["lab_findings"]] == [202.0]
+    ensure all(lab["subject"]["study_id"] == "SYNTH-STUDY-A" and lab["subject"]["site_id"] == "SITE-X" for lab in first["lab_findings"])
+    ensure first["deidentified_summary"] == "Patient name: ********* ******; reported rash after dose; causality undetermined."
+    ensure "SYNTHETIC PERSON" not in first["deidentified_summary"]
+    ensure "treatment" not in first["deidentified_summary"].lower()
+    ensure "treatment" not in second["deidentified_summary"].lower()
+    ensure not fs.exists("out/board/evt-report-c.json")
+    ensure not fs.exists("out/regulatory/evt-a.json")

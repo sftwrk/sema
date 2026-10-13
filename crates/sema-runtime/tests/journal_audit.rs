@@ -25,6 +25,13 @@ fn run_with_vm(level: &str, main: &str, vm: bool) -> Vec<String> {
     )
     .unwrap();
     let outcome = sema_runtime::run_project_vm(&root, vm).expect("run");
+    if main == SUPERVISED || main == SUPERVISED_OK {
+        assert_eq!(
+            outcome.main_result.display(),
+            "0",
+            "fallback is the recovery value"
+        );
+    }
     fs::read_to_string(&outcome.journal_path)
         .unwrap_or_default()
         .lines()
@@ -46,32 +53,30 @@ const HELLO: &str = "def main() -> None:\n    print(\"hi\")\n";
 const SUPERVISED: &str = "\
 def risky() -> int !{code.patch}:
     return 1 / (3 - 3)
-def main() -> None !{code.patch}:
+def main() -> int !{code.patch, observe.record}:
     supervise batch:
-        restart limit=2, window=\"120s\"
+        restart limit=2, window=120s
         fallback 0
-        heal budget=1, window=\"24h\", scope=patch:
+        heal attempts=1, window=24h:
             require passes(pre_patch_assure)
             require replay(failing_trace)
             rollout shadow -> canary -> full
-        print(risky())
-    print(\"recovered\")
+        return risky()
 ";
 
 // Same, but with gates that hold — the patch is accepted.
 const SUPERVISED_OK: &str = "\
 def risky() -> int !{code.patch}:
     return 1 / (3 - 3)
-def main() -> None !{code.patch}:
+def main() -> int !{code.patch, observe.record}:
     supervise batch:
-        restart limit=1, window=\"60s\"
+        restart limit=1, window=60s
         fallback 0
-        heal budget=1, window=\"24h\", scope=patch:
+        heal attempts=1, window=24h:
             require true
             require 1 < 2
             rollout shadow -> canary -> full
-        print(risky())
-    print(\"recovered\")
+        return risky()
 ";
 
 // ---- presets --------------------------------------------------------------
@@ -267,7 +272,7 @@ fn oversized_event_projects_one_typed_gap_before_the_next_producer_batch() {
         root.join("src/main.sema"),
         format!(
             "def main() -> int !{{}}:\n    marker = 0\n    check \"{oversized}\" != \"\"\n    return guarded()\n\
-             circuit guarded() -> int !{{}}:\n    budget agents=0, spawn_depth=0\n    require true\n    return 7\n"
+             circuit guarded() -> int !{{}}:\n    require true\n    return 7\n"
         ),
     )
     .unwrap();

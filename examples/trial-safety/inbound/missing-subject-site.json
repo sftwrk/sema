@@ -1,0 +1,13 @@
+[
+  {
+    "id": "invalid-report",
+    "source": "site",
+    "subject": {
+      "study_id": "SYNTH-STUDY-A",
+      "subject_id": "PSEUDO-001"
+    },
+    "received_epoch_s": 1,
+    "narrative": "synthetic invalid nested subject",
+    "attachments": []
+  }
+]

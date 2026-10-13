@@ -9,6 +9,7 @@ use sema_core::lexer;
 use sema_core::span::SourceMap;
 
 mod doc;
+mod lint;
 mod mascot;
 mod pkg;
 mod style;
@@ -20,6 +21,7 @@ fn main() -> ExitCode {
         Some("parse") => cmd_parse(&args[1..]),
         Some("run") => cmd_run(&args[1..]),
         Some("check") => cmd_check(&args[1..]),
+        Some("lint") => lint::command(&args[1..]),
         Some("infer") => cmd_infer(&args[1..]),
         Some("vm") => cmd_vm(&args[1..]),
         Some("doc") => doc::cmd_doc(&args[1..]),
@@ -60,11 +62,53 @@ fn main() -> ExitCode {
         Some("add") => pkg::cmd_add(&args[1..]),
         Some("remove") => pkg::cmd_remove(&args[1..]),
         Some("list") => pkg::cmd_list(&args[1..]),
-        Some("lsp") => {
-            // `sema lsp [--stdio]` — the editor-facing language server.
-            sema_lsp::run();
-            ExitCode::SUCCESS
-        }
+        Some("lsp") => match &args[1..] {
+            [] => {
+                sema_lsp::run();
+                ExitCode::SUCCESS
+            }
+            [flag] if flag == "--stdio" => {
+                sema_lsp::run();
+                ExitCode::SUCCESS
+            }
+            [action, root] if action == "index" => match sema_lsp::index_project(Path::new(root)) {
+                Ok(graph) => {
+                    println!("{graph}");
+                    let has_errors = ["diagnostics", "lintDiagnostics"].iter().any(|key| {
+                        graph[*key].as_array().is_some_and(|diagnostics| {
+                            diagnostics
+                                .iter()
+                                .any(|diagnostic| diagnostic["severity"].as_u64() == Some(1))
+                        })
+                    });
+                    if graph["complete"].as_bool() == Some(true) && !has_errors {
+                        ExitCode::SUCCESS
+                    } else {
+                        ExitCode::FAILURE
+                    }
+                }
+                Err(error) => {
+                    eprintln!("[sema] lsp index: {error}");
+                    ExitCode::FAILURE
+                }
+            },
+            [action, root, uri] if action == "source" => {
+                match sema_lsp::source_project(Path::new(root), uri) {
+                    Ok(source) => {
+                        println!("{source}");
+                        ExitCode::SUCCESS
+                    }
+                    Err(error) => {
+                        eprintln!("[sema] lsp source: {error}");
+                        ExitCode::FAILURE
+                    }
+                }
+            }
+            _ => {
+                eprintln!("usage: sema lsp [--stdio] | sema lsp index <workspace-or-project> | sema lsp source <workspace-or-project> <source-uri>");
+                ExitCode::from(2)
+            }
+        },
         Some("--version") | Some("-V") => {
             println!("sema {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
@@ -73,7 +117,7 @@ fn main() -> ExitCode {
     }
 }
 
-const USAGE: &str = "usage: sema <tokens|parse|check|run|vm|circuit|debug|lean|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>";
+const USAGE: &str = "usage: sema <tokens|parse|check|lint|run|vm|circuit|debug|lean|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>";
 
 /// Top-level usage on stderr (bare `sema`, `--help`, unknown subcommand).
 /// Piped: today's exact bytes. TTY: the inline mascot header + the same
@@ -901,13 +945,27 @@ fn cmd_run(args: &[String]) -> ExitCode {
         break;
     }
     let Some(dir) = dir else {
-        eprintln!("usage: sema run <project-dir> [--vm] [--execution-report] [--posture <id>] [--policy-snapshot <file>] [--policy-endpoint <sock>] [-- <program-args...>]");
+        eprintln!("usage: sema run <project-dir> [--vm] [--execution-report] [--guidance] [--posture <id>] [--policy-snapshot <file>] [--policy-endpoint <sock>] [-- <program-args...>]");
         return ExitCode::from(2);
     };
     let vm_requested = runner_args.iter().any(|argument| argument == "--vm");
     let execution_report = runner_args
         .iter()
         .any(|argument| argument == "--execution-report");
+    let guidance = if runner_args.iter().any(|argument| argument == "--guidance") {
+        match sema_runtime::loader::static_lint_options(Path::new(dir)) {
+            Ok(mut options) => {
+                options.enabled = true;
+                Some(options)
+            }
+            Err(error) => {
+                eprintln!("[sema] guidance configuration: {error}");
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        None
+    };
     let result = if vm_requested {
         sema_runtime::run_project_vm_with_args(Path::new(dir), true, program_args)
     } else {
@@ -940,15 +998,25 @@ fn cmd_run(args: &[String]) -> ExitCode {
                 for function in &outcome.execution_coverage.functions {
                     let reason = function.interpreter_only_reason.as_deref().unwrap_or("-");
                     eprintln!(
-                        "[sema] execution {}.{} bytecode={} tree_walker={} model={} foreign={} interpreter_only={}",
+                        "[sema] execution {}.{} bytecode={} tree_walker={} vm_fallback={} model={} foreign={} interpreter_only={}",
                         function.module,
                         function.function,
                         function.bytecode_calls,
                         function.tree_walker_calls,
+                        function.vm_fallback_calls,
                         function.model_calls,
                         function.foreign_calls,
                         reason
                     );
+                }
+            }
+            if let Some(options) = &guidance {
+                match lint::runtime_report(&outcome, options) {
+                    Ok(report) => eprintln!("[sema] guidance {report}"),
+                    Err(error) => {
+                        eprintln!("[sema] program completed, but guidance reporting failed: {error}; do not rerun effects automatically");
+                        return ExitCode::FAILURE;
+                    }
                 }
             }
             ExitCode::SUCCESS
@@ -967,6 +1035,9 @@ fn cmd_run(args: &[String]) -> ExitCode {
                     style::styled(style::Stream::Stderr)
                 )
             );
+            if guidance.is_some() {
+                eprintln!("[sema] guidance unavailable: this failed run did not return complete per-callable execution coverage");
+            }
             ExitCode::FAILURE
         }
     }
@@ -1478,7 +1549,7 @@ mod tests {
     fn usage_line_is_byte_stable() {
         assert_eq!(
             USAGE,
-            "usage: sema <tokens|parse|check|run|vm|circuit|debug|lean|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>"
+            "usage: sema <tokens|parse|check|lint|run|vm|circuit|debug|lean|infer|doc|assure|repl|dap|add|remove|list|lsp> <args>"
         );
     }
 

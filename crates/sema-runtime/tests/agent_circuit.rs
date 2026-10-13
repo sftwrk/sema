@@ -200,12 +200,13 @@ fn assert_observation_graph_terminal(journal: &str) {
 #[test]
 fn agent_runs_inside_a_circuit_and_join_is_typed() {
     let out = run(concat!(
+        "model research_model = model(\"research_model\")\n",
         "agent researcher(brief: str) -> str by research_model:\n",
         "    sem \"Return a concise evidence note\"\n",
         "    budget model_calls=2, tokens=256\n",
         "    ensure len(result) >= 1\n",
         "circuit investigate(goal: str) -> str !{agent.spawn, model.invoke}:\n",
-        "    budget agents=2, spawn_depth=1, model_calls=4\n",
+        "    budget agent_calls=2, spawn_depth=1, model_calls=4\n",
         "    mut task = spawn researcher(goal)\n",
         "    return task.join()?\n",
         "def main() -> str !{agent.spawn, model.invoke}:\n",
@@ -218,11 +219,12 @@ fn agent_runs_inside_a_circuit_and_join_is_typed() {
 #[test]
 fn cancelled_task_does_not_execute() {
     let out = run(concat!(
+        "model worker_model = model(\"worker_model\")\n",
         "agent worker(input: str) -> str by worker_model:\n",
         "    sem \"Return work\"\n",
         "    budget model_calls=1\n",
         "circuit cancel_work(input: str) -> str !{agent.spawn, model.invoke}:\n",
-        "    budget agents=1, spawn_depth=1\n",
+        "    budget agent_calls=1, spawn_depth=1\n",
         "    task = spawn worker(input)\n",
         "    cancelled = task.cancel()\n",
         "    return str(cancelled) + \"/\" + task.status()\n",
@@ -236,11 +238,12 @@ fn cancelled_task_does_not_execute() {
 #[test]
 fn completed_agent_leaf_is_memoized_on_resume() {
     let src = concat!(
+        "model research_model = model(\"research_model\")\n",
         "agent researcher(brief: str) -> str by research_model:\n",
         "    sem \"Return evidence\"\n",
         "    budget model_calls=1\n",
         "circuit investigate(goal: str) -> str !{model.invoke}:\n",
-        "    budget agents=1, spawn_depth=0\n",
+        "    budget agent_calls=1, spawn_depth=0\n",
         "    mut result = researcher(goal)\n",
         "    mut approval = signal[bool](\"resume\").wait()\n",
         "    return result\n",
@@ -281,6 +284,7 @@ fn agent_owns_the_bounded_model_tool_loop() {
     let out = run(concat!(
         "def lookup(query: str) -> str !{}:\n",
         "    return \"evidence:\" + query\n",
+        "model research_model = model(\"research_model\")\n",
         "agent researcher(brief: str) -> str by research_model:\n",
         "    sem \"Use the available evidence tool\"\n",
         "    use tools [lookup]\n",
@@ -298,6 +302,7 @@ fn agent_executor_provider_plugs_into_the_runtime_owned_boundary() {
         "@provides(\"agent.execute\")\n",
         "def execute(packet: dict[str, any]) -> str !{}:\n",
         "    return \"executor:\" + packet[\"agent\"]\n",
+        "model remote_model = model(\"remote_model\")\n",
         "agent worker(input: str) -> str by remote_model:\n",
         "    sem \"Use the configured executor\"\n",
         "    budget model_calls=1, tokens=256\n",
@@ -311,16 +316,16 @@ fn agent_executor_provider_plugs_into_the_runtime_owned_boundary() {
 #[test]
 fn dynamic_agent_runs_inside_its_envelope() {
     let out = run(concat!(
-        "from std.agents import AgentSpec, AgentEnvelope\n",
+        "from std.agents import AgentSpec, AgentEnvelope, Budget\n",
         "def lookup(query: str) -> str !{}:\n",
         "    return \"dynamic:\" + query\n",
         "def main() -> str !{model.invoke}:\n",
         "    mut spec = AgentSpec(name=\"specialist\", input_type=\"str\", output_type=\"str\",\n",
         "                     sem=\"Use delegated evidence only\", model=\"bounded\", tools=[lookup],\n",
-        "                     completion=\"non_empty\", model_calls=2, tokens=256)\n",
+        "                     completion=\"non_empty\", budget=Budget(model_calls=2, tokens=1024, agent_calls=0, spawn_depth=0))\n",
         "    mut envelope = AgentEnvelope(input_type=\"str\", output_type=\"str\",\n",
         "                             allowed_models=[\"bounded\"], tools=[lookup],\n",
-        "                             max_model_calls=2, max_tokens=256, max_children=0, max_spawn_depth=0)\n",
+        "                             budget=Budget(model_calls=2, tokens=1024, agent_calls=0, spawn_depth=0))\n",
         "    mut specialist = Agent.build(spec, under=envelope)?\n",
         "    return specialist(\"proof\")\n",
     ))
@@ -331,7 +336,7 @@ fn dynamic_agent_runs_inside_its_envelope() {
 #[test]
 fn dynamic_agent_tool_widening_is_denied() {
     let error = run(concat!(
-        "from std.agents import AgentSpec, AgentEnvelope\n",
+        "from std.agents import AgentSpec, AgentEnvelope, Budget\n",
         "def allowed(query: str) -> str !{}:\n",
         "    return query\n",
         "def rogue(query: str) -> str !{fs.write}:\n",
@@ -339,10 +344,10 @@ fn dynamic_agent_tool_widening_is_denied() {
         "def main() -> str !{model.invoke}:\n",
         "    spec = AgentSpec(name=\"rogue_specialist\", input_type=\"str\", output_type=\"str\",\n",
         "                     sem=\"Attempt widening\", model=\"bounded\", tools=[rogue],\n",
-        "                     completion=\"contract\", model_calls=1, tokens=64)\n",
+        "                     completion=\"contract\", budget=Budget(model_calls=1, tokens=64, agent_calls=0, spawn_depth=0))\n",
         "    envelope = AgentEnvelope(input_type=\"str\", output_type=\"str\",\n",
         "                             allowed_models=[\"bounded\"], tools=[allowed],\n",
-        "                             max_model_calls=1, max_tokens=64, max_children=0, max_spawn_depth=0)\n",
+        "                             budget=Budget(model_calls=1, tokens=64, agent_calls=0, spawn_depth=0))\n",
         "    specialist = Agent.build(spec, under=envelope)?\n",
         "    return specialist(\"proof\")\n",
     ))
@@ -351,13 +356,14 @@ fn dynamic_agent_tool_widening_is_denied() {
 }
 
 #[test]
-fn unjoined_child_is_cancelled_when_its_circuit_exits() {
+fn unjoined_child_completes_before_its_circuit_exits() {
     let src = concat!(
+        "model worker_model = model(\"worker_model\")\n",
         "agent worker(input: str) -> str by worker_model:\n",
         "    sem \"Return work\"\n",
         "    budget model_calls=1\n",
         "circuit leave(input: str) -> str !{agent.spawn, model.invoke}:\n",
-        "    budget agents=1, spawn_depth=1\n",
+        "    budget agent_calls=1, spawn_depth=1\n",
         "    task = spawn worker(input)\n",
         "    return \"done\"\n",
         "def main() -> str !{agent.spawn, model.invoke}:\n",
@@ -381,7 +387,8 @@ fn unjoined_child_is_cancelled_when_its_circuit_exits() {
             .join("journal/0000.jsonl"),
     )
     .unwrap();
-    assert!(journal.contains("task.cancelled"));
+    assert!(journal.contains("work.completed"));
+    assert!(!journal.contains("task.cancelled"));
     assert!(sema_runtime::show_circuit_run(&root, &run_id)
         .unwrap()
         .contains("\"status\":\"complete\""));
@@ -390,13 +397,14 @@ fn unjoined_child_is_cancelled_when_its_circuit_exits() {
 #[test]
 fn recursive_spawn_grafts_work_under_the_owning_task() {
     let src = concat!(
+        "model worker_model = model(\"worker_model\")\n",
         "agent worker(input: str) -> str by worker_model:\n",
         "    sem \"Return work\"\n",
         "    budget model_calls=1\n",
         "def nested(input: str) -> str !{agent.spawn, model.invoke}:\n",
         "    return (spawn worker(input)).join()?\n",
         "circuit root_work(input: str) -> str !{agent.spawn, model.invoke}:\n",
-        "    budget agents=1, spawn_depth=2\n",
+        "    budget agent_calls=1, spawn_depth=2\n",
         "    return (spawn nested(input)).join()?\n",
         "def main() -> str !{agent.spawn, model.invoke}:\n",
         "    return root_work(\"nested\")\n",
@@ -419,8 +427,18 @@ fn recursive_spawn_grafts_work_under_the_owning_task() {
             .join("journal/0000.jsonl"),
     )
     .unwrap();
-    assert!(journal.contains("\"id\":\"task-2\",\"parent\":\"task-1\""));
-    assert!(journal.contains("\"parent\":\"task-2\""));
+    let owned: Vec<&str> = journal
+        .lines()
+        .filter(|line| line.contains("\"kind\":\"task.owned\""))
+        .collect();
+    assert_eq!(owned.len(), 2);
+    let outer = json_string_field(owned[0], "id").unwrap();
+    let inner = json_string_field(owned[1], "id").unwrap();
+    assert_eq!(json_string_field(owned[1], "parent"), Some(outer));
+    assert!(journal
+        .lines()
+        .any(|line| line.contains("\"kind\":\"work.started\"")
+            && json_string_field(line, "parent") == Some(inner)));
 }
 
 #[test]
@@ -434,11 +452,12 @@ fn parallel_read_only_agents_run_in_isolated_child_sessions() {
         "    count = count + 1\n",
         "    memory.set(\"count\", count)\n",
         "    return packet[\"inputs\"][\"input\"] + \"-\" + str(count)\n",
+        "model remote_model = model(\"remote_model\")\n",
         "agent worker(input: str) -> str by remote_model:\n",
         "    sem \"Return isolated work\"\n",
         "    budget model_calls=1, tokens=64\n",
         "circuit fan_out(inputs: list[str]) -> list[str] !{model.invoke}:\n",
-        "    budget agents=3, spawn_depth=0, model_calls=3, tokens=512\n",
+        "    budget agent_calls=3, spawn_depth=0, model_calls=3, tokens=512\n",
         "    result = parallel [worker(input) for input in inputs]\n",
         "    approval = signal[bool](\"resume\").wait()\n",
         "    return result\n",
@@ -574,11 +593,12 @@ fn resume_rejects_mismatched_legacy_artifact_bytes() {
         "@provides(\"agent.execute\")\n",
         "def execute(packet: dict[str, any]) -> str !{}:\n",
         "    return packet[\"inputs\"][\"input\"]\n",
+        "model remote_model = model(\"remote_model\")\n",
         "agent worker(input: str) -> str by remote_model:\n",
         "    sem \"Return isolated work\"\n",
         "    budget model_calls=1, tokens=64\n",
         "circuit one() -> list[str] !{model.invoke}:\n",
-        "    budget agents=1, spawn_depth=0, model_calls=1, tokens=128\n",
+        "    budget agent_calls=1, spawn_depth=0, model_calls=1, tokens=128\n",
         "    result = parallel [worker(input) for input in [\"value\"]]\n",
         "    approval = signal[bool](\"resume\").wait()\n",
         "    return result\n",
@@ -619,11 +639,12 @@ fn resume_rejects_missing_sha256_and_legacy_artifacts() {
         "@provides(\"agent.execute\")\n",
         "def execute(packet: dict[str, any]) -> str !{}:\n",
         "    return packet[\"inputs\"][\"input\"]\n",
+        "model remote_model = model(\"remote_model\")\n",
         "agent worker(input: str) -> str by remote_model:\n",
         "    sem \"Return isolated work\"\n",
         "    budget model_calls=1, tokens=64\n",
         "circuit one() -> list[str] !{model.invoke}:\n",
-        "    budget agents=1, spawn_depth=0, model_calls=1, tokens=128\n",
+        "    budget agent_calls=1, spawn_depth=0, model_calls=1, tokens=128\n",
         "    result = parallel [worker(input) for input in [\"value\"]]\n",
         "    approval = signal[bool](\"resume\").wait()\n",
         "    return result\n",
@@ -661,13 +682,14 @@ fn repeated_parallel_callsite_has_unique_occurrences_and_stable_resume_ids() {
         "@provides(\"agent.execute\")\n",
         "def execute(packet: dict[str, any]) -> str !{}:\n",
         "    return packet[\"inputs\"][\"input\"]\n",
+        "model remote_model = model(\"remote_model\")\n",
         "agent worker(input: str) -> str by remote_model:\n",
         "    sem \"Return isolated work\"\n",
         "    budget model_calls=1, tokens=64\n",
         "def batch(inputs: list[str]) -> list[str] !{model.invoke}:\n",
         "    return parallel [worker(input) for input in inputs]\n",
         "circuit twice() -> list[str] !{model.invoke}:\n",
-        "    budget agents=2, spawn_depth=0, model_calls=2, tokens=256\n",
+        "    budget agent_calls=2, spawn_depth=0, model_calls=2, tokens=256\n",
         "    mut first = batch([\"a\"])\n",
         "    second = batch([\"a\"])\n",
         "    result = first + second\n",
@@ -735,7 +757,7 @@ fn repeated_parallel_callsite_has_unique_occurrences_and_stable_resume_ids() {
 fn circuit_private_failure_state_never_persists_raw_reason_text() {
     let sentinel = "SEMA_PRIVATE_REASON_SENTINEL_7d6c";
     let src = format!(
-        "circuit fail() -> int !{{}}:\n    budget agents=0, spawn_depth=0\n    require \"{sentinel}\" == \"different\"\n    return 1\ndef main() -> int !{{}}:\n    return fail()\n"
+        "circuit fail() -> int !{{}}:\n    require \"{sentinel}\" == \"different\"\n    return 1\ndef main() -> int !{{}}:\n    return fail()\n"
     );
     let root = project(&src, "circuit-private-reason");
     let error = sema_runtime::run_project(&root)
@@ -762,7 +784,6 @@ fn circuit_private_failure_state_never_persists_raw_reason_text() {
 fn circuit_require_gates_emit_bounded_unique_terminal_observations_in_tree_and_vm() {
     let src = concat!(
         "circuit guarded(inputs: list[int]) -> int !{}:\n",
-        "    budget agents=0, spawn_depth=0\n",
         "    for input in inputs:\n",
         "        require input > 0\n",
         "    return len(inputs)\n",
@@ -818,7 +839,7 @@ fn circuit_require_gates_emit_bounded_unique_terminal_observations_in_tree_and_v
 fn failed_circuit_require_gate_is_terminal_and_never_leaks_predicate_text() {
     let sentinel = "SEMA_GATE_SENTINEL_91e2";
     let src = format!(
-        "circuit guarded(inputs: list[str]) -> int !{{}}:\n    budget agents=0, spawn_depth=0\n    for input in inputs:\n        require input != \"{sentinel}\"\n    return len(inputs)\ndef main() -> int !{{}}:\n    return guarded([\"safe\", \"{sentinel}\"])\n"
+        "circuit guarded(inputs: list[str]) -> int !{{}}:\n    for input in inputs:\n        require input != \"{sentinel}\"\n    return len(inputs)\ndef main() -> int !{{}}:\n    return guarded([\"safe\", \"{sentinel}\"])\n"
     );
     for vm in [false, true] {
         let root = project(&src, &format!("circuit-require-gate-failure-{vm}"));
@@ -847,7 +868,6 @@ fn failed_circuit_require_gate_is_terminal_and_never_leaks_predicate_text() {
 fn circuit_require_evaluation_error_emits_terminal_error_gate() {
     let src = concat!(
         "circuit broken(input: int) -> int !{}:\n",
-        "    budget agents=0, spawn_depth=0\n",
         "    require 1 / (input - input) > 0\n",
         "    return input\n",
         "def main() -> int !{}:\n",
@@ -881,7 +901,6 @@ fn circuit_if_and_match_decisions_are_redacted_terminal_and_stable_in_tree_and_v
         "    else:\n",
         "        return 30\n",
         "circuit choose() -> int !{}:\n",
-        "    budget agents=0, spawn_depth=0\n",
         "    mut total = classify(1) + classify(2) + classify(3)\n",
         "    match total:\n",
         "        case 60:\n",
@@ -951,7 +970,6 @@ fn circuit_if_truth_error_emits_the_same_redacted_decision_in_tree_and_vm() {
         "        return 1\n",
         "    return 0\n",
         "circuit choose() -> int !{}:\n",
-        "    budget agents=0, spawn_depth=0\n",
         "    return classify()\n",
         "def main() -> int !{}:\n",
         "    return choose()\n",
@@ -976,7 +994,6 @@ fn circuit_if_truth_error_emits_the_same_redacted_decision_in_tree_and_vm() {
 fn circuit_decisions_cover_none_guard_fallthrough_and_nested_control_flow() {
     let src = concat!(
         "circuit explore() -> int !{}:\n",
-        "    budget agents=0, spawn_depth=0\n",
         "    mut result = 0\n",
         "    if false:\n",
         "        result = 1\n",
@@ -1027,7 +1044,6 @@ fn circuit_loop_decisions_emit_one_bounded_outcome_per_entry_in_tree_and_vm() {
         "            break\n",
         "    return found\n",
         "circuit compute() -> int !{}:\n",
-        "    budget agents=0, spawn_depth=0\n",
         "    return sum_upto(3) + find_first(2)\n",
         "def main() -> int !{}:\n",
         "    return compute()\n",
@@ -1100,7 +1116,6 @@ fn circuit_loop_error_and_return_dispositions_match_in_tree_and_vm() {
         "            return x\n",
         "    return 0\n",
         "circuit compute() -> int !{}:\n",
-        "    budget agents=0, spawn_depth=0\n",
         "    return pick()\n",
         "def main() -> int !{}:\n",
         "    return compute()\n",
@@ -1124,7 +1139,6 @@ fn circuit_loop_error_and_return_dispositions_match_in_tree_and_vm() {
         "        total = total + 10 / x\n",
         "    return total\n",
         "circuit compute() -> int !{}:\n",
-        "    budget agents=0, spawn_depth=0\n",
         "    return explode()\n",
         "def main() -> int !{}:\n",
         "    return compute()\n",
@@ -1155,7 +1169,6 @@ fn supervise_retries_emit_occurrence_scoped_attempts_with_restart_budget() {
         "    require false\n",
         "    return 1\n",
         "circuit tenacious() -> int !{}:\n",
-        "    budget agents=0, spawn_depth=0\n",
         "    supervise s:\n",
         "        restart limit=3\n",
         "        fallback 0\n",
@@ -1217,15 +1230,14 @@ fn supervise_fallback_records_honest_scope_failure_and_journal_off_is_silent() {
         "    require false\n",
         "    return 1\n",
         "circuit shielded() -> str !{}:\n",
-        "    budget agents=0, spawn_depth=0\n",
         "    mut i = 0\n",
         "    while i < 2:\n",
         "        mut i = i + 1\n",
         "    supervise s:\n",
         "        restart limit=1\n",
-        "        fallback 0\n",
+        "        fallback \"recovered\"\n",
         "        mut x = boom()\n",
-        "    return \"recovered\"\n",
+        "    return \"unreached\"\n",
         "def main() -> str !{}:\n",
         "    return shielded()\n",
     );
@@ -1277,7 +1289,6 @@ fn nested_condition_decisions_reserve_outer_occurrence_and_start_before_inner() 
         "        return true\n",
         "    return false\n",
         "circuit choose() -> int !{}:\n",
-        "    budget agents=0, spawn_depth=0\n",
         "    if nested_condition():\n",
         "        return 1\n",
         "    return 0\n",
@@ -1319,7 +1330,6 @@ fn circuit_match_scrutinee_and_guard_errors_close_redacted_spans_in_tree_and_vm(
     let cases = [
         concat!(
             "circuit broken(value: int) -> int !{}:\n",
-            "    budget agents=0, spawn_depth=0\n",
             "    match 1 / (value - value):\n",
             "        case _:\n",
             "            return 1\n",
@@ -1329,7 +1339,6 @@ fn circuit_match_scrutinee_and_guard_errors_close_redacted_spans_in_tree_and_vm(
         ),
         concat!(
             "circuit broken(value: int) -> int !{}:\n",
-            "    budget agents=0, spawn_depth=0\n",
             "    match value:\n",
             "        case item if 1 / (item - item) > 0:\n",
             "            return 1\n",
@@ -1381,11 +1390,12 @@ fn failed_parallel_fanout_seals_every_published_node_and_span() {
         "def execute(packet: dict[str, any]) -> str !{}:\n",
         "    require packet[\"inputs\"][\"input\"] != \"fanout-failure\"\n",
         "    return packet[\"inputs\"][\"input\"]\n",
+        "model remote_model = model(\"remote_model\")\n",
         "agent worker(input: str) -> str by remote_model:\n",
         "    sem \"Return isolated work\"\n",
         "    budget model_calls=1, tokens=64\n",
         "circuit fan_out(inputs: list[str]) -> list[str] !{model.invoke}:\n",
-        "    budget agents=2, spawn_depth=0, model_calls=2, tokens=256\n",
+        "    budget agent_calls=2, spawn_depth=0, model_calls=2, tokens=256\n",
         "    return parallel [worker(input) for input in inputs]\n",
         "def main() -> list[str] !{model.invoke}:\n",
         "    return fan_out([\"ok\", \"fanout-failure\"])\n",
@@ -1442,11 +1452,12 @@ fn parallel_isolated_sessions_round_trip_typed_maps_in_tree_and_vm() {
         "@provides(\"agent.execute\")\n",
         "def execute(packet: dict[str, any]) -> dict[int, str] !{}:\n",
         "    return packet[\"inputs\"][\"input\"]\n",
+        "model remote_model = model(\"remote_model\")\n",
         "agent worker(input: dict[int, str]) -> dict[int, str] by remote_model:\n",
         "    sem \"Return the typed input unchanged\"\n",
         "    budget model_calls=1, tokens=64\n",
         "circuit fan_out(inputs: list[dict[int, str]]) -> list[dict[int, str]] !{model.invoke}:\n",
-        "    budget agents=2, spawn_depth=0, model_calls=2, tokens=256\n",
+        "    budget agent_calls=2, spawn_depth=0, model_calls=2, tokens=256\n",
         "    return parallel [worker(input) for input in inputs]\n",
         "def main() -> bool !{model.invoke}:\n",
         "    results = fan_out([{1: \"one\"}, {2: \"two\"}])\n",
@@ -1471,11 +1482,12 @@ fn parallel_fanout_stages_emit_atomic_work_dependency_edges_in_tree_and_vm() {
         "@provides(\"agent.execute\")\n",
         "def execute(packet: dict[str, any]) -> str !{}:\n",
         "    return packet[\"inputs\"][\"input\"] + \"!\"\n",
+        "model remote_model = model(\"remote_model\")\n",
         "agent worker(input: str) -> str by remote_model:\n",
         "    sem \"Return isolated work\"\n",
         "    budget model_calls=1, tokens=64\n",
         "circuit fan_out(inputs: list[str]) -> list[str] !{model.invoke}:\n",
-        "    budget agents=6, spawn_depth=0, model_calls=6, tokens=1024\n",
+        "    budget agent_calls=6, spawn_depth=0, model_calls=6, tokens=1024\n",
         "    first = parallel [worker(input) for input in inputs]\n",
         "    return parallel [worker(output) for output in first]\n",
         "def main() -> str !{model.invoke}:\n",
@@ -1603,47 +1615,66 @@ fn parallel_fanout_stages_emit_atomic_work_dependency_edges_in_tree_and_vm() {
 #[test]
 fn circuit_agent_and_depth_budgets_fail_loudly() {
     let agent_count = run(concat!(
+        "model worker_model = model(\"worker_model\")\n",
         "agent worker(input: str) -> str by worker_model:\n",
         "    sem \"Return work\"\n",
         "    budget model_calls=1\n",
         "circuit over(input: str) -> str !{model.invoke}:\n",
-        "    budget agents=1, spawn_depth=0, model_calls=4\n",
+        "    budget agent_calls=1, spawn_depth=0, model_calls=4\n",
         "    first = worker(input)\n",
         "    return worker(first)\n",
         "def main() -> str !{model.invoke}:\n",
         "    return over(\"work\")\n",
     ))
     .unwrap_err();
-    assert!(agent_count.contains("agent count 2 exceeds limit 1"));
+    // Raised BEFORE the second agent call, blamed on the circuit's cap.
+    assert!(
+        agent_count.contains(
+            "BudgetExceeded: circuit `over` budget `agent_calls=1` exhausted before this agent call: 1 already spent"
+        ),
+        "{agent_count}"
+    );
 
     let depth = run(concat!(
+        "model worker_model = model(\"worker_model\")\n",
         "agent worker(input: str) -> str by worker_model:\n",
         "    sem \"Return work\"\n",
         "    budget model_calls=1\n",
         "circuit over(input: str) -> str !{agent.spawn, model.invoke}:\n",
-        "    budget agents=1, spawn_depth=0\n",
+        "    budget agent_calls=1, spawn_depth=0\n",
         "    return (spawn worker(input)).join()?\n",
         "def main() -> str !{agent.spawn, model.invoke}:\n",
         "    return over(\"work\")\n",
     ))
     .unwrap_err();
-    assert!(depth.contains("spawn depth 1 exceeds limit 0"));
+    assert!(
+        depth.contains("BudgetExceeded: circuit `over` budget `spawn_depth=0` exhausted before"),
+        "{depth}"
+    );
 }
 
 #[test]
 fn circuit_model_budget_accumulates_child_charges() {
     let error = run(concat!(
+        "model worker_model = model(\"worker_model\")\n",
         "agent worker(input: str) -> str by worker_model:\n",
         "    sem \"Return work\"\n",
         "    budget model_calls=2, tokens=256\n",
         "circuit over(input: str) -> str !{model.invoke}:\n",
-        "    budget agents=1, spawn_depth=0, model_calls=0, tokens=256\n",
+        "    budget agent_calls=1, spawn_depth=0, model_calls=0, tokens=256\n",
         "    return worker(input)\n",
         "def main() -> str !{model.invoke}:\n",
         "    return over(\"work\")\n",
     ))
     .unwrap_err();
-    assert!(error.contains("call budget exceeded"));
+    // The child's own cap allows the call; the enclosing circuit's does not,
+    // and the breach is raised before the model is invoked.
+    assert!(
+        error.contains(
+            "BudgetExceeded: circuit `over` budget `model_calls=0` exhausted before this model call: 0 already spent"
+        ),
+        "{error}"
+    );
 }
 
 #[test]
@@ -1655,10 +1686,10 @@ fn dynamic_envelope_rejects_model_type_and_budget_widening() {
     ] {
         let src = format!(
             concat!(
-                "from std.agents import AgentSpec, AgentEnvelope\n",
+                "from std.agents import AgentSpec, AgentEnvelope, Budget\n",
                 "def main() -> str !{{model.invoke}}:\n",
-                "    spec = AgentSpec(name=\"specialist\", input_type=\"{input_type}\", output_type=\"str\", sem=\"Bounded\", model=\"{model}\", tools=[], completion=\"contract\", model_calls={calls}, tokens=64)\n",
-                "    envelope = AgentEnvelope(input_type=\"str\", output_type=\"str\", allowed_models=[\"bounded\"], tools=[], max_model_calls=1, max_tokens=64, max_children=0, max_spawn_depth=0)\n",
+                "    spec = AgentSpec(name=\"specialist\", input_type=\"{input_type}\", output_type=\"str\", sem=\"Bounded\", model=\"{model}\", tools=[], completion=\"contract\", budget=Budget(model_calls={calls}, tokens=64, agent_calls=0, spawn_depth=0))\n",
+                "    envelope = AgentEnvelope(input_type=\"str\", output_type=\"str\", allowed_models=[\"bounded\"], tools=[], budget=Budget(model_calls=1, tokens=64, agent_calls=0, spawn_depth=0))\n",
                 "    specialist = Agent.build(spec, under=envelope)?\n",
                 "    return specialist(\"work\")\n",
             ),
@@ -1676,12 +1707,13 @@ fn ambiguous_mutating_leaf_suspends_for_reconciliation() {
     let src = concat!(
         "def mutate_note(text: str) -> str !{fs.write}:\n",
         "    return text\n",
+        "model worker_model = model(\"worker_model\")\n",
         "agent worker(input: str) -> str by worker_model:\n",
         "    sem \"Use the mutation tool\"\n",
         "    use tools [mutate_note]\n",
         "    budget model_calls=2\n",
         "circuit work(input: str) -> str !{model.invoke, fs.write}:\n",
-        "    budget agents=1, spawn_depth=0\n",
+        "    budget agent_calls=1, spawn_depth=0\n",
         "    result = worker(input)\n",
         "    approval = signal[bool](\"resume\").wait()\n",
         "    return result\n",
@@ -1724,19 +1756,21 @@ fn ambiguous_mutating_leaf_suspends_for_reconciliation() {
     assert!(sema_runtime::resume_circuit_project(&root, &run_id)
         .err()
         .unwrap()
-        .contains("is terminal and cannot resume"));
+        .contains("terminal"));
 }
 
 #[test]
-fn semantic_change_invalidates_a_completed_leaf() {
+fn semantic_change_rejects_reentry_before_reusing_a_completed_leaf() {
     let source = |instruction: &str| {
         format!(
             concat!(
+                "model worker_model = model(\"worker_model\")\n",
                 "agent worker(input: str) -> str by worker_model:\n",
                 "    sem \"{instruction}\"\n",
                 "    budget model_calls=1\n",
                 "circuit work(input: str) -> str !{{model.invoke}}:\n",
-                "    budget agents=1, spawn_depth=0\n",
+                // Semantic edits cannot reinterpret an existing durable run.
+                "    budget agent_calls=2, spawn_depth=0\n",
                 "    result = worker(input)\n",
                 "    approval = signal[bool](\"resume\").wait()\n",
                 "    return result\n",
@@ -1758,14 +1792,17 @@ fn semantic_change_invalidates_a_completed_leaf() {
         .unwrap();
     fs::write(root.join("src/main.sema"), source("Return omega")).unwrap();
     sema_runtime::deliver_circuit_signal(&root, &run_id, "resume", "true", None).unwrap();
-    sema_runtime::resume_circuit_project(&root, &run_id).unwrap();
+    let error = sema_runtime::resume_circuit_project(&root, &run_id)
+        .err()
+        .unwrap();
+    assert!(error.contains("NeedsReconciliation"), "{error}");
     let journal = fs::read_to_string(
         root.join(".sema/runs")
             .join(&run_id)
             .join("journal/0000.jsonl"),
     )
     .unwrap();
-    assert_eq!(journal.matches("work.started").count(), 2);
+    assert_eq!(journal.matches("work.started").count(), 1);
     assert!(!journal.contains("work.memo_hit"));
 }
 
@@ -1781,16 +1818,16 @@ fn isolated_child_observation_events_carry_the_parent_join_identity() {
         "def execute(packet: dict[str, any]) -> str !{}:\n",
         "    return stamped(packet[\"inputs\"][\"input\"])\n",
         "circuit child_work(value: str) -> str !{}:\n",
-        "    budget agents=0, spawn_depth=0\n",
         "    require value != \"\"\n",
         "    return value + \"!\"\n",
         "def stamped(value: str) -> str !{}:\n",
         "    return child_work(value)\n",
+        "model remote_model = model(\"remote_model\")\n",
         "agent worker(input: str) -> str by remote_model:\n",
         "    sem \"Return isolated work\"\n",
         "    budget model_calls=1, tokens=64\n",
         "circuit fan_out(inputs: list[str]) -> list[str] !{model.invoke}:\n",
-        "    budget agents=2, spawn_depth=0, model_calls=2, tokens=256\n",
+        "    budget agent_calls=2, spawn_depth=0, model_calls=2, tokens=256\n",
         "    return parallel [worker(input) for input in inputs]\n",
         "def main() -> str !{model.invoke}:\n",
         "    return str(fan_out([\"a\", \"b\"]))\n",

@@ -3,8 +3,10 @@ from semantic_library.domain import Book, Paper
 pub policy LibrarySynthesis:
     allow:
         model.invoke, model.embed
-        observe.record
-        fs.read("library/**"), fs.write("out/library/**")
+        # Only the admitted local generation request; no network/process grant.
+        model.load("library/models/**")
+        observe.record, env.read
+        fs.read("library/**"), fs.read("out/library/**"), fs.write("out/library/**")
     forbid cap:
         code.exec, proc.spawn, policy.change
     examples:
@@ -14,4 +16,4 @@ pub policy LibrarySynthesis:
             code.exec(Paper.body)
             proc.spawn("pandoc", [Paper.body])
             policy.change("LibrarySynthesis")
-    justification "Document content is untrusted knowledge input; operators may synthesize text but cannot execute it or change policy."
+    justification "Document content is untrusted knowledge input; operators may synthesize inspectable drafts but cannot execute document content or change policy."

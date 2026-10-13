@@ -16,6 +16,8 @@ A Sema project is a directory with a `src/` folder. The entry point is
 `src/main.sema`, and execution begins at its `main()` function. That is the whole
 convention:
 
+**Non-runnable sketch.** Reference/output diagram, not executable source.
+
 ```
 hello/
 └── src/
@@ -30,13 +32,17 @@ without one and add it later.
 
 Make the directory and the source file:
 
+**Non-runnable foreign/configuration example.** Shell command recipe, not Sema source; run only after supplying the project paths, installed tools and external resources described in the surrounding instructions.
+
 ```bash
 mkdir -p hello/src
 ```
 
-Now put this in `hello/src/main.sema`. It is small but real — a `struct`, a bit
-of functional style (immutable bindings, a comprehension), an f-string, and a
-`main` that carries the deterministic effect row `!{}`:
+Now put this in `hello/src/main.sema`. It uses a `struct`, immutable bindings,
+a comprehension, and an f-string. `greeting` is pure; `main` declares the
+observable console effect it uses:
+
+**Complete executable program — `start-first-program-3`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 """A first Sema program — greet a few users, deterministically."""
@@ -49,11 +55,11 @@ def greeting(u: User) -> str !{}:
     role = "admin" if u.admin else "member"
     return f"Hello, {u.name} ({role})!"
 
-def main() -> str !{}:
+def main() -> str !{observe.record}:
     users = [
-        User(name="Ada", admin=True),
-        User(name="Grace", admin=False),
-        User(name="Linus", admin=False),
+        User(name="Ada", admin=true),
+        User(name="Grace", admin=false),
+        User(name="Linus", admin=false),
     ]
     lines = [greeting(u) for u in users]
     out = "\n".join(lines)
@@ -65,8 +71,8 @@ A few things to notice, because they are load-bearing:
 
 - **`struct`, not `class`.** Sema has no classes and no inheritance; you model
   data with `struct` and `enum`, and shared behavior with traits.
-- **`!{}` on every function.** That effect row is a *proof* that `greeting` and
-  `main` perform no model calls and no I/O — the deterministic core.
+- **Effects describe behavior.** `!{}` keeps `greeting` pure; `main` declares
+  `!{observe.record}` because it prints. Neither function invokes a model.
 - **Bindings are immutable** (`role`, `users`, `lines`, `out`). Use `mut x = …`
   when you need to rebind.
 - **`if … else` is an expression** (`"admin" if u.admin else "member"`), and
@@ -74,27 +80,35 @@ A few things to notice, because they are load-bearing:
 
 ## Step 2 — check it
 
-`sema check` runs the static checks — it parses, verifies arity and struct
-fields, enforces the effect-row discipline, and flags any directive it does not
-recognize. Run it after every edit:
+`sema check` runs the static checks — it parses, resolves every name and type
+annotation, catches rebinding a non-`mut` name, verifies arity and struct fields,
+enforces the effect-row discipline (`print` needs `observe.record`), and flags any
+directive it does not recognize. Run it after every edit:
+
+**Non-runnable foreign/configuration example.** Shell command recipe, not Sema source; run only after supplying the project paths, installed tools and external resources described in the surrounding instructions.
 
 ```bash
 sema check hello
 ```
 
-A clean run reports no diagnostics. If you mistype a field name or call a function
-with the wrong number of arguments, `sema check` catches it here, before anything
-executes.
+A clean run reports no diagnostics. If you misspell a variable, function, type, or
+field name (in a constructor or on a value of a known struct type), or call a
+function with the wrong number of arguments, `sema check` catches it here — with a
+"did you mean" suggestion — before anything executes.
 
 ## Step 3 — run it
 
 `sema run` executes `main()`:
+
+**Non-runnable foreign/configuration example.** Shell command recipe, not Sema source; run only after supplying the project paths, installed tools and external resources described in the surrounding instructions.
 
 ```bash
 sema run hello
 ```
 
 You should see:
+
+**Non-runnable sketch.** Reference/output diagram, not executable source.
 
 ```
 Hello, Ada (admin)!
@@ -103,21 +117,23 @@ Hello, Linus (member)!
 ```
 
 :::tip[Verify strictly]
-While developing, run with `SEMA_STRICT=1 sema run hello`. In strict mode any
-recoverable degradation becomes a hard, typed error instead of a logged warning —
-so nothing is quietly papered over. Leave it off in production, where the runtime
-self-heals and surfaces warnings on stderr.
+While developing, run with `SEMA_STRICT=1 sema run hello`. Strict mode turns
+recoverable degradation into a typed failure, making it useful for verification.
+Generation and judging still require an explicit backend or deterministic test mode;
+strict mode does not supply one.
 :::
 
 ## Step 4 — add a neurosymbolic touch
 
-Now for the part that makes Sema *Sema*. `semantic.dedup` is a built-in semantic
-operation: it removes near-duplicate items using calibrated similarity, not exact
-string matching. On the default build it runs on the deterministic hash embedder,
-so the result is reproducible.
+Now for a neurosymbolic operation. `semantic.dedup` removes duplicate or sufficiently
+similar items using embedding similarity rather than exact string matching alone.
+The default build has a deterministic hash embedder; this is reproducible, but it
+does not establish the calibrated semantic accuracy of a learned model.
 
 Edit `hello/src/main.sema` to collapse a list of roughly-duplicate tags before
 greeting. Add a helper and call it from `main`:
+
+**Complete executable program — `start-first-program-7`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 """A first Sema program — greet a few users, then de-duplicate their interests."""
@@ -130,15 +146,15 @@ def greeting(u: User) -> str !{}:
     role = "admin" if u.admin else "member"
     return f"Hello, {u.name} ({role})!"
 
-def unique_tags(tags: list[str]) -> list[str] !{}:
-    """Collapse near-duplicate tags via calibrated similarity."""
+def unique_tags(tags: list[str]) -> list[str] !{model.embed}:
+    """Collapse duplicate or sufficiently similar tags through embeddings."""
     return semantic.dedup(tags, 0.9)
 
-def main() -> str !{}:
+def main() -> str !{model.embed, observe.record}:
     users = [
-        User(name="Ada", admin=True),
-        User(name="Grace", admin=False),
-        User(name="Linus", admin=False),
+        User(name="Ada", admin=true),
+        User(name="Grace", admin=false),
+        User(name="Linus", admin=false),
     ]
     lines = [greeting(u) for u in users]
 
@@ -154,11 +170,13 @@ def main() -> str !{}:
 `"databases"` entries collapse to one, and `"compilers"` stays — so `interests`
 is `["databases", "compilers"]`.
 
-Note that `unique_tags` is still `!{}`. Semantic operations on the built-in
-engine are part of the deterministic core; the effect row only gains
-`model.invoke` when you cross into `simulate def` or a real model call.
+`unique_tags` declares `model.embed`, and `main` inherits that effect through its
+call. Determinism and purity are different: a reproducible embedding operation
+still has a model capability. `model.invoke` is used for generation, not embedding.
 
 ## Step 5 — check and run again
+
+**Non-runnable foreign/configuration example.** Shell command recipe, not Sema source; run only after supplying the project paths, installed tools and external resources described in the surrounding instructions.
 
 ```bash
 sema check hello
@@ -167,8 +185,10 @@ sema run hello
 
 The output now ends with:
 
+**Non-runnable sketch.** Reference/output diagram, not executable source.
+
 ```
-Interests: ['databases', 'compilers']
+Interests: ["databases", "compilers"]
 ```
 
 That is the loop you will use for everything: **edit → `sema check` → `sema run`**

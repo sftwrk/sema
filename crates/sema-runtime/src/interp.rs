@@ -30,18 +30,15 @@ pub const FIXED_EPOCH: i64 = 1_767_225_600;
 /// and why" — it drains before each `test` block and reports the first reason —
 /// so a small cap preserves the whole signal at fixed cost.
 const MAX_TRACKED_CONTRACT_FAILURES: usize = 8;
+/// Bound retained definitions/chunks for transient nested and agent callables.
+const MAX_CACHED_FUNCTIONS: usize = 4096;
 
 pub struct StructInfo {
     pub decl: Rc<StructDecl>,
     pub module: String,
 }
 
-/// A `with budget(...)` scope: a usage accumulator plus optional hard caps.
-pub struct BudgetFrame {
-    pub acc: Rc<StructVal>,
-    pub cap_tokens: Option<i64>,
-    pub cap_calls: Option<i64>,
-}
+pub use crate::budget::BudgetFrame;
 
 pub struct EnumInfo {
     pub decl: Rc<EnumDecl>,
@@ -87,8 +84,8 @@ pub struct BridgeInfo {
 }
 
 pub struct OperatorInfo {
-    pub decl: Rc<OperatorDecl>,
-    pub module: String,
+    pub op: String,
+    pub function: Rc<FnVal>,
     pub left: String,
     pub right: String,
 }
@@ -136,8 +133,9 @@ pub struct Interp {
     pub conformances: BTreeMap<String, Vec<String>>,
     pub bridges: BTreeMap<String, BridgeInfo>,
     pub operators: Vec<OperatorInfo>,
-    /// monitored fn name -> monitor names (§5.9).
-    pub monitors: BTreeMap<String, Vec<String>>,
+    /// Defining module and declaration identity -> qualified monitor names.
+    pub monitors: BTreeMap<String, BTreeMap<u32, Vec<String>>>,
+    pub(crate) monitor_suites: BTreeMap<String, SuiteInfo>,
     /// Live conformal test martingale per monitor (§5.9).
     pub monitor_state: BTreeMap<String, crate::suites_rt::MonitorRun>,
     /// Registered collectors: buffered tap values + export config (§5.16).
@@ -148,12 +146,19 @@ pub struct Interp {
     /// Mutated only through `push_equation`, which bumps `equations_generation`
     /// so the `math_ctx` table cache cannot go stale.
     pub(crate) equations: Vec<Rc<sema_core::math_ast::EquationDef>>,
+    pub(crate) equation_homes: BTreeMap<usize, String>,
+    pub(crate) equation_scopes: BTreeMap<String, BTreeMap<String, (String, String)>>,
     /// Bumped on every `equations` mutation; the validity token for
     /// `math_funcs`.
     pub(crate) equations_generation: u64,
     /// Equation table shared by every `EvalCtx`, tagged with the generation it
     /// was built from. See `Interp::math_ctx` for the full cache invariant.
-    pub(crate) math_funcs: std::cell::RefCell<Option<(u64, Rc<sema_math::FuncTable>)>>,
+    pub(crate) math_funcs: std::cell::RefCell<Option<(u64, crate::math_bridge::ModuleTables)>>,
+    /// Native kernels for f64-lane equations called from Sema (§5.28 "Native
+    /// kernels"), keyed by the `EquationDef` allocation and tagged with the
+    /// equation generation the callees were resolved against. `None` = the
+    /// equation is outside the kernel fragment (interpreted).
+    pub(crate) equation_kernels: std::cell::RefCell<crate::math_bridge::EquationKernels>,
     /// Struct/impl instance methods: type name -> method name -> (def, module).
     /// Backs `x.method()` dispatch and the semantic coercion protocol (§5.30).
     pub methods: BTreeMap<String, BTreeMap<String, (Rc<FnDef>, String)>>,
@@ -166,9 +171,19 @@ pub struct Interp {
     /// Literal scope arguments retained for operations such as
     /// `code.exec("agent-sandbox")` whose authority is instance-specific.
     pub effect_scope_stack: Vec<Vec<(String, Vec<String>)>>,
+    /// Identity of this effect stack; provider-owned stacks cannot reuse a
+    /// decorator's forwarding frame indices.
+    pub(crate) effect_context: Rc<()>,
     /// Active semantic-pipeline stack (pre/post processors, §5.30).
     pub pipelines: Vec<SemPipeline>,
     pub di_cache: BTreeMap<String, Value>,
+    /// `provide … lifetime singleton` providers, keyed `module::name`: `None`
+    /// until the first call, then that call's arguments and result (§5.15).
+    #[allow(clippy::type_complexity)]
+    pub singletons: BTreeMap<String, Option<(Vec<Value>, Vec<(String, Value)>, Value)>>,
+    /// Module-scoped `policy attach P` lines (§5.8): every callable defined in
+    /// the module runs under these, like a decorator on each declaration.
+    pub module_policies: BTreeMap<String, Vec<Rc<PolicyVal>>>,
     /// Template rendering sink: (current role, collected lines).
     pub template_sink: Option<(String, Vec<(String, String)>)>,
     /// Container in scope from the active `@Container` decorator, if any.
@@ -179,9 +194,11 @@ pub struct Interp {
     /// so `u.total_tokens`/`u.total_calls`/`u.cost` reflect the block's spend
     /// without threading `(result, usage)` tuples.
     pub meter_stack: Vec<Rc<StructVal>>,
-    /// Active budget scopes: like meters, but with a hard cap that raises
-    /// `BudgetExceeded` when a model call pushes spend past `cap_tokens`/`cap_calls`.
-    pub budget_stack: Vec<BudgetFrame>,
+    /// Active budgets (§5.54): one frame per invocation of a budgeted
+    /// construct or `with budget(...)` scope. Every frame is charged and
+    /// pre-flighted, so nested caps compose as `min(child, parent remaining)`.
+    /// Frames are shared so a spawned task re-installs its spawner's frames.
+    pub budget_stack: Vec<Rc<BudgetFrame>>,
     /// In-process key/value store backing the `memory` namespace (§3.6): a real
     /// per-run store so `memory.set`/`memory.get`/`memory.search` work instead of
     /// journaling and returning None.
@@ -223,9 +240,9 @@ pub struct Interp {
     /// Opt-in bytecode VM (§5.36): when set, compilable functions run on the VM
     /// instead of the tree-walker (identical semantics, less overhead).
     pub use_vm: bool,
-    /// Per-function compilation cache, keyed by `Rc<FnDef>` identity. Every
-    /// interpreter-only entry retains the exact compiler bail reason.
-    pub(crate) chunks: std::collections::HashMap<usize, crate::bytecode::CachedChunk>,
+    /// Per-function compilation cache. Owning the definition prevents a recycled
+    /// allocation address from selecting another function's bytecode or bail reason.
+    pub(crate) chunks: std::collections::HashMap<usize, (Rc<FnDef>, crate::bytecode::CachedChunk)>,
     /// Per-function path counts used by run outcomes and execution evidence.
     pub(crate) execution_counters: crate::bytecode::ExecutionCounters,
     /// Live MCP server sessions (§5.42): index = the handle returned to the
@@ -281,6 +298,11 @@ pub struct Interp {
     /// provider that itself calls the same capability falls through to the default
     /// backend instead of recursing into itself.
     pub active_providers: std::collections::BTreeSet<String>,
+    /// A complete generation provider is one bounded protocol turn; it may not
+    /// recursively invoke an unreserved capability/model inside that turn.
+    pub(crate) complete_provider_boundary: bool,
+    pub(crate) complete_verifiers: Option<Vec<crate::bounded_verifier::VerifierPermit>>,
+    pub(crate) complete_verifier_turn: Option<crate::bounded_verifier::VerifierTurn>,
     /// Number of sealed Cortex root policies at the bottom of `policies`
     /// (program-immutable). `with policy`/`@Policy` push above these and can only
     /// shrink authority. 0 = ungoverned (bare `sema run`); see governor.rs.
@@ -303,6 +325,10 @@ pub struct Interp {
     pub root_allow_fs_write: bool,
     /// Monotonic id source for owned task handles in this interpreter run.
     pub next_task_id: u64,
+    pub(crate) task_owners: Vec<Vec<Rc<TaskVal>>>,
+    pub(crate) task_spawn_counts: BTreeMap<(String, String), u64>,
+    pub(crate) replay_sites: BTreeMap<(String, u32, u32), String>,
+    pub(crate) inferred_tools: BTreeMap<(String, u32), EffectRow>,
     /// Active durable owner (nested circuits share the outer run aggregate).
     pub(crate) circuit_stack: Vec<crate::circuit::CircuitFrame>,
     /// Live `supervise` scopes under the active circuit, depth-token paired
@@ -318,6 +344,15 @@ pub struct Interp {
     pub(crate) observation_call_stack: Vec<String>,
     /// Dynamic task nesting used to enforce the active circuit's depth bound.
     pub(crate) current_spawn_depth: u64,
+    /// The model name an envelope-admitted (`Agent.build` / staged) agent is
+    /// bound `by` while it runs: admission already validated it against the
+    /// envelope's `allowed_models`, so it is not a module binding (D151).
+    pub(crate) admitted_model: Option<String>,
+    /// Restart and heal timestamps per `supervise` clause (module, clause
+    /// span start): `window=` counts attempts in a sliding window across
+    /// entries of the scope (§5.11).
+    pub(crate) supervise_windows:
+        std::collections::HashMap<(String, u32), std::collections::VecDeque<std::time::Instant>>,
     /// Work-tree parent for recursive task and agent grafting.
     pub(crate) current_work_parent: Option<String>,
     /// Modules whose `ensure total` claims passed load-time verification
@@ -509,6 +544,18 @@ impl Interp {
                 "Python object handles are immutable runtime capabilities",
             );
         }
+        if self
+            .budget_stack
+            .iter()
+            .any(|frame| Rc::ptr_eq(&frame.acc, value))
+        {
+            return self.err_at(
+                ctx,
+                span,
+                "TypeError",
+                "a budget's usage record is a read-only view of its spend (LANGUAGE §5.54 Budgets)",
+            );
+        }
         Ok(())
     }
 
@@ -591,7 +638,24 @@ impl Interp {
                 };
                 self.eval_slice(ctx, &base, s.as_ref(), e2.as_ref(), st.as_ref(), e.span)
             }
-            ExprKind::Call { func, args } => self.eval_call(ctx, func, args, e.span),
+            ExprKind::Call { func, args } => match self.eval_call(ctx, func, args, e.span) {
+                // A budget breach raised inside a `simulate` body knows only the
+                // declaration; blame the call expression that invoked it (§5.54).
+                Err(Flow::Error(mut error)) if error.pending_site => {
+                    error.pending_site = false;
+                    let location = self.locate(&ctx.module, e.span);
+                    if let Value::Error(payload) = &error.value {
+                        error.value = Value::Error(Rc::new(crate::value::ErrorVal {
+                            kind: payload.kind.clone(),
+                            message: format!("{} [{location}]", payload.message),
+                            evidence: payload.evidence.clone(),
+                            fields: payload.fields.clone(),
+                        }));
+                    }
+                    Err(Flow::Error(error))
+                }
+                result => result,
+            },
             ExprKind::Unary { op, expr } => {
                 let v = self.eval(ctx, expr)?;
                 match op {
@@ -673,6 +737,7 @@ impl Interp {
                 value,
                 type_name,
                 negated,
+                ..
             } => {
                 let v = self.eval(ctx, value)?;
                 let yes = self.value_conforms(&v, type_name);
@@ -702,12 +767,24 @@ impl Interp {
                 policies: self.policies.clone(),
             }))),
             ExprKind::Parallel {
+                stream,
                 iterable,
                 op,
                 init,
                 lambda,
+                opts,
                 ..
-            } => self.eval_parallel(ctx, iterable, op, init.as_deref(), lambda, e.span),
+            } => {
+                if *stream {
+                    return self.err_at(
+                        ctx,
+                        e.span,
+                        "UnsupportedError",
+                        "parallel stream is not implemented",
+                    );
+                }
+                self.eval_parallel(ctx, iterable, op, init.as_deref(), lambda, opts, e.span)
+            }
             ExprKind::ParallelComprehension(inner) => {
                 if let Some(result) =
                     self.try_isolated_agent_parallel_comprehension(ctx, inner, e.span)
@@ -717,11 +794,22 @@ impl Interp {
                 // fail_fast sequential execution; errors become ParallelError.
                 match self.eval(ctx, inner) {
                     Ok(v) => Ok(v),
-                    Err(Flow::Error(err)) => Err(Flow::Error(RtError::with_evidence(
-                        "ParallelError",
-                        format!("parallel batch aborted: {}", err.message()),
-                        vec![err.value],
-                    ))),
+                    Err(Flow::Error(err)) if err.suspension_kind().is_some() => {
+                        Err(Flow::Error(err))
+                    }
+                    Err(Flow::Error(err)) => {
+                        let cause = err.value;
+                        let mut wrapped = RtError::with_evidence(
+                            "ParallelError",
+                            format!(
+                                "parallel batch aborted: {}",
+                                RtError::from_value(cause.clone()).message()
+                            ),
+                            vec![cause.clone()],
+                        );
+                        wrapped.add_field("causes", Value::list(vec![cause]));
+                        Err(Flow::Error(wrapped))
+                    }
                     Err(other) => Err(other),
                 }
             }
@@ -744,26 +832,70 @@ impl Interp {
             ExprKind::Spawn(inner) => {
                 self.check_effect_op(ctx, e.span, "agent.spawn")?;
                 let spawn_depth = self.current_spawn_depth + 1;
+                if let Err(breach) = self.check_spawn_budget(spawn_depth) {
+                    return Err(self.breach_at(ctx, e.span, &breach));
+                }
                 if let Some(frame) = self.circuit_stack.last_mut() {
-                    frame
-                        .check_spawn(spawn_depth)
-                        .map_err(|message| Flow::Error(RtError::new("BudgetExceeded", message)))?;
+                    frame.record_spawn(spawn_depth).map_err(|message| {
+                        Flow::Error(RtError::new("CircuitStoreError", message))
+                    })?;
                 }
                 let id = self.next_task_id;
                 self.next_task_id += 1;
-                let task = Rc::new(TaskVal {
-                    id,
-                    spawn_depth,
-                    state: std::cell::RefCell::new(TaskState::Pending {
-                        expr: (**inner).clone(),
-                        module: ctx.module.clone(),
-                        env: ctx.env.clone(),
-                    }),
-                });
                 let parent = self
                     .current_work_parent
                     .clone()
                     .unwrap_or_else(|| "root".to_string());
+                let site = self
+                    .replay_sites
+                    .get(&(ctx.module.clone(), e.span.start, e.span.end))
+                    .ok_or_else(|| {
+                        Flow::Error(RtError::new(
+                            "TaskError",
+                            "spawn has no structural source identity",
+                        ))
+                    })?;
+                let occurrence = self
+                    .task_spawn_counts
+                    .entry((parent.clone(), site.clone()))
+                    .or_default();
+                *occurrence += 1;
+                let identity = format!(
+                    "task-{}",
+                    crate::observation::sha256_hex(
+                        format!("{parent}|{site}|{occurrence}").as_bytes()
+                    )
+                );
+                let task = Rc::new(TaskVal {
+                    id,
+                    identity,
+                    spawn_depth,
+                    observed: std::cell::Cell::new(false),
+                    output_tainted: std::cell::Cell::new(false),
+                    state: std::cell::RefCell::new(TaskState::Pending {
+                        expr: (**inner).clone(),
+                        module: ctx.module.clone(),
+                        env: ctx.env.clone(),
+                        row: self
+                            .effect_stack
+                            .last()
+                            .cloned()
+                            .zip(self.effect_scope_stack.last().cloned()),
+                        budgets: self.budget_stack.clone(),
+                        policies: self.policies.clone(),
+                        tainted: self.frame_taint.last().copied().unwrap_or(false),
+                    }),
+                });
+                if let Some(owner) = self.task_owners.last_mut() {
+                    owner.push(task.clone());
+                } else {
+                    return self.err_at(
+                        ctx,
+                        e.span,
+                        "TaskError",
+                        "spawn requires a callable owner",
+                    );
+                }
                 if let Some(frame) = self.circuit_stack.last_mut() {
                     frame
                         .register_task(task.clone(), parent)
@@ -1016,8 +1148,13 @@ impl Interp {
                 .map(|set| Value::FiniteSet(Rc::new(set)))
                 .map_err(|error| Flow::Error(RtError::new(error.kind, error.message)));
             }
-            Eq => return Ok(Value::Bool(l.eq_val(&r))),
-            NotEq => return Ok(Value::Bool(!l.eq_val(&r))),
+            Eq | NotEq => {
+                if let Err(error) = crate::domains::check_quantity_equality(&l, &r) {
+                    return self.err_at(ctx, span, error.kind, &error.message);
+                }
+                let equal = l.eq_val(&r);
+                return Ok(Value::Bool(if matches!(op, Eq) { equal } else { !equal }));
+            }
             In | NotIn => {
                 if let Value::Domain(container) = &r {
                     if let Some(result) = crate::domains::contains(container, &l) {
@@ -1044,6 +1181,36 @@ impl Interp {
                         Err(error) => return self.dict_key_error(ctx, span, error),
                     },
                     Value::Str(s) => s.contains(&l.text()),
+                    Value::Bytes(bytes) => match &l {
+                        Value::Int(byte) => match u8::try_from(*byte) {
+                            Ok(byte) => bytes.contains(&byte),
+                            Err(_) => {
+                                return self.err_at(
+                                    ctx,
+                                    span,
+                                    "ValueError",
+                                    &format!("byte must be in 0..=255, got {byte}"),
+                                )
+                            }
+                        },
+                        Value::Bytes(needle) => {
+                            needle.is_empty()
+                                || bytes
+                                    .windows(needle.len())
+                                    .any(|window| window == needle.as_slice())
+                        }
+                        other => {
+                            return self.err_at(
+                                ctx,
+                                span,
+                                "TypeError",
+                                &format!(
+                                    "'in <bytes>' requires an int or bytes left operand, got {}",
+                                    other.type_name()
+                                ),
+                            )
+                        }
+                    },
                     _ => {
                         return self.err_at(
                             ctx,
@@ -1110,7 +1277,7 @@ impl Interp {
             if !op_str.is_empty() {
                 let rt = r.type_name();
                 let hit = self.operators.iter().position(|o| {
-                    o.decl.op == op_str && o.left == ls.ty && type_name_matches(&o.right, &rt)
+                    o.op == op_str && o.left == ls.ty && type_name_matches(&o.right, &rt)
                 });
                 if let Some(idx) = hit {
                     return self.call_operator(idx, l.clone(), r.clone());
@@ -1271,6 +1438,12 @@ impl Interp {
                 }
             }
             (Add, Value::Str(a), Value::Str(b)) => Ok(Value::str(format!("{a}{b}"))),
+            (Add, Value::Bytes(a), Value::Bytes(b)) => {
+                let mut joined = Vec::with_capacity(a.len() + b.len());
+                joined.extend_from_slice(a);
+                joined.extend_from_slice(b);
+                Ok(Value::Bytes(Rc::new(joined)))
+            }
             (Add, Value::List(a), Value::List(b)) => {
                 let left = a.borrow();
                 let right = b.borrow();
@@ -1456,15 +1629,24 @@ impl Interp {
     }
 
     /// Attribute one model call's usage to every active meter and budget frame
-    /// (§3.6). Token counts are word counts of the prompt/output — deterministic
-    /// so the meter is testable; a real backend reports exact tokens. Cost uses
-    /// the `[pricing] per_token` config rate (default $1/1M).
+    /// (§3.6, §5.54). The canonical tokenizer counts requests with inference
+    /// special tokens and completions as plain text; both fall back to the
+    /// shared byte estimator. Cost uses the `[pricing] per_token` config rate
+    /// (default $1/1M).
     pub(crate) fn record_model_usage(&self, prompt: &str, output: &str) {
         if self.meter_stack.is_empty() && self.budget_stack.is_empty() {
             return;
         }
-        let p = prompt.split_whitespace().count() as i64;
-        let c = output.split_whitespace().count() as i64;
+        let p = self.count_model_prompt_tokens(prompt);
+        let c = self.count_tokens(output);
+        self.record_counted_model_usage(p, c);
+    }
+
+    /// Counts from the canonical tokenizer may be reused by an immutable plan.
+    pub(crate) fn record_counted_model_usage(&self, p: i64, c: i64) {
+        if self.meter_stack.is_empty() && self.budget_stack.is_empty() {
+            return;
+        }
         let rate = self
             .config
             .values
@@ -1494,6 +1676,7 @@ impl Interp {
         }
         for bf in &self.budget_stack {
             bump(&bf.acc);
+            bf.spend.charge_model(1, (p + c).max(0) as u64);
         }
     }
 
@@ -1509,6 +1692,17 @@ impl Interp {
         }
         #[cfg(feature = "real-model")]
         {
+            if self.config.model_bundle_identity.is_some()
+                || self.config.legacy_model_paths.is_some()
+            {
+                if let Some(identity) = self.real.loaded_model_identity() {
+                    return (
+                        "loaded-generation-artifacts".into(),
+                        "candle-quantized-llama".into(),
+                        identity.to_string(),
+                    );
+                }
+            }
             if let Some(identity) = &self.config.model_bundle_identity {
                 return (
                     "manifest-bound".into(),
@@ -1559,8 +1753,14 @@ impl Interp {
     }
 
     /// Merge usage reported by an isolated child session into every enclosing
-    /// meter and circuit budget without sharing the child's Rc value graph.
-    pub(crate) fn charge_isolated_usage(&self, calls: i64, tokens: i64) {
+    /// meter and budget frame without sharing the child's Rc value graph.
+    pub(crate) fn charge_isolated_usage(&self, calls: i64, tokens: i64, agent_calls: u64) {
+        for frame in &self.budget_stack {
+            frame.spend.charge_agents(agent_calls);
+            frame
+                .spend
+                .charge_model(calls.max(0) as u64, tokens.max(0) as u64);
+        }
         let rate = self
             .config
             .values
@@ -1589,34 +1789,6 @@ impl Interp {
         }
     }
 
-    /// If any active budget frame is over its cap, a human-readable reason.
-    pub(crate) fn budget_exceeded(&self) -> Option<String> {
-        for bf in &self.budget_stack {
-            let f = bf.acc.fields.borrow();
-            if let Some(cap) = bf.cap_tokens {
-                let spent = f
-                    .get("total_tokens")
-                    .and_then(|v| v.as_f64())
-                    .map(|x| x as i64)
-                    .unwrap_or(0);
-                if spent > cap {
-                    return Some(format!("token budget exceeded: {spent} > {cap}"));
-                }
-            }
-            if let Some(cap) = bf.cap_calls {
-                let spent = f
-                    .get("total_calls")
-                    .and_then(|v| v.as_f64())
-                    .map(|x| x as i64)
-                    .unwrap_or(0);
-                if spent > cap {
-                    return Some(format!("call budget exceeded: {spent} > {cap}"));
-                }
-            }
-        }
-        None
-    }
-
     pub(crate) fn agent_generate(
         &mut self,
         prompt: &str,
@@ -1636,6 +1808,215 @@ impl Interp {
         Ok(out)
     }
 
+    /// The complete-document protocol does not clamp its promised reserve.
+    /// It submits the admitted bytes/cap, charges actual usage even on protocol
+    /// violations, and never substitutes a deterministic answer for a provider.
+    pub(crate) fn generate_complete_observed(
+        &mut self,
+        ctx: &Ctx,
+        span: Span,
+        plan: &crate::bounded_model_plan::CompletePlan,
+    ) -> ExecResult<String> {
+        let prompt = plan.prompt();
+        let completion = plan.completion_tokens();
+        let tokenizer = self.complete_tokenizer_identity()?;
+        plan.preflight_execution(self)?;
+        let observation = self.begin_model_observation(&ctx.module, span, prompt, completion)?;
+        let previous_boundary = self.complete_provider_boundary;
+        self.complete_provider_boundary = true;
+        let result = self.agent_generate_inner(prompt, completion, String::new);
+        self.complete_provider_boundary = previous_boundary;
+        let result = match result {
+            Ok(output)
+                if self.complete_tokenizer_identity().ok().as_deref()
+                    != Some(tokenizer.as_str()) =>
+            {
+                self.record_counted_model_usage(plan.prompt_tokens(), 0);
+                self.record_complete_decision(
+                    "complete.generate",
+                    plan.model_identity(),
+                    &tokenizer,
+                    prompt,
+                    plan.prompt_tokens() as u64,
+                    completion,
+                    Some(&output),
+                    None,
+                    None,
+                    None,
+                    "tokenizer_changed",
+                    false,
+                    "ModelTokenizerChanged",
+                );
+                Err("ModelTokenizerChanged: provider changed the admitted tokenizer identity; completion usage is unavailable".to_string())
+            }
+            Ok(output) => match self.count_complete_tokens(&output) {
+                Ok(tokens) => {
+                    self.record_counted_model_usage(plan.prompt_tokens(), tokens as i64);
+                    self.record_complete_decision(
+                        "complete.generate",
+                        plan.model_identity(),
+                        &tokenizer,
+                        prompt,
+                        plan.prompt_tokens() as u64,
+                        completion,
+                        Some(&output),
+                        Some(tokens),
+                        None,
+                        None,
+                        if tokens > completion as u64 {
+                            "completion_cap"
+                        } else {
+                            "returned"
+                        },
+                        false,
+                        if tokens > completion as u64 {
+                            "ModelCompletionCapExceeded"
+                        } else {
+                            ""
+                        },
+                    );
+                    if tokens > completion as u64 {
+                        Err("ModelCompletionCapExceeded: provider exceeded the admitted complete-output ceiling".to_string())
+                    } else {
+                        self.record_generation_decision(
+                            "complete", "ok", prompt, &output, "", completion,
+                        );
+                        Ok(output)
+                    }
+                }
+                Err(_) => {
+                    self.record_counted_model_usage(plan.prompt_tokens(), 0);
+                    self.record_complete_decision(
+                        "complete.generate",
+                        plan.model_identity(),
+                        &tokenizer,
+                        prompt,
+                        plan.prompt_tokens() as u64,
+                        completion,
+                        Some(&output),
+                        None,
+                        None,
+                        None,
+                        "tokenization_error",
+                        false,
+                        "ModelResourceError",
+                    );
+                    Err("ModelResourceError: completion tokenization failed; completion usage is unavailable".to_string())
+                }
+            },
+            Err(error) => {
+                self.record_counted_model_usage(plan.prompt_tokens(), 0);
+                self.record_complete_decision(
+                    "complete.generate",
+                    plan.model_identity(),
+                    &tokenizer,
+                    prompt,
+                    plan.prompt_tokens() as u64,
+                    completion,
+                    None,
+                    None,
+                    None,
+                    None,
+                    "backend_error",
+                    false,
+                    error
+                        .split_once(": ")
+                        .map(|(kind, _)| kind)
+                        .unwrap_or("ModelError"),
+                );
+                Err(error)
+            }
+        };
+        if let Err(error) = &result {
+            self.record_generation_decision("complete", "error", prompt, "", error, completion);
+        }
+        self.finish_operation_observation(observation, result.as_ref().err().map(String::as_str))?;
+        let output = match result {
+            Ok(output) => output,
+            Err(error) => return self.model_err_at(ctx, span, &error),
+        };
+        if let Some(breach) = self.budget_overrun() {
+            return Err(self.breach_at_call_site(&breach));
+        }
+        self.check_time_budget("returning complete model output")
+            .map_err(|breach| self.breach_at_call_site(&breach))?;
+        Ok(output)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn record_complete_decision(
+        &mut self,
+        kind: &str,
+        model_identity: &str,
+        tokenizer: &str,
+        request: &str,
+        prompt_tokens: u64,
+        cap: usize,
+        response: Option<&str>,
+        completion_tokens: Option<u64>,
+        score: Option<f64>,
+        verdict: Option<bool>,
+        outcome: &str,
+        delegated: bool,
+        error_kind: &str,
+    ) {
+        if !self.journal.observations_enabled() {
+            return;
+        }
+        let backend = if kind == "complete.verifier" && !delegated {
+            self.capability_providers
+                .get("judge.bounded")
+                .map(|(name, module)| format!("provider:{module}.{name}"))
+                .unwrap_or_default()
+        } else {
+            self.generation_journal_identity().2
+        };
+        self.journal.decision(
+            kind,
+            &[
+                ("model_identity", model_identity.to_string()),
+                ("backend_identity", backend),
+                ("tokenizer_identity", tokenizer.to_string()),
+                (
+                    "request_sha256",
+                    crate::observation::sha256_hex(request.as_bytes()),
+                ),
+                ("prompt_tokens", prompt_tokens.to_string()),
+                ("max_tokens", cap.to_string()),
+                (
+                    "response_sha256",
+                    response
+                        .map(|text| crate::observation::sha256_hex(text.as_bytes()))
+                        .unwrap_or_default(),
+                ),
+                (
+                    "completion_tokens",
+                    completion_tokens
+                        .map(|tokens| tokens.to_string())
+                        .unwrap_or_else(|| "unavailable".into()),
+                ),
+                (
+                    "score",
+                    score.map(|score| score.to_string()).unwrap_or_default(),
+                ),
+                (
+                    "verdict",
+                    verdict.map(|value| value.to_string()).unwrap_or_default(),
+                ),
+                ("outcome", outcome.to_string()),
+                ("delegated", delegated.to_string()),
+                ("model_calls", "1".into()),
+                ("error_kind", error_kind.to_string()),
+            ],
+        );
+    }
+
+    /// The one budgeted generation entry point (§5.54): pre-flight every
+    /// active budget (a refused call is a `BudgetExceeded` and no model runs),
+    /// clamp `max_tokens` to the tightest remaining `tokens`, generate,
+    /// charge, and fail if a backend ignored the clamp. A breach is blamed on
+    /// the innermost call expression — the `generate(...)`, `agent(...)`, or
+    /// `simulate def` call that asked for the model — never a declaration.
     pub(crate) fn agent_generate_observed(
         &mut self,
         ctx: &Ctx,
@@ -1644,13 +2025,34 @@ impl Interp {
         max_tokens: usize,
         mock: impl FnOnce() -> String,
     ) -> ExecResult<String> {
-        let observation = self.begin_model_observation(&ctx.module, span, prompt, max_tokens)?;
-        let result = self.agent_generate(prompt, max_tokens, mock);
-        self.finish_operation_observation(observation, result.as_ref().err().map(String::as_str))?;
-        match result {
-            Ok(output) => Ok(output),
-            Err(error) => self.model_err_at(ctx, span, &error),
+        if self.active_providers.contains("judge.bounded") && self.complete_verifier_turn.is_some()
+        {
+            return self.generate_verifier_delegate(ctx, span, prompt, max_tokens);
         }
+        let ceiling = self
+            .preflight_model_call(prompt, max_tokens)
+            .map_err(|breach| self.breach_at_call_site(&breach))?;
+        let observation = self.begin_model_observation(&ctx.module, span, prompt, ceiling)?;
+        // The deterministic engine stands in for a model that honours
+        // `max_tokens`, so a budget clamp truncates its text too.
+        let clamped = ceiling < max_tokens;
+        let result = self.agent_generate(prompt, ceiling, || {
+            let text = mock();
+            if clamped {
+                crate::budget::truncate_to_tokens(text, ceiling)
+            } else {
+                text
+            }
+        });
+        self.finish_operation_observation(observation, result.as_ref().err().map(String::as_str))?;
+        let output = match result {
+            Ok(output) => output,
+            Err(error) => return self.model_err_at(ctx, span, &error),
+        };
+        if let Some(breach) = self.budget_overrun() {
+            return Err(self.breach_at_call_site(&breach));
+        }
+        Ok(output)
     }
 
     /// The effective heal-apply mode, parsed fail-closed during config loading.
@@ -1682,6 +2084,10 @@ impl Interp {
     ) -> Result<Vec<String>, String> {
         let parsed = sema_core::parser::parse(source)
             .map_err(|e| format!("patch parse error: {}", e.message))?;
+        // The same budget and clause passes as `sema check` and the loader
+        // (D152): a patched body cannot smuggle in a clause nothing reads.
+        crate::clauses::validate_fragment(&parsed, source)
+            .map_err(|error| format!("patch rejected: {error}"))?;
         // Certified totality (§3.6, D129): a hot-swapped body never re-runs
         // load-time verification, so a patch may not claim `ensure total` —
         // and it may not overwrite a def in a module whose verified claims
@@ -1714,6 +2120,7 @@ impl Interp {
                             def: Rc::new((**def).clone()),
                             module: module.to_string(),
                             captured: None,
+                            policies: Vec::new(),
                         })),
                     );
                     names.push(def.name.clone());
@@ -1779,7 +2186,7 @@ impl Interp {
     /// fabricates model-like output.
     const NO_GENERATION_BACKEND: &str = "ModelUnavailable: no generation backend configured — set [models] generate + tokenizer to real model artifacts, register an @provides(\"generate\") provider, or set [engine] deterministic = true for an explicit deterministic run";
 
-    fn agent_generate_inner(
+    pub(crate) fn agent_generate_inner(
         &mut self,
         prompt: &str,
         max_tokens: usize,
@@ -2153,7 +2560,7 @@ impl Interp {
         def: &Rc<FnDef>,
     ) -> crate::bytecode::CachedChunk {
         let key = Rc::as_ptr(def) as usize;
-        if let Some(entry) = self.chunks.get(&key) {
+        if let Some((_, entry)) = self.chunks.get(&key) {
             return entry.clone();
         }
         let menv = self.menv(module);
@@ -2170,7 +2577,12 @@ impl Interp {
                 crate::bytecode::CachedChunk::InterpreterOnly(reason)
             }
         };
-        self.chunks.insert(key, cached.clone());
+        if self.chunks.len() == MAX_CACHED_FUNCTIONS {
+            // Active calls own their chunks independently; eviction cannot
+            // invalidate a running frame or change callable semantics.
+            self.chunks.clear();
+        }
+        self.chunks.insert(key, (Rc::clone(def), cached.clone()));
         cached
     }
 
@@ -2182,6 +2594,10 @@ impl Interp {
             Value::Tuple(items) => Ok(items.to_vec()),
             Value::Dict(map) => Ok(map.borrow().keys().cloned().collect()),
             Value::Str(s) => Ok(s.chars().map(|c| Value::str(c.to_string())).collect()),
+            Value::Bytes(bytes) => Ok(bytes
+                .iter()
+                .map(|byte| Value::Int(i64::from(*byte)))
+                .collect()),
             Value::Tensor(t) => Ok(t.flat_values()),
             Value::FiniteSet(set) => Ok(set.values().cloned().collect()),
             _ => self.err_at(
@@ -2397,6 +2813,13 @@ impl Interp {
                     .collect();
                 Ok(Value::str(out))
             }
+            Value::Bytes(bytes) => {
+                let out: Vec<u8> = take(bytes.len() as i64)
+                    .into_iter()
+                    .map(|i| bytes[i])
+                    .collect();
+                Ok(Value::Bytes(Rc::new(out)))
+            }
             other => self.err_at(
                 ctx,
                 span,
@@ -2505,6 +2928,23 @@ impl Interp {
                     .ok_or(())
                     .or_else(|_| self.err_at(ctx, span, "IndexError", "string index out of range"))
             }
+            (Value::Bytes(bytes), Value::Int(i)) => {
+                let n = bytes.len() as i64;
+                let real = if *i < 0 { n + i } else { *i };
+                usize::try_from(real)
+                    .ok()
+                    .and_then(|real| bytes.get(real))
+                    .map(|byte| Value::Int(i64::from(*byte)))
+                    .ok_or(())
+                    .or_else(|_| {
+                        self.err_at(
+                            ctx,
+                            span,
+                            "IndexError",
+                            &format!("bytes index {i} out of range (len {n})"),
+                        )
+                    })
+            }
             (Value::Builtin(base), type_argument)
                 if matches!(
                     base.as_ref(),
@@ -2538,6 +2978,17 @@ impl Interp {
         }
     }
 
+    /// `parallel xs <op> f [options]` (LANGUAGE §5.17, D153). The reference
+    /// executor runs the items one after another, in input order, so every
+    /// merge mode (`ordered`/`unordered`/`stable`) and every positive `limit`
+    /// (concurrency bound) and `chunk` (batch size) is satisfied by
+    /// construction; the bounds are still evaluated and must be positive
+    /// integers. `on_error` picks the failure policy: `fail_fast` (default —
+    /// the first failure aborts as a typed `ParallelError` wrapping it),
+    /// `collect` (`map` only — one `Ok`/`Err` per item, in order), or `skip`
+    /// (`map`/`filter` — a failing item is dropped and journaled as
+    /// `parallel.skip`).
+    #[allow(clippy::too_many_arguments)]
     fn eval_parallel(
         &mut self,
         ctx: &Ctx,
@@ -2545,20 +2996,99 @@ impl Interp {
         op: &str,
         init: Option<&Expr>,
         lambda: &Expr,
+        opts: &[(String, Expr)],
         span: Span,
     ) -> ExecResult<Value> {
+        let mut on_error = "fail_fast";
+        for (key, expr) in opts {
+            match key.as_str() {
+                "limit" | "chunk" => match self.eval(ctx, expr)? {
+                    Value::Int(n) if n >= 1 => {}
+                    other => {
+                        return self.err_at(
+                            ctx,
+                            expr.span,
+                            "ValueError",
+                            &format!(
+                                "`parallel … {key} n` takes a positive integer, got {}",
+                                other.display()
+                            ),
+                        )
+                    }
+                },
+                "on_error" => {
+                    if let ExprKind::Name(mode) = &expr.kind {
+                        on_error = mode.as_str();
+                    }
+                }
+                _ => {}
+            }
+        }
         let iterable_value = self.eval(ctx, iterable)?;
         let tensor_shape = match &iterable_value {
             Value::Tensor(tensor) => Some(tensor.shape.clone()),
             _ => None,
         };
+        if tensor_shape.is_some() && on_error != "fail_fast" {
+            return self.err_at(
+                ctx,
+                span,
+                "TypeError",
+                &format!("`on_error {on_error}` changes the result's length or element type, so it cannot map over a tensor; iterate a list"),
+            );
+        }
         let items = self.iter_value(ctx, &iterable_value, span)?;
         let lam = self.eval(ctx, lambda)?;
+        // One item's outcome: `Ok(Some(v))` keeps `v`, `Ok(None)` is a skipped
+        // failure, and `Err` aborts the whole expression.
+        let step =
+            |interp: &mut Interp, args: Vec<Value>, predicate: bool| -> ExecResult<Option<Value>> {
+                let outcome = interp
+                    .call_value(ctx, &lam, args, Vec::new(), span)
+                    .and_then(|value| {
+                        if predicate {
+                            interp.checked_truth(ctx, span, &value).map(Value::Bool)
+                        } else {
+                            Ok(value)
+                        }
+                    });
+                match outcome {
+                    Ok(value) if on_error == "collect" => Ok(Some(Value::ok(value))),
+                    Ok(value) => Ok(Some(value)),
+                    Err(Flow::Error(err)) => {
+                        if err.suspension_kind().is_some() {
+                            return Err(Flow::Error(err));
+                        }
+                        match on_error {
+                            "collect" => Ok(Some(Value::err(err.value))),
+                            "skip" => {
+                                interp.journal.record(
+                                    "parallel.skip",
+                                    &[("op", op.to_string()), ("error", err.message())],
+                                );
+                                Ok(None)
+                            }
+                            _ => {
+                                let mut failure = RtError::with_evidence(
+                                    "ParallelError",
+                                    format!("parallel {op} aborted: {}", err.message()),
+                                    vec![err.value.clone()],
+                                );
+                                failure.add_field("causes", Value::list(vec![err.value]));
+                                Err(Flow::Error(failure))
+                            }
+                        }
+                    }
+                    Err(other) => Err(other),
+                }
+            };
         match op {
             "map" => {
                 let mut out = Vec::with_capacity(items.len());
                 for it in items {
-                    out.push(self.call_value(ctx, &lam, vec![it], Vec::new(), span)?);
+                    if let Some(value) = step(self, vec![it], false)? {
+                        out.push(value);
+                    }
                 }
                 let Some(shape) = tensor_shape else {
                     return Ok(Value::list(out));
@@ -2577,8 +3107,7 @@ impl Interp {
             "filter" => {
                 let mut out = Vec::new();
                 for it in items {
-                    let value = self.call_value(ctx, &lam, vec![it.clone()], Vec::new(), span)?;
-                    if self.checked_truth(ctx, span, &value)? {
+                    if let Some(Value::Bool(true)) = step(self, vec![it.clone()], true)? {
                         out.push(it);
                     }
                 }
@@ -2586,8 +3115,7 @@ impl Interp {
             }
             "find" => {
                 for it in items {
-                    let value = self.call_value(ctx, &lam, vec![it.clone()], Vec::new(), span)?;
-                    if self.checked_truth(ctx, span, &value)? {
+                    if let Some(Value::Bool(true)) = step(self, vec![it.clone()], true)? {
                         return Ok(Value::some(it));
                     }
                 }
@@ -2597,8 +3125,7 @@ impl Interp {
                 let mut all_true = true;
                 let mut any_true = false;
                 for it in items {
-                    let value = self.call_value(ctx, &lam, vec![it], Vec::new(), span)?;
-                    let hit = self.checked_truth(ctx, span, &value)?;
+                    let hit = matches!(step(self, vec![it], true)?, Some(Value::Bool(true)));
                     all_true &= hit;
                     any_true |= hit;
                 }
@@ -2610,16 +3137,14 @@ impl Interp {
                     None => Value::None,
                 };
                 for it in items {
-                    acc = self.call_value(ctx, &lam, vec![acc, it], Vec::new(), span)?;
+                    if let Some(next) = step(self, vec![acc.clone(), it], false)? {
+                        acc = next;
+                    }
                 }
                 Ok(acc)
             }
-            other => self.err_at(
-                ctx,
-                span,
-                "RuntimeError",
-                &format!("unsupported parallel op '{other}'"),
-            ),
+            // The parser admits only the six operation words.
+            other => unreachable!("parser rejects parallel op `{other}`"),
         }
     }
 
@@ -2714,6 +3239,10 @@ impl Interp {
                 .chars()
                 .map(|character| Value::str(character.to_string()))
                 .collect()),
+            Value::Bytes(bytes) => Ok(bytes
+                .iter()
+                .map(|byte| Value::Int(i64::from(*byte)))
+                .collect()),
             // A tensor iterates over its flattened, dtype-preserving elements.
             Value::Tensor(tensor) => Ok(tensor.flat_values()),
             Value::FiniteSet(set) => Ok(set.values().cloned().collect()),
@@ -2791,6 +3320,7 @@ impl Interp {
         }
         let mut threshold = 0.75;
         let mut has_judge = false;
+        let mut bounded_judge = None;
         for (k, v) in &args.kwargs {
             if k == "threshold" {
                 if let Some(t) = self.eval(ctx, v)?.as_f64() {
@@ -2800,11 +3330,28 @@ impl Interp {
                 if k == "judge" {
                     has_judge = true;
                 }
-                let _ = self.eval(ctx, v)?; // judge=/alpha= evaluated (validation + effects)
+                let evaluated = self.eval(ctx, v)?; // preserve original evaluation, once
+                if k == "judge" {
+                    if let Value::Model(model) = evaluated {
+                        bounded_judge = Some(model);
+                    }
+                }
             }
         }
-        let (verdict, score) =
-            self.semantic_verdict(ctx, span, &claim, &vals, threshold, has_judge)?;
+        let (verdict, score) = if self.complete_verifiers.is_some()
+            || self.capability_providers.contains_key("judge.bounded")
+        {
+            self.bounded_semantic_verdict(
+                ctx,
+                span,
+                &claim,
+                &vals,
+                threshold,
+                bounded_judge.as_ref(),
+            )?
+        } else {
+            self.semantic_verdict(ctx, span, &claim, &vals, threshold, has_judge)?
+        };
         self.journal.record_at(
             role,
             &[
@@ -2983,17 +3530,7 @@ impl Interp {
             } => {
                 let mut assigned = self.eval(ctx, value)?;
                 if let Some(annotation) = ty {
-                    assigned = self
-                        .coerce_runtime_annotation(assigned, annotation)
-                        .map_err(|reason| {
-                            Flow::Error(RtError::new(
-                                "TypeError",
-                                format!(
-                                    "annotated binding expects `{}`: {reason}",
-                                    annotation.canonical()
-                                ),
-                            ))
-                        })?;
+                    assigned = self.coerce_binding_annotation(assigned, annotation)?;
                 }
                 self.assign_binding(ctx, target, assigned, stmt.span, *mut_)
             }
@@ -3105,37 +3642,40 @@ impl Interp {
                 max_iters,
                 body,
             } => {
-                // Do-until: run the body, then check `cond`; bounded by `max_iters`
-                // (or the safety guard when unbounded).
                 let cap = match max_iters {
-                    Some(e) => self
-                        .eval(ctx, e)?
-                        .as_f64()
-                        .map(|x| x as i64)
-                        .unwrap_or(i64::MAX),
-                    None => i64::MAX,
+                    Some(e) => match self.eval(ctx, e)? {
+                        Value::Int(n) if n >= 0 => n,
+                        _ => {
+                            return self.err_at(
+                                ctx,
+                                e.span,
+                                "TypeError",
+                                "max_iters must be a non-negative integer",
+                            )
+                        }
+                    },
+                    None => 1_000_000,
                 };
                 let mut i: i64 = 0;
                 while i < cap {
                     match self.exec_block(ctx, body) {
                         Ok(()) | Err(Flow::Continue) => {}
-                        Err(Flow::Break) => break,
+                        Err(Flow::Break) => return Ok(()),
                         Err(other) => return Err(other),
                     }
                     i += 1;
                     if self.eval_truth(ctx, cond)? {
-                        break;
-                    }
-                    if i > 1_000_000 {
-                        return self.err_at(
-                            ctx,
-                            stmt.span,
-                            "RuntimeError",
-                            "loop-until iteration limit exceeded",
-                        );
+                        return Ok(());
                     }
                 }
-                Ok(())
+                Err(Flow::Error(RtError::with_fields(
+                    "LoopExhausted",
+                    "loop-until exhausted its iteration cap",
+                    vec![
+                        ("limit".to_string(), Value::Int(cap)),
+                        ("iterations".to_string(), Value::Int(i)),
+                    ],
+                )))
             }
             StmtKind::For {
                 pattern,
@@ -3328,6 +3868,7 @@ impl Interp {
                     def: std::rc::Rc::new((**f).clone()),
                     module: ctx.module.clone(),
                     captured: Some(ctx.env.clone()),
+                    policies: self.policies.clone(),
                 }));
                 let bound = if f.decorators.is_empty() {
                     fv
@@ -3703,6 +4244,11 @@ pub fn lit_value(l: &Lit) -> Value {
         Lit::Int(i) => Value::Int(*i),
         Lit::BigInt(i) => Value::parse_integer(i).expect("lexer-validated exact integer literal"),
         Lit::Float(f) => Value::Float(*f),
+        // The lexer admits only registered literal units whose SI value is
+        // finite, so construction cannot fail.
+        Lit::Quantity { value, unit } => {
+            crate::domains::quantity(*value, unit).expect("lexer-validated quantity literal")
+        }
         Lit::Str(s) => Value::str(s.clone()),
         Lit::Bool(b) => Value::Bool(*b),
         Lit::NoneLit => Value::None,

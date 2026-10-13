@@ -269,6 +269,8 @@ fn case_operands(i: usize) -> Vec<(u8, MirrorVal)> {
 
 // ---------------------------------------------------------------------------
 // Generated Sema program (shared spec, regenerated in-language).
+// Operand cap/sign/zero fixups explicitly rebind mutable locals; loop digests
+// keep no immutable per-iteration temporary in the shared runtime frame.
 // ---------------------------------------------------------------------------
 
 const GATE_TEMPLATE: &str = r#"def mix(z0: any) -> any !{}:
@@ -287,7 +289,7 @@ def signed64(d: any) -> any !{}:
     return d
 
 def build_int(r1: any, r2: any, cap: any) -> any !{}:
-    c = r1 % 6
+    mut c = r1 % 6
     if cap == 1 and c == 5:
         c = 4
     if cap == 2 and c >= 4:
@@ -353,7 +355,7 @@ def case_int(i: any) -> any !{}:
             b = r3 % 54
     else:
         a = build_int(r1, r2, 0)
-        b = build_int(r3, r4, 0)
+        mut b = build_int(r3, r4, 0)
         if (op == 3 or op == 4) and b == 0:
             b = 1
     if op == 0:
@@ -398,7 +400,7 @@ def case_divmod(i: any) -> any !{}:
     r3 = draw((4 * i) + 2)
     r4 = draw((4 * i) + 3)
     a = build_int(r1, r2, 0)
-    b = build_int(r3, r4, 0)
+    mut b = build_int(r3, r4, 0)
     if b == 0:
         b = 1
     q = a // b
@@ -438,9 +440,9 @@ def case_qq(i: any) -> any !{}:
     r4 = draw((4 * i) + 3)
     op = i % 14
     pat = (i // 14) % 3
-    an = signed64(r1)
+    mut an = signed64(r1)
     ad = 1 + (r2 % 4294967296)
-    bn = signed64(r3)
+    mut bn = signed64(r3)
     bd = 1 + (r4 % 4294967296)
     if op == 6:
         if an == 0:
@@ -449,7 +451,7 @@ def case_qq(i: any) -> any !{}:
         e = (r3 % 41) - 8
         return fold_case(i, enc_q(base), enc_i(e), enc_q(base ** e))
     if op == 7:
-        sd = signed64(r3)
+        mut sd = signed64(r3)
         if sd == 0:
             sd = 1
         return fold_case(i, enc_i(an), enc_i(sd), enc_q(QQ(an, sd)))
@@ -467,7 +469,7 @@ def case_truediv(i: any) -> any !{}:
     r3 = draw((4 * i) + 2)
     r4 = draw((4 * i) + 3)
     a = build_int(r1, r2, 1)
-    b = build_int(r3, r4, 1)
+    mut b = build_int(r3, r4, 1)
     if b == 0:
         b = 1
     return fold_case(i, enc_i(a), enc_i(b), enc_f(a / b))
@@ -476,7 +478,7 @@ def case_negexp(i: any) -> any !{}:
     r1 = draw(4 * i)
     r2 = draw((4 * i) + 1)
     r4 = draw((4 * i) + 3)
-    a = 1 + (r2 % 4096)
+    mut a = 1 + (r2 % 4096)
     if ((r1 >> 8) & 1) == 1:
         a = 0 - a
     e = 0 - (1 + (r4 % 6))
@@ -560,16 +562,16 @@ def case_errr(i: any) -> any !{}:
         s = 16250 + (r4 % 301)
         return fold_case(i, enc_i(a), enc_i(s), err_case(1, a, s, 0))
     if sub == 2:
-        a = (1 << (65 + (r2 % 236))) + ((r1 >> 16) % 1000003)
+        mut a = (1 << (65 + (r2 % 236))) + ((r1 >> 16) % 1000003)
         if ((r1 >> 8) & 1) == 1:
             a = 0 - a
         e = 2000 + (r4 % 6000)
         return fold_case(i, enc_i(a), enc_i(e), err_case(2, a, 0, e))
     if sub == 3:
-        a = (1 << (1200 + (r2 % 201))) + ((r1 >> 16) % 1000003)
+        mut a = (1 << (1200 + (r2 % 201))) + ((r1 >> 16) % 1000003)
         if ((r1 >> 8) & 1) == 1:
             a = 0 - a
-        b = signed64(r4)
+        mut b = signed64(r4)
         if b == 0:
             b = 1
         return fold_case(i, enc_i(a), enc_i(b), err_case(3, a, b, 0))
@@ -600,8 +602,7 @@ const MAIN_DIGEST: &str = r#"def main() -> any !{}:
     mut dg = 0
     mut i = @START@
     while i < @END@:
-        cf = case_of(i)
-        dg = ((dg * 61) + cf + 1) % 2305843009213693951
+        dg = ((dg * 61) + case_of(i) + 1) % 2305843009213693951
         i = i + 1
         if (i % 1000) == 0:
             out.append(dg)

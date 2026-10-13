@@ -1,0 +1,19 @@
+{
+  "title": "New Scheduler Design",
+  "abstract": "Synthetic consumer fixture with invalid fractional citation year.",
+  "body": "Round-robin dispatch gives each ready worker one turn per cycle.",
+  "audience": "technical",
+  "claims": [
+    {
+      "id": "fairness-round-robin",
+      "text": "Round-robin dispatch gives each ready worker one turn per cycle.",
+      "status": "supported",
+      "citation": {
+        "title": "Synthetic Scheduler Design Notes",
+        "authors": ["C. Example", "D. Example"],
+        "year": 2026.9,
+        "uri": "https://example.org/fixtures/new-scheduler-design"
+      }
+    }
+  ]
+}

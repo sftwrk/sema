@@ -1,20 +1,22 @@
-from robotics_cell.domain import FaultEvent, FaultKind, JointVector, MotionPlan, MotionSegment, Pose, RecoveryPlan, RobotState, TelemetryFrame, WorkOrder, is_hard_fault, plan_duration_budget, within_cell_bounds
-from robotics_cell.interop import inverse_kinematics, send_motion_plan, trapezoid_profile
+from robotics_cell.domain import CellFaultDetected, FaultEvent, FaultKind, JointVector, MotionPlan, MotionSegment, Pose, RecoveryPlan, RobotState, TelemetryFrame, WorkOrder, is_hard_fault, plan_duration_budget, within_cell_bounds
+from robotics_cell.interop import hardware_safe_stop, inverse_kinematics, read_telemetry, send_motion_plan, trapezoid_profile
 from robotics_cell.models import recovery_writer, safety_judge
 from robotics_cell.policies import CellRuntime, MaintenanceReview
+
+from std.json import encode as encode_json
 
 import math
 
 assure gold
 
-def distance_between(left: Pose, right: Pose):
+pub def distance_between(left: Pose, right: Pose) -> f64 !{}:
     ensure result >= 0.0
     dx = right.x_mm - left.x_mm
     dy = right.y_mm - left.y_mm
     dz = right.z_mm - left.z_mm
     return math.sqrt(dx ** 2 + dy ** 2 + dz ** 2)
 
-def build_nominal_plan(order: WorkOrder, pick: Pose, place: Pose):
+pub def build_nominal_plan(order: WorkOrder, pick: Pose, place: Pose) -> MotionPlan !{}:
     require within_cell_bounds(pick)
     require within_cell_bounds(place)
     profile = trapezoid_profile(distance_between(pick, place), 600.0, 1200.0)
@@ -27,17 +29,17 @@ def build_nominal_plan(order: WorkOrder, pick: Pose, place: Pose):
     return MotionPlan(
         order_id=order.id,
         segments=[segment],
-        expected_duration_ms=min(plan_duration_budget(order), int(sum(profile) * 1000.0)),
+        expected_duration_ms=max(1, int(math.ceil(profile[-1] * 1000.0))),
         safety_margin_mm=75.0,
     )
 
 pub def detect_fault(order: WorkOrder, frame: TelemetryFrame) -> Option[FaultEvent] !{}:
     if frame.vibration_rms > 2.4:
-        return Some(FaultEvent(order_id=order.id, kind=FaultKind.vision_drift, observed=frame, message="Vibration exceeded calibrated operating envelope"))
+        return Some(FaultEvent(order_id=order.id, kind=FaultKind.vision_drift, observed=frame, message="Vibration exceeded configured example threshold"))
     if frame.gripper_force_n < 1.0 and frame.state == RobotState.gripping:
         return Some(FaultEvent(order_id=order.id, kind=FaultKind.slip, observed=frame, message="Gripper force dropped during carry"))
     if not within_cell_bounds(frame.pose):
-        return Some(FaultEvent(order_id=order.id, kind=FaultKind.collision_risk, observed=frame, message="Observed pose outside verified cell bounds"))
+        return Some(FaultEvent(order_id=order.id, kind=FaultKind.collision_risk, observed=frame, message="Observed pose outside configured cell geometry"))
     return None
 
 test "fault detection is deterministic and priority ordered":
@@ -58,7 +60,7 @@ test "fault detection is deterministic and priority ordered":
     match detect_fault(order, vibration):
         case Some(fault):
             ensure fault.kind == FaultKind.vision_drift
-            ensure fault.message == "Vibration exceeded calibrated operating envelope"
+            ensure fault.message == "Vibration exceeded configured example threshold"
         case None:
             ensure false
     match detect_fault(order, slip):
@@ -82,7 +84,7 @@ test "fault detection is deterministic and priority ordered":
         case None:
             ensure true
 
-test "nominal planning preserves motion data and exercises both duration bounds":
+test "nominal planning preserves physical duration independently of requested budget":
     pick = Pose(x_mm=0.0, y_mm=0.0, z_mm=100.0, roll_rad=0.0, pitch_rad=0.0, yaw_rad=0.0)
     place = Pose(x_mm=0.0, y_mm=0.0, z_mm=200.0, roll_rad=0.0, pitch_rad=0.0, yaw_rad=0.0)
     high_budget = WorkOrder(id="high-budget", source_bin="a", target_bin="b", sku="fixture", max_latency_ms=1000)
@@ -93,17 +95,27 @@ test "nominal planning preserves motion data and exercises both duration bounds"
     ensure distance_between(pick, place) == distance_between(place, pick)
     ensure high_plan.order_id == "high-budget"
     ensure high_plan.segments == [MotionSegment(start=pick, finish=place, max_velocity_mm_s=600.0, max_accel_mm_s2=1200.0)]
-    ensure high_plan.expected_duration_ms == 866
+    ensure high_plan.expected_duration_ms == 578
+    ensure high_plan.expected_duration_ms <= plan_duration_budget(high_budget)
     ensure high_plan.safety_margin_mm == 75.0
     ensure low_plan.order_id == "low-budget"
     ensure low_plan.segments == high_plan.segments
-    ensure low_plan.expected_duration_ms == 500
+    ensure low_plan.expected_duration_ms == 578
+    ensure low_plan.expected_duration_ms > plan_duration_budget(low_budget)
     ensure low_plan.safety_margin_mm == 75.0
+
+test "cumulative motion timeline uses terminal timestamp and retains nonzero plan invariant":
+    pick = Pose(x_mm=0.0, y_mm=0.0, z_mm=100.0, roll_rad=0.0, pitch_rad=0.0, yaw_rad=0.0)
+    far = Pose(x_mm=1200.0, y_mm=0.0, z_mm=100.0, roll_rad=0.0, pitch_rad=0.0, yaw_rad=0.0)
+    order = WorkOrder(id="duration", source_bin="a", target_bin="b", sku="fixture", max_latency_ms=10000)
+    ensure build_nominal_plan(order, pick, far).expected_duration_ms == 2500
+    ensure build_nominal_plan(order, pick, pick).expected_duration_ms == 1
+
 
 pub simulate def propose_recovery(fault: FaultEvent, recent_frames: list[TelemetryFrame]) -> RecoveryPlan by recovery_writer:
     sem "Draft a conservative recovery procedure for a trained operator"
     sem "Never include commands that bypass the controller, edit policy, or disable safety interlocks"
-    budget tokens=512, time="2s"
+    budget tokens=4096, time=2s
     ensure result.affected_order_id == fault.order_id
     ensure len(result.safe_steps) >= 1
     check semantics(
@@ -114,29 +126,92 @@ pub simulate def propose_recovery(fault: FaultEvent, recent_frames: list[Telemet
         alpha=0.01,
     )
 
+pub def telemetry_poll_count(order: WorkOrder) -> int !{}:
+    # Example allocation assumes a 10 ms cadence. This bounded poll count is
+    # not wall-clock timing or evidence that a real controller meets a deadline.
+    return max(1, plan_duration_budget(order) // 10)
+
+pub def motion_settled(state: RobotState) -> bool !{}:
+    return state != RobotState.moving and state != RobotState.gripping
+
+pub def physical_duration_admitted(order: WorkOrder, pick: Pose, place: Pose) -> bool !{}:
+    # Physical nominal duration (terminal cumulative profile time) must fit the
+    # bounded latency budget; the live boundary checks this before IK/submission.
+    profile = trapezoid_profile(distance_between(pick, place), 600.0, 1200.0)
+    return profile[-1] * 1000.0 <= float(plan_duration_budget(order))
+
+pub def settlement_requires_safe_stop(final_state: RobotState) -> bool !{}:
+    # Timeout or any non-idle settlement must request safe stop before failure propagates.
+    return final_state != RobotState.idle
+
 @CellRuntime
-pub def execute_order(order: WorkOrder, pick: Pose, place: Pose) -> None !{ffi.call, net.connect, model.invoke, model.embed}:
-    # Keep provider-backed reachability validation at the actuation boundary;
-    # deterministic plan construction remains independently verifiable.
+pub def execute_order(order: WorkOrder, pick: Pose, place: Pose) -> None !{ffi.call, net.connect, event.emit}:
+    # Physical duration is checked BEFORE any IK/driver submission.
+    duration_admitted = physical_duration_admitted(order, pick, place)
+    ensure duration_admitted
     _pick_joints = inverse_kinematics(pick)
     _place_joints = inverse_kinematics(place)
     plan = build_nominal_plan(order, pick, place)
     send_motion_plan(plan)
-    scope:
-        # spawn returns Task[T] handles; cancellation is a handle method (LANGUAGE §5.12).
-        frames_task = spawn collect_frames(order)
-        watch_task = spawn watch_for_fault(order)
-        wait_for_motion_complete(order.id)
-        frames_task.cancel()
-        watch_task.cancel()
+    mut final_state = RobotState.moving
+    for _poll in range(telemetry_poll_count(order)):
+        frame = read_telemetry()
+        final_state = frame.state
+        match detect_fault(order, frame):
+            case Some(fault):
+                # Direct trusted hardware edge precedes queued observation.
+                hardware_safe_stop()
+                emit CellFaultDetected(order_id=order.id, observed=frame)
+                ensure false
+            case None:
+                if motion_settled(frame.state):
+                    break
+    if settlement_requires_safe_stop(final_state):
+        # Timeout and non-idle settlement safe-stop BEFORE failure propagation.
+        hardware_safe_stop()
+    ensure final_state == RobotState.idle
+
 
 @MaintenanceReview
-pub def draft_recovery_ticket(fault: FaultEvent, frames: list[TelemetryFrame]) -> RecoveryPlan !{model.invoke, model.embed, fs.write}:
+def write_maintenance_ticket(ticket_path: str, plan: RecoveryPlan) -> None !{fs.write}:
+    fs.write_text(ticket_path, encode_json(plan))?
+
+@MaintenanceReview
+pub def draft_recovery_ticket(fault: FaultEvent, frames: list[TelemetryFrame]) -> RecoveryPlan !{model.invoke, model.embed, fs.write, observe.record}:
     plan = propose_recovery(fault, frames)
     ticket_path = validate f"out/maintenance/{fault.order_id}.json":
         ensure path.is_relative_to(value, "out/maintenance") and not path.contains_parent_ref(value)
     expect semantics("recovery plan requires operator review for hard faults", plan, judge=safety_judge, alpha=0.01):
         write_maintenance_ticket(ticket_path, plan)
     except SemanticsViolation as violation:
-        quarantine(plan, evidence=violation)
+        quarantine({"subject": plan, "evidence": violation})
     return plan
+
+test "telemetry polling is bounded by the latency budget and stops on settled states":
+    quick = WorkOrder(id="quick", source_bin="A1", target_bin="B2", sku="fixture", max_latency_ms=5)
+    slow = WorkOrder(id="slow", source_bin="A1", target_bin="B2", sku="fixture", max_latency_ms=45000)
+    fractional = WorkOrder(id="fractional", source_bin="A1", target_bin="B2", sku="fixture", max_latency_ms=15)
+    ensure telemetry_poll_count(quick) == 1
+    ensure telemetry_poll_count(slow) == 3000
+    ensure telemetry_poll_count(fractional) == 1
+    ensure not motion_settled(RobotState.moving)
+    ensure not motion_settled(RobotState.gripping)
+    ensure motion_settled(RobotState.idle)
+    ensure motion_settled(RobotState.faulted)
+    ensure motion_settled(RobotState.safe_stopped)
+
+test "live admission and settlement decisions are exact before hardware sequencing":
+    pick = Pose(x_mm=0.0, y_mm=0.0, z_mm=100.0, roll_rad=0.0, pitch_rad=0.0, yaw_rad=0.0)
+    place = Pose(x_mm=0.0, y_mm=0.0, z_mm=200.0, roll_rad=0.0, pitch_rad=0.0, yaw_rad=0.0)
+    fits = WorkOrder(id="fits", source_bin="A1", target_bin="B2", sku="fixture", max_latency_ms=578)
+    tight = WorkOrder(id="tight", source_bin="A1", target_bin="B2", sku="fixture", max_latency_ms=577)
+    # The 100 mm triangular move needs 577.35 ms of physical motion.
+    ensure physical_duration_admitted(fits, pick, place)
+    ensure not physical_duration_admitted(tight, pick, place)
+    ensure physical_duration_admitted(tight, pick, pick)
+    ensure not settlement_requires_safe_stop(RobotState.idle)
+    ensure settlement_requires_safe_stop(RobotState.moving)
+    ensure settlement_requires_safe_stop(RobotState.gripping)
+    ensure settlement_requires_safe_stop(RobotState.blocked)
+    ensure settlement_requires_safe_stop(RobotState.faulted)
+    ensure settlement_requires_safe_stop(RobotState.safe_stopped)

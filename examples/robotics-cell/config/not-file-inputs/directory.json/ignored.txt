@@ -1,0 +1,1 @@
+Synthetic discovery fixture: a .json directory is not an input file.

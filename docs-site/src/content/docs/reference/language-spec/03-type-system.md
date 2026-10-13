@@ -19,6 +19,15 @@ combinators, or by `?`/`unwrap` (§5.20), not by identity tests. Static typing t
 with local inference; the Codon divergence list applies (no monkey-patching, no dynamic
 member addition).
 
+Concrete supported `Result[T,E]` annotations validate native `Ok`/`Err` values
+with exactly one payload and recursively convert only the selected arm. This
+applies to arguments, returns, annotated bindings and enclosing native records/
+containers. Unchanged validation preserves mutable owners; genuine conversions
+produce the necessary new representation. Unresolved generic or opaque payload
+types retain the existing conservative annotation policy, including when nested
+inside a nominal generic type. A plain JSON object such as `{"Ok":[1]}` is not
+implicitly a native Result, and no new foreign codec is implied.
+
 **Numerics.** The default `int`/`Int`/`ZZ` domain is a signed arbitrary-precision integer
 with an `i64` fast representation and automatic promotion. Exact work is governed by a
 16,384-bit resource ceiling; exceeding it is `ResourceLimit`, not machine overflow or a
@@ -46,6 +55,30 @@ integer through `f64`; conversions and fixed-width narrowing remain explicit con
 `split`/`join`/`replace`, `startswith`/`endswith`/`contains`, `find`/`rfind` (char index or
 `-1`)/`count`, `slice`/`substring`, `capitalize`/`title`, `isdigit`/`isalpha`/`isalnum`/
 `isspace`, `repeat`, `len`.
+
+**Bytes (D163).** `bytes` is an immutable sequence of integers in `0..=255` — file
+contents, binary frames, digests. `bytes()` is empty, `bytes(b)` is the same value, and
+`bytes([104, 105])` / `bytes((1, 2))` builds one from ints: an element outside `0..=255` is a
+`ValueError` and a non-`int` element a `TypeError`, each naming the element's index. Text has
+no bytes until it is encoded, so `bytes("hi")` is a `TypeError` pointing at `.encode()`; the
+only crossings are `s.encode(encoding="utf-8")` → `bytes` and `b.decode(encoding="utf-8")` →
+`str`. UTF-8 (spelled `utf-8`/`utf8`/`utf_8`, any case) is the only encoding — another name is
+a `ValueError`, and invalid UTF-8 on `decode` is a `ValueError` naming the byte offset. As a
+sequence: `len(b)`; `b[i]` is an `int`, negative indices count from the end, and an index out
+of range is an `IndexError`; `b[start:stop:step]` is `bytes` with Python bounds; `for x in b`
+and comprehensions yield `int`s; `list(b)` is a `list[int]`; `x in b` tests an `int` byte (a
+`ValueError` outside `0..=255`) or a contiguous `bytes` run; `==`/`!=` compare contents;
+`b1 + b2` concatenates; an empty `bytes` is falsy. There is no item assignment and no method
+besides `decode`. `fs.read_bytes(path)` returns `bytes`; `fs.write_bytes(path, data)` takes
+`bytes` or a `list[int]` in `0..=255` and refuses `str` exactly as `bytes(str)` does;
+`crypto.sha256` hashes `bytes` directly; an HTTP response body may be `bytes` (§5.34). JSON has
+no byte type, so `json.dumps(b)` is a `JsonError` naming the explicit conversions — `list(b)`
+for an int array, `b.decode("utf-8")` for text. Display and `repr` render a value of at most 32
+bytes as the constructor call that rebuilds it, `bytes([0, 1, 255])`, and a longer one as the
+summary `bytes<N bytes>`. A `bytes` annotation is checked at the runtime call boundary, and
+`sema check` types `bytes(...)` and `s.encode()` as `bytes`, `b[i]` and iteration as `int`,
+slices and `b + b` as `bytes`, `list(b)` as `list[int]`, `b.decode()` as `str`, and reports any
+other method on a `bytes` receiver.
 
 **Static type checking.** `sema check` verifies types before the program runs — call arity
 (too many / too few arguments), struct construction (unknown field names), a literal argument
@@ -116,11 +149,10 @@ embeddings and replay are order-independent.
 
 **Iteration.** The `Iterable` trait (§3.9) is the single iteration protocol: `iter()`
 returns an `Iterator[T]` whose `next()` returns `Option[T]`. `for x in xs:`, comprehensions,
-`parallel` and stream consumption both take `Iterable` operands; `Stream[T]` (§5.25)
-implements it with bounded-queue backpressure, so `for incident in stream:` is the
-consumption form. Generator functions (`stream def` bodies with `yield`, §5.25) are the
-lazy-producer surface; D39 resolves the Q10 deferral by making frames affine and pulls
-journal-ordered.
+`parallel` and stream consumption both take `Iterable` operands. `for incident in stream:`
+is the consumption form. D39 describes a bounded-queue, affine, journal-ordered transport;
+the reference `stream def` executor currently collects eagerly. It does not implement those
+lazy-frame or escape-analysis guarantees, and `parallel stream` is rejected (§5.25).
 
 **Function types.** Functions and lambdas are first-class values. The function type is
 written `(T, U) -> R !{row}`; the effect row is part of the type, so a parameter of function
@@ -129,8 +161,9 @@ effects its own row does not admit. `coerce by`, `provide` factories, and reduce
 are ordinary function-typed values.
 
 **Statements.** Retained Python statement forms: `if/elif/else`, `while`, `for ... in`,
-`break`, `continue`, `return`, `pass`, `match`. There is no `assert` — the token is
-reserved and rejected with a machine-applicable fix-it to `ensure`/`check`, whose
+`break`, `continue`, `return`, `pass`, `match`, and augmented assignment (`+=`, `-=`, `*=`,
+`/=`, `//=`, `%=`, desugared to plain assignment, §3.8). There is no `assert` — the token is
+reserved and rejected at parse time with a fix-it to `ensure`/`check`, whose
 statement-position forms are the assertion vocabulary, semantic assertions included (§5.4)
 — and no `try/raise` (failures are typed values, §5.20). Blocks introduce no new scope
 (Python binding rules); bindings made inside `if`/`expect` arms are visible after the block.
@@ -138,8 +171,8 @@ The one exception is `with <expr> as x:` (§5.21): the `as`-binding is scoped to
 the handle is affine and released at scope exit, so it cannot be referenced afterwards.
 
 **Prelude type commitments.** The following types are language-adjacent and committed in the
-prelude, not user code: `Path`, `Duration` (durations in `budget`/`restart`/`heal` clauses
-are quoted duration literals — `"2s"`, `"50ms"` — parsed at compile time), `Instant`
+prelude, not user code: `Path`, `Quantity`/`duration` (durations in `budget`/`restart`/`heal`
+clauses are quantity literals — `2s`, `50ms`, §5.55), `Instant`
 (returned by `clock.now()`), `JsonValue`, `Tensor[T]`, `Atomic[T]`, `Mutex[T]`, `Task[T]`
 (§5.12), `Stream[T]`/`Window[T]` (§5.25), `DebugSnapshot` (§5.26), and the structured
 logging/console surface (`log.*`, `print`, `alert` — typed prelude events with normative
@@ -162,12 +195,14 @@ FFI/opaque values need adapters before they become `Semantic`.
 
 - Embedding computation is **tiered**: default tier is an always-resident static-embedding
   model (~30 MB, hot-loop viable at ~40 µs/sentence CPU); escalation to a transformer embedder
-  is explicit or scheduler-driven ([06](/reference/citations/#digest-06)). The tier is part
+  is explicit or scheduler-driven ([06](https://github.com/Xpitfire/sema/blob/main/docs/research/06-runtime-substrate.md)). The tier is part
   of the judge identity (§3.3).
 - Because `~=` sites are compiler-visible IR operations, the optimizer may hoist embeddings out
   of loops, batch cold misses, and pre-embed string literals into the binary
-  ([06](/reference/citations/#digest-06)) — an optimization no library can perform.
+  ([06](https://github.com/Xpitfire/sema/blob/main/docs/research/06-runtime-substrate.md)) — an optimization no library can perform.
 - Embeddings never change observable semantics except through the graded operators of §5.1.
+
+**Complete executable project — `language-article`.** Save the Sema block as `src/main.sema` in a project with `sema.toml`; an empty manifest is sufficient. Its assertions are acceptance criteria, not a claim of a run in this document.
 
 ```sema
 struct Article:
@@ -177,6 +212,12 @@ struct Article:
     source: str sem "Publisher or feed identity"
 
 # a.embedding is lazy, cached, content-hash interned; flatten(a) is the canonical text.
+
+def main() -> str !{}:
+    a = Article(title="Compiler release", body="The release adds typed contracts.", source="release-notes")
+    ensure a.title == "Compiler release"
+    ensure len(flatten(a)) > 0
+    return a.title
 ```
 
 Inline field descriptors are first-class syntax, not comments. They become part of
@@ -188,7 +229,9 @@ self-repair context. Long descriptors may still be declared out of line with
 
 `a ~= b` does **not** return `bool`. It returns a **`Sim`** value:
 
-```sema
+**Non-runnable signature/sketch.** Protocol record signature for judge evidence; JudgeId/CalibrationId denote the semantic identity types discussed below, not user declarations to paste into main.
+
+```text
 struct Sim:
     score: f32              # in [0, 1], metric-normalized
     judge: JudgeId          # full judge identity, see below
@@ -206,7 +249,7 @@ graded value travels with its subject, the pair is written `(T, Sim)` — there 
 `Sim` is the single graded-truth substrate: `~=` scores, contract `check` results, and
 `semantics()` scores all inhabit it, so thresholding, evidence reporting, and the guarantee map
 treat them uniformly (BAML's `@check`-as-metadata generalized,
-[04 §2.2](/reference/citations/#digest-04)).
+[04 §2.2](https://github.com/Xpitfire/sema/blob/main/docs/research/04-ai-native-languages.md)).
 
 **Coercion to control flow** is explicit or calibrated, never silent:
 
@@ -218,7 +261,7 @@ treat them uniformly (BAML's `@check`-as-metadata generalized,
 - `if (a ~= b).score > 0.9:` is always legal but the region types as `best_effort` unless the
   literal threshold is itself certified against a calibration set.
 - Uncalibrated judges compile with a warning and type as `best_effort`; they cannot guard
-  `proved` or `checked` regions ([05 §6.2](/reference/citations/#digest-05)).
+  `proved` or `checked` regions ([05 §6.2](https://github.com/Xpitfire/sema/blob/main/docs/research/05-pl-theory-guarantees.md)).
 - The `if` rule generalizes to every **boolean coercion context** — `while` conditions,
   boolean operands, and a `bool`-returning position such as `return semantics(...)`: a
   calibrated verdict coerces with the enclosing region (and, through the signature's
@@ -235,7 +278,7 @@ calibration set is bound (package- or module-level binding). Corpus examples tha
 
 **Non-properties, stated in the spec:** `~=` is reflexive and symmetric by construction, but
 **not transitive** — it is similarity, not equivalence
-([05 §5 guarantee map](/reference/citations/#digest-05)). Chained rewriting that assumes
+([05 §5 guarantee map](https://github.com/Xpitfire/sema/blob/main/docs/research/05-pl-theory-guarantees.md)). Chained rewriting that assumes
 transitivity is a compile-time error.
 
 *Rejected alternative:* full provenance-semiring propagation of graded truth through all
@@ -255,7 +298,9 @@ monitor channels, and self-repair context.
 A field declaration may carry a semantic descriptor, a deterministic refinement, and an
 optional normalizer:
 
-```sema
+**Non-runnable signature/sketch.** Boundary declaration shape; a real parse_age normalizer and its chosen model/provider must be supplied by the application.
+
+```text
 struct IntakeProfile:
     age: int sem "Human age in whole years; accepts numerals or spelled-out English" where 0 <= value <= 130 coerce by parse_age
 ```
@@ -268,11 +313,22 @@ produces a typed `ContractViolation` carrying field path, descriptor, raw value,
 value if any, blame party, and stack trace. In supervised code the runtime can retry or repair
 the normalizer, but the invalid value is still typed as failed and cannot flow onward.
 
+Ordinary `T(...)` construction enforces each field's `where` predicate after
+declared defaults and dimension checks and before publishing the object or checking
+its struct invariants. The predicate resolves in the type's defining module over
+`value`; module policies meet the caller's active authority. It is not an optional
+`.parse`-only guarantee. Already-typed constructor values do not acquire implicit
+wire normalization: `coerce by` remains the explicit parse/coercion boundary step.
+Both paths report `field_path`, `descriptor`, `raw_value`, `normalized_value` and
+`blame` on `ContractViolation`.
+
 Struct-level `sem` describes the object as a whole. It participates in canonical flattening
 before field descriptors, and struct-level `check semantics(...)` clauses validate holistic
 coherence after all fields pass their deterministic contracts:
 
-```sema
+**Non-runnable signature/sketch.** Schema declaration only. It introduces a semantic judge obligation; no input, configured judge, or executable main is supplied here.
+
+```text
 struct LocaleProfile:
     sem "Locale-routing profile; never a protected-class decision"
     display_name: str sem "User supplied display name"
@@ -299,7 +355,7 @@ policy-sensitive `semantics(...)` sites, not harmless class-level traits.
 Every value carries a trust label from the lattice `untrusted < validated < trusted`
 (FIDES-style product of integrity with type,
 [arXiv:2505.23643](https://arxiv.org/abs/2505.23643);
-[08](/reference/citations/#digest-08)). Sources are language constructs, so labeling is
+[08](https://github.com/Xpitfire/sema/blob/main/docs/research/08-policy-governance.md)). Sources are language constructs, so labeling is
 nearly annotation-free: `simulate` outputs, network/file reads, and FFI returns are born
 `untrusted`; string literals and pure computation over `trusted` inputs are `trusted`.
 Sinks (`code.exec`, `proc.spawn`, SQL identifiers/fragments, tool dispatch, `ported` splice-in) require `trusted`.
@@ -322,10 +378,12 @@ produces can ever run."
 
 Sema types **effects in rows** on function signatures, Koka-style
 ([Leijen, POPL 2017](https://dl.acm.org/doi/10.1145/3009837.3009872);
-[05 §3.3](/reference/citations/#digest-05)). This list is the **one canonical effect
+[05 §3.3](https://github.com/Xpitfire/sema/blob/main/docs/research/05-pl-theory-guarantees.md)). This list is the **one canonical effect
 vocabulary** for the whole doc set (GOVERNANCE.md §3 mirrors it and defers here):
 
-```
+**Non-runnable signature/sketch.** Effect-vocabulary listing, not source code.
+
+```text
 model.invoke  model.embed   model.load
 fs.read       fs.write      net.connect     net.listen
 proc.spawn    code.gen      code.exec       code.patch
@@ -360,7 +418,7 @@ same gate as `fs.*`. `fs.copy` requires source `fs.read` plus destination
   stays `code.exec`-free even when invoked elsewhere.
 - The runtime is an effect-handler stack: record/replay, mocking, batching, and policy
   enforcement are all handlers over these operations
-  ([05 §3.3](/reference/citations/#digest-05); Pyro Poutines precedent,
+  ([05 §3.3](https://github.com/Xpitfire/sema/blob/main/docs/research/05-pl-theory-guarantees.md); Pyro Poutines precedent,
   [arXiv:1810.09538](https://arxiv.org/abs/1810.09538)).
 
 **An omitted row is inferred, never a wildcard.** Writing no `!{...}` does not grant
@@ -394,7 +452,10 @@ aspirational:
   reserved for a later revision; `!{*}` is concrete `⊤`, the least informative row.
 
 **Calling an operation is checked; declaring a capability is open.** An effect
-*row* may name any capability (`!{fs.raed}` parses — rows are extensible). But
+*row* may name any *custom* capability (`!{payments.read}` — rows are extensible), but
+the built-in namespaces are closed: `!{fs.raed}` is a `sema check` error naming the
+canonical operations and the nearest one (`fs.read`), and a custom namespace one edit
+from a built-in (`!{fss.read}`) is warned (D148). Likewise
 *calling* an operation resolves like any builtin: a call to an unrecognized op
 (`fs.raed("x")`, `json.pares(...)`) raises `NameError` at the call site rather
 than silently journaling an effect and returning `None`. Each effect namespace
@@ -417,12 +478,12 @@ project path jail, reject symlink escapes, and remain governed by `fs.read` or
 `fs.write`. `path.is_relative_to(path, base)` is lexical and component-aware:
 `runs_evil` is not below `runs`, and any parent traversal is rejected.
 
-Statement position is likewise guarded: the permissive parser accepts an unknown
-`word …:` as an inert directive (the tier-0 declarative-config escape), so a typo
-(`esnure false`) or a misplaced suite clause (`allow:` inside a `def`) would parse
-and do nothing. `sema check` **warns** on any directive in a `def`/`simulate`
-body that no runtime handler recognizes, so these silent no-ops surface at check
-time without closing the open design.
+Statement position is likewise guarded: the parser still accepts an unknown
+`word …:` line, but every executable body and declaration suite has a closed
+vocabulary (D152). A typo (`esnure false`), a misplaced suite clause (`allow:`
+inside a `def`), or a clause the runtime would not act on is a `sema check`
+**error** with a did-you-mean, and the same check runs at load (`ClauseError`), so
+no parsed line is silently inert.
 
 **Custom capabilities — the row vocabulary is open.** The catalog above is the
 built-in vocabulary, not a closed set: a row may declare namespaces the runtime
@@ -438,9 +499,11 @@ lacks the label, and a policy can deny either the domain label or the underlying
 capability by path, with scoped instances load-verified like any other rule
 (§5.8).
 
+**Named-real-context fragment — `language-custom-capability`.** This is a complete two-module project: split at the `payments.sema` / `main.sema` comments into those files under `src/`, with an empty `sema.toml`. The project asserts the allowed read and the Denied path; the module excerpts are not separate programs.
+
 ```sema
 # payments.sema — the connector module is the only place the label is minted.
-def payments_read(account: str) -> list[dict] !{payments.read, db.read}:
+pub def payments_read(account: str) -> list[dict] !{payments.read, db.read}:
     return db.query("SELECT amount, account FROM payments WHERE account = ?", [account])
 
 # main.sema
@@ -457,14 +520,16 @@ def audit_exposure(account: str) -> int !{payments.read, db.read}:
 def main() -> None !{payments.read, db.read, db.write, observe.record, ui.render}:
     db.exec("CREATE TABLE IF NOT EXISTS payments (account TEXT, amount REAL)")
     db.insert("payments", {"account": "acct-1", "amount": 12.5})
+    ensure audit_exposure("acct-1") >= 1
     log.info("payments visible", rows=audit_exposure("acct-1"))
+    mut denied = false
     with policy(NoPaymentReads):
         expect n = audit_exposure("acct-1"):
-            log.info("policy failed to bite", rows=n)
+            log.info("unexpected payment access", rows=n)
         except Denied as d:
-            # "policy NoPaymentReads denies effect payments.read in
-            #  audit_exposure(): forbidden capability"
+            denied = true
             log.info("denied as designed", why=d.message)
+    ensure denied
 ```
 
 Two honest boundaries. First, **effect vocabulary is authority labeling, not
@@ -490,7 +555,12 @@ an explicit provider; `ui.*` is real terminal I/O. Two operations are deliberate
 rather than stubbed: `observe.*` records to the run journal (that *is* the
 telemetry sink), and `clock.now` returns a fixed epoch so runs are reproducible
 and the VM and interpreter agree — real wall time is `clock.wall_ms`/
-`clock.wall_s`/`clock.mono_ms`. Every effect is journaled. Policy gating (§5.8)
+`clock.wall_s`/`clock.mono_ms`, and `clock.sleep(duration)` (a time Quantity, `0 ≤ d ≤
+1 day`, effect `clock.sleep`) blocks for wall time, so a program waits without polling.
+Every effect is journaled — `clock.sleep` once per call however long it blocks; a run of
+consecutive `clock.read` effects with nothing else journaled in between (a loop polling
+`clock.mono_ms()`) is recorded once, because the effect carries no value and per-read
+records only consumed the run journal's byte quota. Policy gating (§5.8)
 applies at function entry and again to concrete network, filesystem, database,
 and foreign resources before the operation starts.
 
@@ -504,7 +574,9 @@ linear backoff on transport failures), and `redirects` (max redirects to follow;
 `net.fetch(url, {…})` return the **full response** `{status, headers, body}`. For
 example:
 
-```sema
+**Non-runnable signature/sketch.** HTTP request-options shape. secrets and the example endpoint are deployment inputs, not executable credentials or a live service.
+
+```text
 r = net.fetch("https://api.example.com/v1/items", {
     headers:  {"Accept": "application/json"},
     bearer:   secrets.token,
@@ -560,11 +632,13 @@ call is normalized to `(op, sql, params)` and routed there, so you bring your ow
 database without touching Rust. Reads return a `list[dict]`; writes return the row
 count. A ready Postgres backend over the Python bridge (psycopg) — copy this in:
 
-```sema
+**Non-runnable signature/sketch.** PostgreSQL adapter signature. Requires the real psycopg_bridge module, psycopg dependency, database, and db.url configuration; this is not a packaged database demo. Python dispatch is ffi.call; net.connect names the adapter’s database authority.
+
+```text
 import python
 
 @provides("db")
-def postgres(op: str, sql: str, params: list) -> any !{net.connect}:
+def postgres(op: str, sql: str, params: list) -> any !{ffi.call, net.connect}:
     dsn = config.get("db.url")                       # e.g. postgres://user@host/app
     return python.call("psycopg_bridge", "run", [dsn, op, sql, params])
 ```
@@ -580,18 +654,20 @@ binding, HTTP database, or Python — plugs in identically.
 every model call's usage within the block into `u` — `u.total_calls`,
 `u.prompt_tokens`, `u.completion_tokens`, `u.total_tokens`, and `u.cost` (priced
 from `[pricing] per_token`). No `(result, usage)` tuples to thread. `with
-budget(tokens=N, calls=M) as b:` is a meter with a hard cap: a model call that
-pushes spend past the cap raises `BudgetExceeded` rather than silently
-overspending. Meters and budgets nest; each call attributes to all enclosing
-frames.
+budget(model_calls=M, tokens=N, ...) as b:` is a meter with hard caps in the one
+budget vocabulary (§5.54 Budgets): a model call, agent call, or spawn that would
+exceed a cap raises `BudgetExceeded{dimension, limit, spent}` *before* it runs.
+Meters and budgets nest; each call attributes to all enclosing frames.
 
-```sema
+**Non-runnable signature/sketch.** Meter/budget composition shape; write_report, deep_search, facts and query belong to the enclosing application.
+
+```text
 with meter as u:
     answer = write_report(facts)          # returns the value only
 log.info("run", tokens=u.total_tokens, cost=u.cost, calls=u.total_calls)
 
-with budget(calls=200, tokens=1_000_000) as b:
-    research = deep_search(query)          # BudgetExceeded if it overspends
+with budget(model_calls=200, tokens=1_000_000) as b:
+    research = deep_search(query)          # BudgetExceeded before it would overspend
 ```
 
 **Certified totality — `ensure total` (D129).** Koka's ladder distinguishes
@@ -601,11 +677,18 @@ operations, but divergence and typed errors remain possible. The **total
 tier** is claimed with a signature contract — no new keyword, the claim
 vocabulary is contracts (§5.4), exactly like `ensure semantics(...)`:
 
+**Complete executable project — `language-total-mean`.** Save the Sema block as `src/main.sema` in a project with `sema.toml`; an empty manifest is sufficient. Its assertions are acceptance criteria, not a claim of a run in this document.
+
 ```sema
-def mean_floor(xs: list[int]) -> int:
+def mean_floor(xs: list[int]) -> int !{}:
     require len(xs) > 0
     ensure total
     return sum(xs) // len(xs)
+
+def main() -> int !{}:
+    result = mean_floor([2, 3, 7])
+    ensure result == 4
+    return result
 ```
 
 The claim reads: **for every argument satisfying the `require` clauses,
@@ -669,12 +752,31 @@ measures for recursion, exact `QQ` division under nonzero facts, float
 totality via interval analysis, Lean-certified escape hatches for programs
 outside the decidable fragment — is target spec, tracked in the D-log.
 
+### Overloaded words: `on`, `test`, `budget`
+
+Three keywords carry more than one role. Each role lives in a fixed position, so
+none of them is ever a statement in a `def` body (`sema check` rejects that).
+
+- **`on`**: (1) the attachment in a declaration head — `subscriber s on E:`,
+  `monitor m on f:`; (2) a monitor reaction, `on drifted:` / `on undecided:`;
+  (3) the trigger of a context transition, `transition a -> b on event(params):`.
+  `parallel … on_error <mode>` is a different, single word.
+- **`test`**: (1) a top-level `test "name":` block, run by `sema assure`; (2) the
+  monitor clause `test conformal_martingale(alpha=…)`, which selects the drift test.
+- **`budget`**: (1) the callable clause `budget model_calls=…, tokens=…, time=…`,
+  a top-level line of an `agent`, `circuit`, or `simulate def`; (2) the block
+  `with budget(...) as b:`; (3) the `std.agents.Budget` record. A policy has no
+  `budget` rule, a plain `def` has no `budget` clause, and the heal attempt cap is
+  `heal attempts=N`, not `heal budget=`.
+
 ## 3.7 The gradual guarantee lattice
 
 Every obligation (type, contract clause, semantic predicate, policy conformance) has a status
 in the extended gradual-verification lattice:
 
-```
+**Non-runnable signature/sketch.** Evidence-order diagram, not source code.
+
+```text
 proved  >  checked  >  statistical(α)  >  best_effort  >  unchecked
 ```
 
@@ -685,11 +787,11 @@ conformal/e-process bound under exchangeability; `best_effort` = evaluated but u
 blame-carrying labels naming the generative call at fault (gradual verification lineage:
 [Bader/Aldrich/Tanter VMCAI 2018](http://www.cs.cmu.edu/~aldrich/papers/vmcai2018-gradual-verification.pdf),
 [Gradual C0, POPL 2024](https://dl.acm.org/doi/10.1145/3632927)). The `statistical(α)` point is
-new metatheory Sema must own ([05 §6.10](/reference/citations/#digest-05)).
+new metatheory Sema must own ([05 §6.10](https://github.com/Xpitfire/sema/blob/main/docs/research/05-pl-theory-guarantees.md)).
 
 **Language rule:** a `statistical(α)` obligation requires an active `monitor` on its input
 stream; without one it decays to `best_effort` *at the type level*
-([05 §6.7](/reference/citations/#digest-05)). The certificate is honest only while the
+([05 §6.7](https://github.com/Xpitfire/sema/blob/main/docs/research/05-pl-theory-guarantees.md)). The certificate is honest only while the
 deployment distribution matches calibration, and `monitor` is what guards that assumption.
 The rule applies **per calibrated decision site** — every calibrated `~=` branch and
 `semantics()` guard, not only `simulate` outputs. Where no explicit `monitor` declaration
@@ -705,10 +807,25 @@ lifetime — rebinding cannot change type). Re-executing the statement that *dec
 binding is not a rebind: `row = []` inside a loop body declares a fresh binding each
 iteration, exactly as `let` does in a Rust loop. Accumulating across iterations reads a
 binding some earlier statement declared, so `total = total + x` requires `mut total`.
+`sema check` applies the same rule statically (D148): a plain assignment that may reach a
+binding another statement froze — straight-line, across `if` branches, or across loop
+iterations (`if c: x = 1 else: x = 2` inside a loop rebinds on the next iteration) — is a
+check error naming the first binding's line, with the fix `mut x = ...` there.
 Loop and match pattern variables belong to their construct rather than to an assignment,
 so the rule does not apply to them: a later loop may reuse a name freely. They bind into
 the frame that runs the body and never reach out to overwrite a binding of the same name
 in an enclosing frame.
+
+**Augmented assignment.** `target op= e` for `op` in `+ - * / // %` is statement-only
+sugar that the parser desugars to the plain assignment `target = target op e`, so every
+rule above applies unchanged: `x += 1` rebinds `x` and therefore requires a `mut` binding
+(or a parameter or loop variable) — on a plain binding it raises `ImmutableBindingError`
+exactly as `x = x + 1` does — and `obj.f += 1` / `xs[i] += 1` are ordinary field and
+element writes under the mutation rules below. The target is evaluated twice (once read,
+once written), so an index or receiver expression with effects runs twice: `xs[next()] += 1`
+calls `next()` twice. Valid targets are a name, an attribute path, an index, or a slice;
+a destructuring pattern (`(a, b) += …`), a declaration (`mut x += 1`), and an annotated
+target (`x: int += 1`) are parse errors. `**=` and the bitwise forms do not exist.
 
 Structs and collections are **reference-semantic**: assignment and argument passing bind
 another name to the same aggregate, and a mutation through any name is visible through
@@ -716,11 +833,15 @@ all of them. This is what the runtime implements — aggregates are shared handl
 copied values — and it is stated here as the rule because the difference is observable in
 ordinary code:
 
+**Complete executable project — `language-aliasing`.** Save the Sema block as `src/main.sema` in a project with `sema.toml`; an empty manifest is sufficient. Its assertions are acceptance criteria, not a claim of a run in this document.
+
 ```sema
-mut a = [1, 2]
-b = a
-a.append(3)
-# b is [1, 2, 3] — one aggregate, two names
+def main() -> list[int] !{}:
+    mut a = [1, 2]
+    b = a
+    a.append(3)
+    ensure b == [1, 2, 3]
+    return b
 ```
 
 Because aliasing *is* observable, the §5.17 capture rule cannot rest on copying. A
@@ -753,7 +874,9 @@ A **trait** declares *required signatures* (bodyless `def`s), optional *default 
 (`def`s with a body), and *laws as contracts*, which makes trait obligations first-class
 verification targets (§5.7) rather than documentation:
 
-```sema
+**Non-runnable signature/sketch.** Trait-law signature shape. Currency is an application enum and the Semantic contract is discussed in §3.9; this is not an executable Money project.
+
+```text
 trait Mergeable:
     sem "Types with an associative combine, safe for unordered parallel reduction"
     def combine(self, other: Self) -> Self !{}                     # required
@@ -811,6 +934,8 @@ own definition always wins). This is Sema's answer to implementation reuse — t
 core of what class inheritance is used for — without a class hierarchy. A single required
 method can seed an entire interface:
 
+**Complete executable project — `language-supertraits`.** Save the Sema block as `src/main.sema` in a project with `sema.toml`; an empty manifest is sufficient. Its assertions are acceptance criteria, not a claim of a run in this document.
+
 ```sema
 trait Eq:
     def eq(self, other: Self) -> bool
@@ -828,6 +953,13 @@ struct Ver (Ord):
     major: int
     def compare(self, other: Ver) -> int:          # supply `compare`, inherit the rest
         return self.major - other.major
+
+def main() -> bool !{}:
+    v = Ver(major=3)
+    ensure v.less(Ver(major=4))
+    ensure v.eq(Ver(major=3))
+    ensure v.clamp(Ver(major=1), Ver(major=2)).major == 2
+    return true
 ```
 
 **Supertraits.** `trait Ord (Eq):` declares that every `Ord` type is also an `Eq` type; the
@@ -851,6 +983,8 @@ trait, dispatched by its runtime type. This is how you get a heterogeneous colle
 one interface (the thing class hierarchies use inheritance for), and it composes with
 everything else: third parties add new conformers without touching a central `enum`.
 
+**Complete executable project — `language-trait-objects`.** Save the Sema block as `src/main.sema` in a project with `sema.toml`; an empty manifest is sufficient. Its assertions are acceptance criteria, not a claim of a run in this document.
+
 ```sema
 trait Renderer:
     def render(self) -> str
@@ -865,6 +999,11 @@ def render_all(items: list[Renderer]) -> str !{}:    # one list, many concrete t
     return "\n".join([it.render() for it in items])  # dispatched dynamically
 # The row stays explicit here: `it.render()` is resolved by runtime type, so
 # inference cannot determine the row and §3.6 asks for the annotation.
+
+def main() -> str !{}:
+    rendered = render_all([Text(body="Title"), Rule(width=3)])
+    ensure rendered == "Title\n---"
+    return rendered
 ```
 
 Method calls on a trait-object value resolve against the concrete runtime type (the same
@@ -898,7 +1037,9 @@ can say, which is "no counterexample survived", never "proved". Core prelude tra
 
 **Enum declarations and payloads.** Standalone form with optional payloads:
 
-```sema
+**Non-runnable signature/sketch.** Enum/match usage shape; esc, dispatch and notify are supplied by an enclosing application. The standalone enum declaration is the supported spelling.
+
+```text
 enum Escalation:
     none
     notify(channel: str)
@@ -911,7 +1052,7 @@ match esc:
 ```
 
 Variant payloads destructure positionally or by name in `case` patterns; enum `match` is
-exhaustiveness-checked (§5.13). The inline form (`sentiment: enum Sentiment: pos | neg |
-neutral`) remains sugar for a standalone payload-free declaration.
+exhaustiveness-checked (§5.13). Declare payload-free enums separately and type a field
+as `sentiment: Sentiment`; an inline enum in a field type is not supported syntax.
 
 ---

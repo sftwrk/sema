@@ -1,25 +1,28 @@
 ---
 title: "dense-linalg-solvers"
-description: "The dense-linalg-solvers worked example."
+description: "Native linalg. Explicit consumer/numerical evidence, not external production qualification."
 sidebar:
   order: 18
 ---
 
-> The dense-linalg-solvers worked example.
+> Native linalg. Explicit consumer/numerical evidence, not external production qualification.
 
-Run it from `sema/`:
+Classification: **example**. Required assurance: **silver**. These are requirements, not a claim of passing evidence.
 
-```bash
-sema check examples/dense-linalg-solvers
-SEMA_STRICT=1 sema run examples/dense-linalg-solvers
-sema assure examples/dense-linalg-solvers --grade silver
-```
+The [canonical release manifest](https://github.com/Xpitfire/sema/blob/main/scripts/examples-manifest.json) owns admitted source/data, profile environment, package bootstrap and behavioral validators. Portable consumer evidence does not certify real models, clinical decisions, hardware or qualified performance.
 
-## Source
+Read the maintained [project README and prerequisites](https://github.com/Xpitfire/sema/blob/main/examples/dense-linalg-solvers/README.md) before running.
 
-### `src/main.sema`
+## Profiles and prerequisites
 
-```sema
+- **native-linalg**: lane `portable`, expected `success`; program arguments `[]`.
+  Explicit profile environment: `{}`.
+
+## Source preview
+
+Named real-context fragment: [`examples/dense-linalg-solvers/src/main.sema`](https://github.com/Xpitfire/sema/blob/main/examples/dense-linalg-solvers/src/main.sema), lines 1–57 of 57. This bounded preview is not a standalone runnable program. Run the admitted whole project; do not paste an excerpt as a demo.
+
+```text
 """Bounded SVD-derived dense-real solvers with explicit numerical evidence.
 
 `pinv` returns the Moore-Penrose pseudoinverse, `cond` returns the spectral
@@ -79,22 +82,59 @@ def main() !{}:
     }
 ```
 
-## Reflected API
+The complete [source tree](https://github.com/Xpitfire/sema/tree/main/examples/dense-linalg-solvers) contains 1 admitted source files and 0 admitted data files. No source or data is silently treated as optional.
 
-# `main`
+## Reflected module inventory
 
-Bounded SVD-derived dense-real solvers with explicit numerical evidence.
+Generation reflects every admitted project with the current compiler and fails if reflection fails. The gallery is deliberately bounded; read complete declarations in the linked source, and native signatures in the shared [native API](/reference/native-api/native-builtins/).
 
-`pinv` returns the Moore-Penrose pseudoinverse, `cond` returns the spectral
-2-norm condition number, and `lstsq` returns
-`(solution, residual_norm, numerical_rank, singular_values)`.
-
-# `def main`
-
-```sema
-def main() !{}
-```
-
-**Effects** `!{}`
-
-
+- `main`
+- `native-agent`
+- `native-binary`
+- `native-clock`
+- `native-code`
+- `native-config`
+- `native-crypto`
+- `native-csv`
+- `native-db`
+- `native-env`
+- `native-event`
+- `native-fs`
+- `native-http`
+- `native-io`
+- `native-json`
+- `native-log`
+- `native-mcp`
+- `native-memory`
+- `native-net`
+- `native-observe`
+- `native-package`
+- `native-path`
+- `native-physics`
+- `native-proc`
+- `native-protocol`
+- `native-receiver-bytes`
+- `native-receiver-code`
+- `native-receiver-dict`
+- `native-receiver-list`
+- `native-receiver-model`
+- `native-receiver-physics-field`
+- `native-receiver-physics-group`
+- `native-receiver-physics-network`
+- `native-receiver-physics-particles`
+- `native-receiver-quantity`
+- `native-receiver-signal`
+- `native-receiver-str`
+- `native-receiver-structtype`
+- `native-receiver-task`
+- `native-receiver-tensor`
+- `native-semantic`
+- `native-simulation`
+- `native-skills`
+- `native-sql`
+- `native-stream`
+- `native-toml`
+- `native-tools`
+- `native-truth`
+- `native-ui`
+- `native-yaml`

@@ -1,0 +1,38 @@
+[
+  {
+    "id": "report-a",
+    "source": "site",
+    "subject": {
+      "study_id": "SYNTH-STUDY-A",
+      "subject_id": "PSEUDO-001",
+      "site_id": "SITE-X"
+    },
+    "received_epoch_s": 1700000300,
+    "narrative": "{\"fixture\":\"synthetic-v1\",\"term\":\"rash\",\"seriousness\":\"non_serious\",\"expectedness\":\"expected\",\"onset_epoch_s\":1700000000,\"summary\":\"Patient name: SYNTHETIC PERSON; reported rash after dose; causality undetermined.\"}",
+    "attachments": []
+  },
+  {
+    "id": "report-b",
+    "source": "investigator",
+    "subject": {
+      "study_id": "SYNTH-STUDY-B",
+      "subject_id": "PSEUDO-001",
+      "site_id": "SITE-Y"
+    },
+    "received_epoch_s": 1700000400,
+    "narrative": "{\"fixture\":\"synthetic-v1\",\"term\":\"rash\",\"seriousness\":\"serious\",\"expectedness\":\"insufficient_evidence\",\"onset_epoch_s\":1700000200,\"summary\":\"Patient name: SYNTHETIC PERSON; reported rash after dose; causality undetermined.\"}",
+    "attachments": []
+  },
+  {
+    "id": "report-c",
+    "source": "participant",
+    "subject": {
+      "study_id": "SYNTH-STUDY-A",
+      "subject_id": "PSEUDO-002",
+      "site_id": "SITE-X"
+    },
+    "received_epoch_s": 1700000500,
+    "narrative": "{\"fixture\":\"synthetic-v1\",\"term\":\"headache\",\"seriousness\":\"non_serious\",\"expectedness\":\"expected\",\"onset_epoch_s\":null,\"summary\":\"Reported headache; causality undetermined.\"}",
+    "attachments": []
+  }
+]

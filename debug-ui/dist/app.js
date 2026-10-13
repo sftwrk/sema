@@ -771,7 +771,7 @@ function isObservationRecord(value) {
     if (value.type === "budget")
         return hasExactKeys(value, ["type", "node_id", "resource", "used", "limit"])
             && isObservationId(value.node_id)
-            && ["agents", "tokens", "model_calls", "time_ns", "restarts"].includes(String(value.resource))
+            && ["agent_calls", "tokens", "model_calls", "time_ns", "restarts"].includes(String(value.resource))
             && isBoundedInteger(value.used, Number.MAX_SAFE_INTEGER)
             && isBoundedInteger(value.limit, Number.MAX_SAFE_INTEGER);
     if (value.type === "input")

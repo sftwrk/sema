@@ -1,4 +1,4 @@
-//! Upstream-first public JVP parity against pinned PyTorch 2.12.1.
+//! Upstream-first public JVP parity against pinned PyTorch 2.14.1.
 
 use std::ffi::OsString;
 use std::fs::File;
@@ -17,14 +17,14 @@ mod common;
 const CASES: usize = 256;
 const SEED: u64 = 0x5345_4D41_4A56_5031;
 const TIMEOUT: Duration = Duration::from_secs(20);
-const PINNED_TORCH: &str = "2.12.1";
+const PINNED_TORCH: &str = "2.14.1";
 
 const ORACLE: &str = r#"
 import math,sys,time
 started=time.perf_counter()
 import torch
-if torch.__version__.split("+", 1)[0] != "2.12.1":
-    raise SystemExit(f"expected PyTorch 2.12.1, got {torch.__version__}")
+if torch.__version__.split("+", 1)[0] != "2.14.1":
+    raise SystemExit(f"expected PyTorch 2.14.1, got {torch.__version__}")
 print("TORCH\t"+torch.__version__+"\t"+sys.executable,flush=True)
 for line in open(sys.argv[1],encoding="utf-8"):
     case,points,tangent,source=line.rstrip("\n").split("\t",3)

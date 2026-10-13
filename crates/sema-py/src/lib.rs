@@ -36,6 +36,15 @@ impl SemaProject {
             .map_err(PyRuntimeError::new_err)
     }
 
+    #[pyo3(signature = (func, arg="null", module="main"))]
+    fn call_json(&mut self, func: &str, arg: &str, module: &str) -> PyResult<String> {
+        self.session.as_mut()
+            .ok_or_else(|| PyRuntimeError::new_err("Sema project is closed"))?
+            .call_json(module, func, arg)
+            .map(|outcome| outcome.value_json)
+            .map_err(PyRuntimeError::new_err)
+    }
+
     fn close(&mut self) -> PyResult<()> {
         match self.session.take() {
             Some(session) => session.close().map_err(PyRuntimeError::new_err),
