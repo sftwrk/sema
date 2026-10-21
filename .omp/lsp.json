@@ -1,0 +1,11 @@
+{
+  "servers": {
+    "sema": {
+      "command": "sema",
+      "args": ["lsp", "--stdio"],
+      "fileTypes": [".sema"],
+      "languageId": "sema",
+      "rootMarkers": ["sema.toml", ".git", "."]
+    }
+  }
+}

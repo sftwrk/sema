@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "sema-intelligence": {
+      "type": "stdio",
+      "command": "sema-intelligence",
+      "args": ["mcp"],
+      "enabled": true,
+      "instructions": "Compiler-derived SEMA analysis, lint/rule guidance, exact symbols/usages/effects, package/source/resource discovery and bounded change impact. Use these before changes; inspect validity, enforcement, completeness and dynamic limitations. These read-only tools never execute or fix source; unsaved buffers belong to the editor LSP."
+    }
+  }
+}

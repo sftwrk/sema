@@ -8,9 +8,16 @@ commit c615fadadff2 (deployed 2026-08-10) on cortex-worker-1.
 
 ### Pending
 
-- [ ] Commit/push the verified tree to main and deploy sema-docs via
-      `cortex deploy --manifest .cortex/sema-docs.app.yml`; verify site,
-      playground and health live.
+- [ ] Deploy sema-docs: main is pushed (7176f0c + pin fix 9569d2c), but Cortex
+      job dep_mv6yrjws_5a458269 failed on cortex-worker-1 before building:
+      `could not lock config file .git/config: Permission denied` in the runner
+      workspace. Production remains on 0.1.2 (c615fad), healthy. Fix runner
+      workspace ownership (owner-approved host change), then redeploy.
+- [ ] Final verification chain after the bio runtime-deadline change was red:
+      the release bio `run` stage hit its 960 s deadline (earlier runs: ~470-580 s)
+      and `native_registry` `net.patch` failed with EAGAIN (os error 35) while
+      the host was loaded; scientific gate and corpus need an idle rerun. Docs
+      build/site PASS; snippets need that fresh corpus evidence.
 - [ ] Implement D36 `reflect(T)`/`reflect(f)` (`TypeInfo`/`CallableInfo`,
       LANGUAGE §5.23): specified but never bound; snippet fixture
       `guides-reflection-template` stays a failing runnable acceptance case.
