@@ -15,7 +15,7 @@ language see the [Mental Model](/start/mental-model/).
 One program, every core move — record types with intent, pure functions with
 contracts, structural matching with typed regex groups, f-strings:
 
-**Complete executable program — `quick-cheat-sheet-1`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Complete executable program — `quick-cheat-sheet-1`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 struct Invoice:                                     # nominal record type
@@ -76,7 +76,7 @@ Environment switches (all fail-closed on bad values):
 | Quantities | `2.5nm` `310K` `5mM` `-70mV` `2m^2`, `Quantity(2.16e-10, "m^2/s")`, `Quantity[m/s]` | SI units with prefixes (`m` metre, `M` molar, `mM`, `ms`); `+ - <` need one dimension, `* /` combine, dimensionless → `float`; `q.to("um")`, `q.value_in("um")`; constants `from std.units import k_B`; equations take `x.value_in(u)`. [Quantities & Units](/language/quantities/) |
 | Nominal | `struct` / `enum` / `trait` + `impl` | Structs carry `sem` intent and `invariant` clauses; enums have payload variants; traits have laws and `impl Trait for Type`. |
 
-**Complete executable program — `quick-cheat-sheet-2`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Complete executable program — `quick-cheat-sheet-2`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 def head(xs: list[int]) -> Option[int] !{}:
@@ -106,7 +106,7 @@ def main() -> int !{}:
 | `sql"…"` | Tagged SQL literal. |
 | Escapes | `\n \t \r \\ \" \' \0 \xHH \uXXXX \UXXXXXXXX`, `\<newline>` continuation. An **unknown escape is a loud error**, never passed through. |
 
-**Complete executable program — `quick-cheat-sheet-3`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Complete executable program — `quick-cheat-sheet-3`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 def main() -> str !{observe.record}:
@@ -147,7 +147,7 @@ Plus one interpreted, never evaluated — `ensure total`: a **verified**
 totality claim on the exact-arithmetic fragment, fail-closed at `sema check`
 and load (§3.6, D129).
 
-**Complete executable program — `quick-cheat-sheet-4`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Complete executable program — `quick-cheat-sheet-4`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 def clamp(x: int, lo: int, hi: int) -> int !{}:
@@ -171,7 +171,7 @@ def main() -> int !{observe.record}:
 | `loop until <cond> max_iters N:` | Convergence loop with a mandatory bound. |
 | `with meter as u:` / `with budget(model_calls=…, tokens=…) as b:` | Ambient usage accounting; `budget` is the hard cap that raises instead of overspending. |
 
-**Complete executable program — `quick-cheat-sheet-5`.** Explicit deterministic test engine in the fixture manifest; not evidence of model quality. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Complete executable program — `quick-cheat-sheet-5`.** Explicit deterministic test engine in the fixture manifest; not evidence of model quality. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 model writer = model("qwen3-8b-instruct")
@@ -195,7 +195,7 @@ def main() -> str !{model.invoke, model.embed, observe.record}:
     return answer
 ```
 
-**Complete executable program — `quick-cheat-sheet-6`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Complete executable program — `quick-cheat-sheet-6`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 def main() -> int !{model.embed, observe.record}:

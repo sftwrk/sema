@@ -9,7 +9,7 @@ sidebar:
 
 Classification: **example**. Required assurance: **silver**. These are requirements, not a claim of passing evidence.
 
-The [canonical release manifest](https://github.com/Xpitfire/sema/blob/main/scripts/examples-manifest.json) owns admitted source/data, profile environment, package bootstrap and behavioral validators. Portable consumer evidence does not certify real models, clinical decisions, hardware or qualified performance.
+The [canonical release manifest](https://github.com/sftwrk/sema/blob/main/scripts/examples-manifest.json) owns admitted source/data, profile environment, package bootstrap and behavioral validators. Portable consumer evidence does not certify real models, clinical decisions, hardware or qualified performance.
 
 This project has no separate README; the profile prerequisites below and canonical manifest are authoritative.
 
@@ -20,7 +20,7 @@ This project has no separate README; the profile prerequisites below and canonic
 
 ## Source preview
 
-Named real-context fragment: [`examples/neurosymbolic-port/purify/src/main.sema`](https://github.com/Xpitfire/sema/blob/main/examples/neurosymbolic-port/purify/src/main.sema), lines 1–62 of 62. This bounded preview is not a standalone runnable program. Run the admitted whole project; do not paste an excerpt as a demo.
+Named real-context fragment: [`examples/neurosymbolic-port/purify/src/main.sema`](https://github.com/sftwrk/sema/blob/main/examples/neurosymbolic-port/purify/src/main.sema), lines 1–62 of 62. This bounded preview is not a standalone runnable program. Run the admitted whole project; do not paste an excerpt as a demo.
 
 ```text
 """Neurosymbolic port ⑧ — semantic dedup/purify (deterministic merge core).
@@ -87,7 +87,7 @@ test "purification keeps representative order and unions citations":
     ensure main() == "count=3\nf1=X|10\nf2=Y|11\nf3=Z|13\ncmap1=10,12\ncmap2=11\ncmap3=13"
 ```
 
-The complete [source tree](https://github.com/Xpitfire/sema/tree/main/examples/neurosymbolic-port/purify) contains 1 admitted source files and 0 admitted data files. No source or data is silently treated as optional.
+The complete [source tree](https://github.com/sftwrk/sema/tree/main/examples/neurosymbolic-port/purify) contains 1 admitted source files and 0 admitted data files. No source or data is silently treated as optional.
 
 ## Reflected module inventory
 

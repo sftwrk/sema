@@ -40,7 +40,7 @@ export default defineConfig({
       description:
         'Cortex SEMA — Semantic Execution & Model Assurance. The AI-native, neurosymbolic programming language.',
       social: [
-        { icon: 'github', label: 'GitHub', href: 'https://github.com/Xpitfire/sema' },
+        { icon: 'github', label: 'GitHub', href: 'https://github.com/sftwrk/sema' },
       ],
       logo: { src: './src/assets/sema-logo.svg', alt: 'Cortex SEMA' },
       favicon: '/favicon.svg',

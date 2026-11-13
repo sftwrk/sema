@@ -33,7 +33,7 @@ splits the jobs apart into orthogonal, checkable constructs:
 implicit typed `self`. Mutability belongs to bindings (`mut value`), not a
 `mut def` modifier. Associated constants are `def`-less bindings in the type body.
 
-**Named real-context fragment — `language-traits-enums-generics-1`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-traits-enums-generics-1`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 struct Money (Mergeable, Semantic):
@@ -51,7 +51,7 @@ A **trait** declares *required signatures* (bodyless `def`s), optional *default
 methods* (`def`s with a body), and *laws as contracts* (making trait obligations
 first-class verification targets, not documentation):
 
-**Named real-context fragment — `language-traits-enums-generics-1`.** Composed with Currency, the Money conformer and a concrete combine assertion in the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-traits-enums-generics-1`.** Composed with Currency, the Money conformer and a concrete combine assertion in the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 trait Mergeable:
@@ -73,7 +73,7 @@ wins). This is Sema's answer to implementation reuse — the legitimate core of 
 inheritance is used for — without a class hierarchy. A single required method can
 seed an entire interface:
 
-**Named real-context fragment — `language-traits-enums-generics-3`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-traits-enums-generics-3`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 pub trait Eq:
@@ -109,7 +109,7 @@ A type conforms in its header list, or out of line with `impl Trait for Type:`.
 The out-of-line form retrofits conformance onto existing (even prelude or FFI)
 types:
 
-**Named real-context fragment — `language-traits-enums-generics-3`.** Part of the finite polymorphism fixture: actual trait defaults, three Ord conformers and Renderer dispatch, with hard result assertions. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-traits-enums-generics-3`.** Part of the finite polymorphism fixture: actual trait defaults, three Ord conformers and Renderer dispatch, with hard result assertions. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 # 1. Header-list conformance — supply `compare`, inherit `less`/`eq`/`max2`/`clamp`.
@@ -143,7 +143,7 @@ Blanket implementations and specialization are excluded from v0.1.
 An `enum` is a sum type — a value is exactly one of its variants, and variants may
 carry payloads:
 
-**Complete executable program — `language-traits-enums-generics-5`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Complete executable program — `language-traits-enums-generics-5`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 enum Escalation:
@@ -169,7 +169,7 @@ Matching](/language/pattern-matching/)). Enums can conform to traits and carry
 methods just like structs — the very same `Ord` trait grafts its defaults onto an
 enum:
 
-**Named real-context fragment — `language-traits-enums-generics-3`.** Part of the finite polymorphism fixture: actual trait defaults, three Ord conformers and Renderer dispatch, with hard result assertions. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-traits-enums-generics-3`.** Part of the finite polymorphism fixture: actual trait defaults, three Ord conformers and Renderer dispatch, with hard result assertions. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 enum Severity (Ord):
@@ -191,7 +191,7 @@ Type parameters are written `[T, U]` on `def`/`struct`/`enum`/`impl`. A paramete
 may name the traits it must satisfy — a **bound** — and multiple bounds join with
 `+` (`[T: Eq + Ord]`):
 
-**Named real-context fragment — `language-traits-enums-generics-3`.** Part of the finite polymorphism fixture: actual trait defaults, three Ord conformers and Renderer dispatch, with hard result assertions. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-traits-enums-generics-3`.** Part of the finite polymorphism fixture: actual trait defaults, three Ord conformers and Renderer dispatch, with hard result assertions. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 struct Box[T]:
@@ -209,7 +209,7 @@ pub def maximum[T: Ord](xs: list[T]) -> T !{}:
 One `maximum` works uniformly across a user struct, a retrofitted struct, and an
 enum:
 
-**Named real-context fragment — `language-traits-enums-generics-3`.** Part of the finite polymorphism fixture: actual trait defaults, three Ord conformers and Renderer dispatch, with hard result assertions. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-traits-enums-generics-3`.** Part of the finite polymorphism fixture: actual trait defaults, three Ord conformers and Renderer dispatch, with hard result assertions. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 latest  = maximum([Version(major=1, minor=4), Version(major=2, minor=0)])
@@ -233,7 +233,7 @@ runtime type. This is how you get a heterogeneous collection behind one interfac
 — the thing class hierarchies use inheritance for — and third parties can add new
 conformers without touching a central `enum`:
 
-**Named real-context fragment — `language-traits-enums-generics-3`.** Part of the finite polymorphism fixture: actual trait defaults, three Ord conformers and Renderer dispatch, with hard result assertions. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-traits-enums-generics-3`.** Part of the finite polymorphism fixture: actual trait defaults, three Ord conformers and Renderer dispatch, with hard result assertions. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 pub trait Renderer:
@@ -271,7 +271,7 @@ through supertraits). Because `is` is a type test rather than an identity test,
 `is` is repurposed as the type/conformance test — the narrowing escape hatch when
 open-world code needs to recover a concrete type:
 
-**Named real-context fragment — `language-traits-enums-generics-3`.** Part of the finite polymorphism fixture: actual trait defaults, three Ord conformers and Renderer dispatch, with hard result assertions. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-traits-enums-generics-3`.** Part of the finite polymorphism fixture: actual trait defaults, three Ord conformers and Renderer dispatch, with hard result assertions. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 pub def count_rules(items: list[Renderer]) -> int !{}:

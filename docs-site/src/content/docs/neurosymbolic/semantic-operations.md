@@ -86,7 +86,7 @@ effect-typed.
 The `semantic` namespace holds the primitive verbs. Each takes a subject plus a
 natural-language instruction:
 
-**Named real-context fragment — not standalone.** Compose with the complete [`neurosymbolic-semantic-verbs`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs. Its model operations explicitly use deterministic fixture mode; this is not real model inference.
+**Named real-context fragment — not standalone.** Compose with the complete [`neurosymbolic-semantic-verbs`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs. Its model operations explicitly use deterministic fixture mode; this is not real model inference.
 
 ```sema
     kept   = semantic.filter(names, "names that sound Chinese")
@@ -133,7 +133,7 @@ replace a lot of hand-rolled code:
 From the verified corpus, this is `dedup`/`cluster` behaving deterministically under
 the opt-in deterministic engine (a real embedder plugs into the same `~=` path):
 
-**Complete executable project — [`neurosymbolic-semantic-operations-3`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+**Complete executable project — [`neurosymbolic-semantic-operations-3`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
 
 ```sema
 def main() -> None !{model.embed, observe.record}:
@@ -148,7 +148,7 @@ def main() -> None !{model.embed, observe.record}:
 And in an end-to-end pipeline, `semantic.dedup` collapses candidate facts before
 they are written into a report:
 
-**Complete executable project — [`neurosymbolic-semantic-operations-4`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+**Complete executable project — [`neurosymbolic-semantic-operations-4`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
 
 ```sema
 def main() -> None !{model.embed, observe.record}:

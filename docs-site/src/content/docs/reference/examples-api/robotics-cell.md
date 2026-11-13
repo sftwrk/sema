@@ -9,9 +9,9 @@ sidebar:
 
 Classification: **example**. Required assurance: **gold**. These are requirements, not a claim of passing evidence.
 
-The [canonical release manifest](https://github.com/Xpitfire/sema/blob/main/scripts/examples-manifest.json) owns admitted source/data, profile environment, package bootstrap and behavioral validators. Portable consumer evidence does not certify real models, clinical decisions, hardware or qualified performance.
+The [canonical release manifest](https://github.com/sftwrk/sema/blob/main/scripts/examples-manifest.json) owns admitted source/data, profile environment, package bootstrap and behavioral validators. Portable consumer evidence does not certify real models, clinical decisions, hardware or qualified performance.
 
-Read the maintained [project README and prerequisites](https://github.com/Xpitfire/sema/blob/main/examples/robotics-cell/README.md) before running.
+Read the maintained [project README and prerequisites](https://github.com/sftwrk/sema/blob/main/examples/robotics-cell/README.md) before running.
 
 ## Profiles and prerequisites
 
@@ -20,7 +20,7 @@ Read the maintained [project README and prerequisites](https://github.com/Xpitfi
 
 ## Source preview
 
-Named real-context fragment: [`examples/robotics-cell/src/main.sema`](https://github.com/Xpitfire/sema/blob/main/examples/robotics-cell/src/main.sema), lines 1–80 of 172. This bounded preview is not a standalone runnable program. Run the admitted whole project; do not paste an excerpt as a demo.
+Named real-context fragment: [`examples/robotics-cell/src/main.sema`](https://github.com/sftwrk/sema/blob/main/examples/robotics-cell/src/main.sema), lines 1–80 of 172. This bounded preview is not a standalone runnable program. Run the admitted whole project; do not paste an excerpt as a demo.
 
 ```text
 from robotics_cell.domain import FaultEvent, FaultKind, JointVector, MotionPlan, Pose, RobotState, TelemetryFrame, WorkOrder, is_bin_id, plan_duration_budget, resolve_bin_pose
@@ -105,7 +105,7 @@ pub def read_work_orders(input_path: str) -> Result[list[WorkOrder], ContractVio
         ensure domain_of(raw) == "dict"
 ```
 
-The complete [source tree](https://github.com/Xpitfire/sema/tree/main/examples/robotics-cell) contains 10 admitted source files and 37 admitted data files. No source or data is silently treated as optional.
+The complete [source tree](https://github.com/sftwrk/sema/tree/main/examples/robotics-cell) contains 10 admitted source files and 37 admitted data files. No source or data is silently treated as optional.
 
 ## Reflected module inventory
 

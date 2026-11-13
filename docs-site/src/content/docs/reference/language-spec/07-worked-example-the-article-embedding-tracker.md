@@ -137,7 +137,7 @@ and persistence. `is_duplicate` admits `model.embed`, not generation. The policy
 code execution; the healing gate is explicitly closed rather than a fabricated passing
 safety oracle. A deterministic mock run does not establish summary truth, calibrated α,
 monitor false-alarm rates, or accepted-patch safety. Those require the real model, evaluation
-sets and retained runtime evidence described in [the guarantee map](https://github.com/Xpitfire/sema/blob/main/docs/research/05-pl-theory-guarantees.md).
+sets and retained runtime evidence described in [the guarantee map](https://github.com/sftwrk/sema/blob/main/docs/research/05-pl-theory-guarantees.md).
 The older all-in-one tracker mixed deployment placeholders and design-level statistical
 guarantees; it is not the execution contract for this project.
 

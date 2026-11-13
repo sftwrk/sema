@@ -28,7 +28,7 @@ typed SQL templates), because they interlock with matching.
 Enum variant payloads destructure positionally or by name. Enum `match` is
 **exhaustiveness-checked** — if you miss a variant, `sema check` tells you:
 
-**Complete executable program — `language-pattern-matching-1`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Complete executable program — `language-pattern-matching-1`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 enum Escalation:
@@ -71,7 +71,7 @@ Struct patterns bind fields by name; a **field subset is legal**, and positional
 struct patterns are **forbidden** (fields are named, not ordered). Tuple patterns
 destructure positionally:
 
-**Complete executable program — `language-pattern-matching-3`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Complete executable program — `language-pattern-matching-3`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 struct Money:
@@ -137,7 +137,7 @@ match result:
 - A **refutable** pattern may fail to match — it belongs in a `match`. A refutable
   pattern in assignment position is a **compile error** directing you to `match`.
 
-**Named real-context fragment — `language-pattern-matching-6`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-pattern-matching-6`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 a, b = pair                                       # ok: irrefutable
@@ -171,7 +171,7 @@ Prefixes bind only when lowercase and immediately adjacent to the quote:
 - f-string holes take a format spec after `:` — `{total:>8.2f}` right-aligns to
   width 8 with two decimals.
 
-**Named real-context fragment — `language-pattern-matching-7`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-pattern-matching-7`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 total   = 1234.5
@@ -193,7 +193,7 @@ Interpolated string literals are **typed templates**, not string concatenation.
 of all interpolated values and the literal text — so tainted data stays tainted
 through interpolation:
 
-**Named real-context fragment — `language-pattern-matching-8`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-pattern-matching-8`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 summary = f"latest={latest.major}.{latest.minor} top={top.name}"
@@ -206,7 +206,7 @@ bullet  = f"- {self.item}"
 constructed candidate. This is the one-line validator hook for composed strings and
 templates:
 
-**Named real-context fragment — `language-pattern-matching-9`.** Explicit deterministic test engine in the fixture manifest; not evidence of model quality. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-pattern-matching-9`.** Explicit deterministic test engine in the fixture manifest; not evidence of model quality. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 notice = validate f"Case {case_id}: {summary}":
@@ -223,7 +223,7 @@ locals in `match` cases, and a capture may declare a **deterministic parser** wi
 boundary parse, so a **failed parse makes the case not match** (it is a non-match,
 never an exception):
 
-**Complete executable program — `language-pattern-matching-10`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Complete executable program — `language-pattern-matching-10`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 struct Money:
@@ -265,7 +265,7 @@ impossible. Identifier and fragment interpolation are separate, explicit
 capabilities (`sql.ident(trusted_name)`, `sql.fragment(validated_fragment)`), and a
 raw string cannot be executed as SQL:
 
-**Named real-context fragment — `language-pattern-matching-11`.** Finite SQL construction only; no database is opened. Model judging uses explicit deterministic test mode, not evidence of tenant-isolation accuracy. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-pattern-matching-11`.** Finite SQL construction only; no database is opened. Model judging uses explicit deterministic test mode, not evidence of tenant-isolation accuracy. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 query = validate sql"""

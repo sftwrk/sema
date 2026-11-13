@@ -53,7 +53,7 @@ const NATIVE_API = new Map([
 ]);
 
 const CLI = verifiedCompiler(SEMA);
-const REPOSITORY = 'https://github.com/Xpitfire/sema/blob/main';
+const REPOSITORY = 'https://github.com/sftwrk/sema/blob/main';
 const SKILL_SOURCE = path.join(SEMA, 'docs/skills/sema-language/SKILL.md');
 const PYTHON = process.env.SEMA_EXAMPLES_PYTHON;
 if (!PYTHON || !path.isAbsolute(PYTHON)) throw new Error('Set SEMA_EXAMPLES_PYTHON to the pinned managed Python 3.12.12 executable.');
@@ -428,7 +428,7 @@ function genExamples() {
     parts.push('\n## Source preview\n');
     parts.push(`Named real-context fragment: [\`${row.project}/${row.entry}\`](${REPOSITORY}/${row.project}/${row.entry}), lines 1–${Math.min(source.length, 80)} of ${source.length}. This bounded preview is not a standalone runnable program. Run the admitted whole project; do not paste an excerpt as a demo.\n`);
     parts.push('```text\n' + source.slice(0, 80).join('\n') + '\n```\n');
-    parts.push(`The complete [source tree](https://github.com/Xpitfire/sema/tree/main/${row.project}) contains ${row.source.length} admitted source files and ${row.data.length} admitted data files. No source or data is silently treated as optional.\n`);
+    parts.push(`The complete [source tree](https://github.com/sftwrk/sema/tree/main/${row.project}) contains ${row.source.length} admitted source files and ${row.data.length} admitted data files. No source or data is silently treated as optional.\n`);
     parts.push('## Reflected module inventory\n');
     parts.push('Generation reflects every admitted project with the current compiler and fails if reflection fails. The gallery is deliberately bounded; read complete declarations in the linked source, and native signatures in the shared [native API](/reference/native-api/native-builtins/).\n');
     parts.push(modules.map(module => `- \`${module}\``).join('\n'));
@@ -442,7 +442,7 @@ function genExamples() {
     inventory.push(`| [${row.id}](/reference/examples-api/${row.id}/) | ${row.kind} | ${row.grade ?? 'n/a'} | ${profile.id} | ${profile.lane} |`);
   }
   inventory.push('\n## Canonical SDK packages\n');
-  for (const pkg of manifest.packages) inventory.push(`- \`${pkg.namespace}\` ${pkg.version}: [\`${pkg.project}\`](https://github.com/Xpitfire/sema/tree/main/${pkg.project}); install with the real \`sema add\` command in each fresh consumer root. Installer does not supply a version/hash lock; the gate compares installed bytes.`);
+  for (const pkg of manifest.packages) inventory.push(`- \`${pkg.namespace}\` ${pkg.version}: [\`${pkg.project}\`](https://github.com/sftwrk/sema/tree/main/${pkg.project}); install with the real \`sema add\` command in each fresh consumer root. Installer does not supply a version/hash lock; the gate compares installed bytes.`);
   inventory.push('\n## External and lifecycle lanes\n');
   for (const lane of manifest.external_lanes) inventory.push(`- **${lane.id}**: ${lane.prerequisites.join('; ')}. Missing/unexercised prerequisites remain BLOCKED/INCOMPLETE, not PASS.`);
   write('reference/examples-api/inventory.md', inventory.join('\n') + '\n');

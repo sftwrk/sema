@@ -9,9 +9,9 @@ sidebar:
 
 Classification: **example**. Required assurance: **gold**. These are requirements, not a claim of passing evidence.
 
-The [canonical release manifest](https://github.com/Xpitfire/sema/blob/main/scripts/examples-manifest.json) owns admitted source/data, profile environment, package bootstrap and behavioral validators. Portable consumer evidence does not certify real models, clinical decisions, hardware or qualified performance.
+The [canonical release manifest](https://github.com/sftwrk/sema/blob/main/scripts/examples-manifest.json) owns admitted source/data, profile environment, package bootstrap and behavioral validators. Portable consumer evidence does not certify real models, clinical decisions, hardware or qualified performance.
 
-Read the maintained [project README and prerequisites](https://github.com/Xpitfire/sema/blob/main/examples/semantic-library/README.md) before running.
+Read the maintained [project README and prerequisites](https://github.com/sftwrk/sema/blob/main/examples/semantic-library/README.md) before running.
 
 ## Profiles and prerequisites
 
@@ -20,7 +20,7 @@ Read the maintained [project README and prerequisites](https://github.com/Xpitfi
 
 ## Source preview
 
-Named real-context fragment: [`examples/semantic-library/src/main.sema`](https://github.com/Xpitfire/sema/blob/main/examples/semantic-library/src/main.sema), lines 1–80 of 108. This bounded preview is not a standalone runnable program. Run the admitted whole project; do not paste an excerpt as a demo.
+Named real-context fragment: [`examples/semantic-library/src/main.sema`](https://github.com/sftwrk/sema/blob/main/examples/semantic-library/src/main.sema), lines 1–80 of 108. This bounded preview is not a standalone runnable program. Run the admitted whole project; do not paste an excerpt as a demo.
 
 ```text
 from semantic_library.domain import Audience, Book, Chapter, Citation, Claim, ClaimStatus, Paper
@@ -105,7 +105,7 @@ def parse_chapters(raw: list[dict[str, any]]) -> list[Chapter] !{}:
     for item in raw:
 ```
 
-The complete [source tree](https://github.com/Xpitfire/sema/tree/main/examples/semantic-library) contains 7 admitted source files and 14 admitted data files. No source or data is silently treated as optional.
+The complete [source tree](https://github.com/sftwrk/sema/tree/main/examples/semantic-library) contains 7 admitted source files and 14 admitted data files. No source or data is silently treated as optional.
 
 ## Reflected module inventory
 

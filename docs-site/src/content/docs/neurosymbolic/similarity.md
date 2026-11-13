@@ -159,7 +159,7 @@ A calibrated `semantics(...)` used as a guard follows the *same* coercion rule a
 `~=`: legal only under a calibrated judge, typing the region `statistical(α)`. Here
 it is used exactly that way in verified corpus code:
 
-**Named real-context fragment — not standalone.** Exact excerpt from [`examples/trial-safety/src/intake.sema`](https://github.com/Xpitfire/sema/blob/main/examples/trial-safety/src/intake.sema#L32-L38); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/trial-safety/src/intake.sema`](https://github.com/sftwrk/sema/blob/main/examples/trial-safety/src/intake.sema#L32-L38); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
 
 ```sema
 def possible_duplicate(a: AdverseEvent, b: AdverseEvent) !{model.invoke, model.embed}:

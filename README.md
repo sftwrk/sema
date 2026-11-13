@@ -85,4 +85,4 @@ Corpus produced 2026-07-07 by a governed multi-agent research workflow (33 agent
 
 ## Relationship to Cortex
 
-This repo is a submodule of [Cortex](https://github.com/Xpitfire/cortex). Cortex's governance layer (policies, hooks, verification gates, governed package/deploy flows) is prior art that Sema natively embeds — see [`docs/GOVERNANCE.md`](docs/GOVERNANCE.md).
+This repo is a submodule of [Cortex](https://github.com/sftwrk/cortex). Cortex's governance layer (policies, hooks, verification gates, governed package/deploy flows) is prior art that Sema natively embeds — see [`docs/GOVERNANCE.md`](docs/GOVERNANCE.md).

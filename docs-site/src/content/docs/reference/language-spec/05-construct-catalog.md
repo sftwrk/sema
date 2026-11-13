@@ -30,7 +30,7 @@ in library implementations, made static. `~=` adds `model.embed` to the effect r
 Syntactic-first dispatch is preserved: `==` never touches a model.
 
 **Dynamic semantics.** Evaluation funnel: content-hash intern lookup → binary-prefix Hamming →
-int8 rescore → full-precision score ([11](https://github.com/Xpitfire/sema/blob/main/docs/research/11-semantic-memory.md)); any tier may
+int8 rescore → full-precision score ([11](https://github.com/sftwrk/sema/blob/main/docs/research/11-semantic-memory.md)); any tier may
 answer within the judge's stated tolerance. Scores are recorded to the event log.
 
 **Failure modes.** Uncalibrated branch → compile warning + `best_effort` region typing;
@@ -65,8 +65,8 @@ except SemanticsViolation as v:
 ```
 
 **Static semantics.** The predicate's type carries `(judge hash, calibration-set id, α)`
-([05 §6.2](https://github.com/Xpitfire/sema/blob/main/docs/research/05-pl-theory-guarantees.md)). `semantics` is a soft keyword (plausible
-identifier in NLP code — [12 §2.3](https://github.com/Xpitfire/sema/blob/main/docs/research/12-syntax-dx.md)). Adds `model.invoke` (and
+([05 §6.2](https://github.com/sftwrk/sema/blob/main/docs/research/05-pl-theory-guarantees.md)). `semantics` is a soft keyword (plausible
+identifier in NLP code — [12 §2.3](https://github.com/sftwrk/sema/blob/main/docs/research/12-syntax-dx.md)). Adds `model.invoke` (and
 `model.embed` where the verification protocol embeds) to the effect row. The
 `expect ...: / except E as v:` block is surface syntax over a **sum-typed result** —
 the guarded expression types `T | SemanticsViolation` and the `except` arm is the handling
@@ -75,16 +75,16 @@ arbitrary typed failures is §5.20. Over *deterministic* code, a `semantics("con
 declaration compiles ACH-style into
 targeted mutants + killing tests — a permanent deterministic artifact, not a runtime judge
 call ([Meta ACH, FSE 2025](https://arxiv.org/html/2501.12862v1);
-[09 §2.5](https://github.com/Xpitfire/sema/blob/main/docs/research/09-verification-testing.md)).
+[09 §2.5](https://github.com/sftwrk/sema/blob/main/docs/research/09-verification-testing.md)).
 
 **Dynamic semantics.** Evaluation is a *protocol*, never one raw judge call (judges are
 reliable-but-not-valid; verdicts flip on order swap —
 [arXiv:2606.19544](https://arxiv.org/html/2606.19544)): calibrated small on-device verifier
 (MiniCheck-class, [arXiv:2404.10774](https://arxiv.org/abs/2404.10774)) → uncertainty-probe
 gate → k-vote self-consistency → ensemble, escalation chosen by policy and uncertainty
-([09 §5](https://github.com/Xpitfire/sema/blob/main/docs/research/09-verification-testing.md)). Verdict = `Sim` + threshold decision;
+([09 §5](https://github.com/sftwrk/sema/blob/main/docs/research/09-verification-testing.md)). Verdict = `Sim` + threshold decision;
 violation raises typed, catchable `SemanticsViolation` carrying full evidence — diagnostics
-are structured JSON with score/model/version fields ([12 §3.3](https://github.com/Xpitfire/sema/blob/main/docs/research/12-syntax-dx.md)).
+are structured JSON with score/model/version fields ([12 §3.3](https://github.com/sftwrk/sema/blob/main/docs/research/12-syntax-dx.md)).
 
 **Failure modes.** Cold (uncalibrated) predicate → compiles, types `best_effort`, cannot guard
 checked regions; off-distribution inputs → guarded by the mandatory monitor coupling (§3.7);
@@ -92,12 +92,12 @@ judge disagreement with intent → a measured number on the calibration set. Ret
 evaluation evidence explicitly; there is no `sema doctor` command.
 
 *Rejected alternative:* verb-form `holds("...")` for expression position
-([12 §2.3](https://github.com/Xpitfire/sema/blob/main/docs/research/12-syntax-dx.md)) — rejected to keep one name for one mechanism across
+([12 §2.3](https://github.com/sftwrk/sema/blob/main/docs/research/12-syntax-dx.md)) — rejected to keep one name for one mechanism across
 expression, block, and contract positions; the established term is load-bearing.
 
 ## 5.3 User-defined operators — semantic algebra
 
-The most productive surface in prior neuro-symbolic work, hosted in Python ([04 §5](https://github.com/Xpitfire/sema/blob/main/docs/research/04-ai-native-languages.md)), was operator
+The most productive surface in prior neuro-symbolic work, hosted in Python ([04 §5](https://github.com/sftwrk/sema/blob/main/docs/research/04-ai-native-languages.md)), was operator
 overloading over symbolic values: `+` for semantic composition, `-` for removal, `&`/`|` for
 logical composition, while the host language's ordinary types kept their ordinary behavior.
 Sema keeps that idea but makes it typed, effect-checked, policy-confined, and contract-gated.
@@ -136,7 +136,7 @@ would otherwise parse and never dispatch.
 ## 5.4 Contracts — `require` / `ensure` / `check` / `invariant`
 
 **Syntax.** Contract clauses are part of the **public signature** (they are the cache key of
-the incremental-verification economy — [09 §7.3](https://github.com/Xpitfire/sema/blob/main/docs/research/09-verification-testing.md)):
+the incremental-verification economy — [09 §7.3](https://github.com/sftwrk/sema/blob/main/docs/research/09-verification-testing.md)):
 
 **Non-runnable signature/sketch.** Contract and invariant signatures only: the ellipsis is intentionally omitted implementation, not a Sema expression. A real normalize implementation must return a value.
 
@@ -159,7 +159,7 @@ discharged statically where possible (refinement types, [Freeman & Pfenning
 2014](https://dl.acm.org/doi/10.1145/2628136.2628161)); the residue becomes runtime checks with
 blame. `check` clauses are graded: their `Sim` results travel with the value and never block —
 the BAML `@check`/`@assert` split, verified in source ([04
-§2.2](https://github.com/Xpitfire/sema/blob/main/docs/research/04-ai-native-languages.md)). Semantic traits (`check semantics(...)`) put NL
+§2.2](https://github.com/sftwrk/sema/blob/main/docs/research/04-ai-native-languages.md)). Semantic traits (`check semantics(...)`) put NL
 properties in contracts; on deterministic code they compile to mutant/test artifacts (§5.2).
 
 Contract clauses may also appear at **statement position** inside a body: a mid-body
@@ -209,10 +209,10 @@ Findler–Felleisen monitored contract boundary with party labels; blame provabl
 violator ([ICFP 2002](https://www2.ccs.neu.edu/racket/pubs/icfp2002-ff.pdf); [Dimoulas POPL
 2011](https://www2.ccs.neu.edu/racket/pubs/popl11-dfff.pdf)). Blame routes the error message,
 the self-healing target, and cache invalidation ([09
-§4.2](https://github.com/Xpitfire/sema/blob/main/docs/research/09-verification-testing.md)). A failed `ensure` produces a typed
+§4.2](https://github.com/sftwrk/sema/blob/main/docs/research/09-verification-testing.md)). A failed `ensure` produces a typed
 `ContractViolation` value; the raw result **cannot** flow onward (Principle 2, inverting the
 advisory-contract default in which the wrapped call runs anyway, [04
-§5](https://github.com/Xpitfire/sema/blob/main/docs/research/04-ai-native-languages.md); the enforced original is [Meyer
+§5](https://github.com/sftwrk/sema/blob/main/docs/research/04-ai-native-languages.md); the enforced original is [Meyer
 1992](https://doi.org/10.1109/2.161279), blame per [Findler & Felleisen
 2002](https://doi.org/10.1145/583852.581484)).
 
@@ -232,7 +232,7 @@ user code (AWS Dafny brittleness evidence,
 **Syntax.** Adopted nearly wholesale from MTP's published, user-studied design (`by`-operator +
 `sem` declarations bound by a compiler pass; 3.2× task speed, 45% fewer LOC —
 [arXiv:2405.08965](https://arxiv.org/abs/2405.08965);
-[04 §6.1](https://github.com/Xpitfire/sema/blob/main/docs/research/04-ai-native-languages.md)), with contracts and confinement added:
+[04 §6.1](https://github.com/sftwrk/sema/blob/main/docs/research/04-ai-native-languages.md)), with contracts and confinement added:
 
 **Complete executable project — `language-summarize`.** Save the Sema block as `src/main.sema` in a project with `sema.toml`; use the manifest/context described below. Its assertions are acceptance criteria, not a claim of a run in this document.
 
@@ -304,15 +304,15 @@ simulate def classify_row(raw: str) -> BankLine by statement_reader:
 contracts, `use template`/`use context`) — the implementation is the model. The compiler extracts a **meaning IR**
 (names, types, `sem` descriptors, examples, template/context references) as a *public, cached,
 diffable artifact* — MTP's MT-IR upgraded to a deterministic build product
-([04 §6.1](https://github.com/Xpitfire/sema/blob/main/docs/research/04-ai-native-languages.md)). Return type must be constructible by
+([04 §6.1](https://github.com/sftwrk/sema/blob/main/docs/research/04-ai-native-languages.md)). Return type must be constructible by
 constrained decoding or schema-aligned parsing. Effect row gains `model.invoke`; result is labeled
 `untrusted` (§3.5) and carries an **uncertainty field** (hidden-state semantic-entropy probe,
 near-zero cost since Sema owns the inference runtime —
 [arXiv:2406.15927](https://arxiv.org/abs/2406.15927);
-[09 §5.3](https://github.com/Xpitfire/sema/blob/main/docs/research/09-verification-testing.md)).
+[09 §5.3](https://github.com/sftwrk/sema/blob/main/docs/research/09-verification-testing.md)).
 
 **Dynamic semantics.** Two-layer output enforcement chosen by the compiler ([04
-§6.2](https://github.com/Xpitfire/sema/blob/main/docs/research/04-ai-native-languages.md); grammar-constrained decoding per [Geng et al.
+§6.2](https://github.com/sftwrk/sema/blob/main/docs/research/04-ai-native-languages.md); grammar-constrained decoding per [Geng et al.
 2023](https://doi.org/10.18653/v1/2023.emnlp-main.674)): hard constrained decoding when Sema's
 on-device engine serves the call (the default path — Apple `@Generable` is the OS-scale
 existence proof, [Foundation
@@ -350,11 +350,11 @@ budget. Durations are quantity literals (`2s`, `50ms`, §5.55). `heal` counts at
 **Failure modes.** Prompt injection → output is `untrusted` text; no sink accepts it (§3.5);
 descriptor drift vs behavior → caught by `monitor` on the output distribution; retry storms →
 budget-typed, visible in the scheduler; runtime assertion-retry without language support is a
-known dead end (DSPy deprecated `Assert` — [04 §2.3](https://github.com/Xpitfire/sema/blob/main/docs/research/04-ai-native-languages.md)),
+known dead end (DSPy deprecated `Assert` — [04 §2.3](https://github.com/sftwrk/sema/blob/main/docs/research/04-ai-native-languages.md)),
 which is why remedy is a first-class observable runtime transition here.
 
 *Naming risk, accepted:* "simulate" means physics to robotics users
-([12 §2.3](https://github.com/Xpitfire/sema/blob/main/docs/research/12-syntax-dx.md)); kept for continuity with hard early docs; final
+([12 §2.3](https://github.com/sftwrk/sema/blob/main/docs/research/12-syntax-dx.md)); kept for continuity with hard early docs; final
 call gated on user testing (Open question Q1).
 
 ## 5.6 Model bindings — models as first-class values
@@ -373,16 +373,16 @@ model sqlcheck = model("minicheck-770m", rev="sha256:9f3e...",
 **Static semantics.** A `model` declaration is a typed, pinned value:
 `{artifact hash, revision, quantization, runtime config, role, calibration}` — models as
 lockfile-pinned signed artifacts, never floating "latest"
-([02](https://github.com/Xpitfire/sema/blob/main/docs/research/02-aion-os.md) AION artifact discipline). `role` is part of the type:
+([02](https://github.com/sftwrk/sema/blob/main/docs/research/02-aion-os.md) AION artifact discipline). `role` is part of the type:
 `generator | embedder | verifier | judge | reranker`; a `verifier`-role model cannot be bound
 where construct semantics require a sound check (Principle 5). Models are values: passable,
 swappable per scope (`with models.writer = local_small:`), mockable — substitutability is
-what the oracle framing buys ([05 §1.2](https://github.com/Xpitfire/sema/blob/main/docs/research/05-pl-theory-guarantees.md)).
+what the oracle framing buys ([05 §1.2](https://github.com/sftwrk/sema/blob/main/docs/research/05-pl-theory-guarantees.md)).
 
 **Dynamic semantics.** The runtime resolves bindings against its residency manager (mmap-tiered
-weights, LoRA-adapter sharing, paged KV — [06](https://github.com/Xpitfire/sema/blob/main/docs/research/06-runtime-substrate.md)); a model
+weights, LoRA-adapter sharing, paged KV — [06](https://github.com/sftwrk/sema/blob/main/docs/research/06-runtime-substrate.md)); a model
 swap under an active calibration invalidates exactly the memos keyed on it
-([09 §7.3](https://github.com/Xpitfire/sema/blob/main/docs/research/09-verification-testing.md)).
+([09 §7.3](https://github.com/sftwrk/sema/blob/main/docs/research/09-verification-testing.md)).
 
 **Failure modes.** Unpinned revision → compile error; VRAM oversubscription → queued with typed
 budget errors, never a crash (BRIEF §4); calibration/model mismatch → the dependent predicates
@@ -394,7 +394,7 @@ degrade to `best_effort` with a diagnostic.
 evidence says verification must be the *default*: weak/absent suites systematically launder
 wrong LLM code as correct (EvalPlus: 80× stronger tests drop measured pass@1 up to ~23% —
 [arXiv:2305.01210](https://arxiv.org/abs/2305.01210)), and an opt-in flag recreates exactly
-the harness failure mode Sema exists to kill ([12 §2.3](https://github.com/Xpitfire/sema/blob/main/docs/research/12-syntax-dx.md)).
+the harness failure mode Sema exists to kill ([12 §2.3](https://github.com/sftwrk/sema/blob/main/docs/research/12-syntax-dx.md)).
 **Decision: every function is verified by default; the keyword is retired.** Depth is a dial:
 
 **Non-runnable signature/sketch.** Assurance-placement syntax. Ellipses stand for omitted bodies and are not runnable Sema.
@@ -410,7 +410,7 @@ def sketch(): ...
 ```
 
 **Static/compile-time semantics.** The engine is the layered architecture of
-[09 §7](https://github.com/Xpitfire/sema/blob/main/docs/research/09-verification-testing.md): L0 deterministic (types, policies, holes,
+[09 §7](https://github.com/sftwrk/sema/blob/main/docs/research/09-verification-testing.md): L0 deterministic (types, policies, holes,
 degenerate-body lints) → L1 deterministic-adversarial (ghostwritten + LLM-proposed properties
 and generators, all execution-filtered; concolic contract falsification with `simulate` as
 contract-summarized uninterpreted functions; budgeted fuzzing; **sampled mutation-adequacy
@@ -429,16 +429,16 @@ score). Green is impossible on a weak suite by construction.
 **Incrementality.** `verify(fn_semhash, contract_env, verifier_version, budget)` is a
 red-green query memo with early cutoff; a body edit preserving the contract never invalidates
 callers' memos ([Salsa](https://salsa-rs.github.io/salsa/reference/algorithm.html);
-[09 §3](https://github.com/Xpitfire/sema/blob/main/docs/research/09-verification-testing.md)). This is what makes default-on affordable —
+[09 §3](https://github.com/sftwrk/sema/blob/main/docs/research/09-verification-testing.md)). This is what makes default-on affordable —
 and the sub-100ms incremental check budget is existential, not polish
-([12 §5.2](https://github.com/Xpitfire/sema/blob/main/docs/research/12-syntax-dx.md) uv evidence).
+([12 §5.2](https://github.com/sftwrk/sema/blob/main/docs/research/12-syntax-dx.md) uv evidence).
 
 **Completeness checking** (BRIEF §3.10) is folded in: typed holes (`todo` — [Omar et al.
 2017](https://doi.org/10.1145/3009837.3009900)) are first-class and tracked (GHC/Idris/Rust
 lineage); release builds reject reachable holes; degenerate bodies (constant-return,
 parameter-ignoring, catch-and-swallow) are decidable lints; semantic completeness = mutation
 adequacy — a stub can't kill spec-relevant mutants ([09
-§6](https://github.com/Xpitfire/sema/blob/main/docs/research/09-verification-testing.md)). Honesty is cheaper than faking, by construction.
+§6](https://github.com/sftwrk/sema/blob/main/docs/research/09-verification-testing.md)). Honesty is cheaper than faking, by construction.
 
 **Authored tests — the `test` declaration.** Retiring `testable` (the opt-in *gate*) does
 not remove the author's voice: `test` declares a named, deterministic verification entry
@@ -548,13 +548,13 @@ with policy(NoExecFromGen):
 system — code under `NoExecFromGen` cannot reach `code.exec` *by reachability*, including through
 closures (capture checking, §3.5) — and (b) a Cedar-shaped total, non-Turing-complete,
 analyzable decision layer for runtime grants (forbid-overrides-permit;
-[Cedar](https://www.cedarpolicy.com/) lineage via [08](https://github.com/Xpitfire/sema/blob/main/docs/research/08-policy-governance.md)).
+[Cedar](https://www.cedarpolicy.com/) lineage via [08](https://github.com/sftwrk/sema/blob/main/docs/research/08-policy-governance.md)).
 Composition is lattice meet: nested scopes only shrink authority. Policies **require embedded
 allow/deny examples validated at compile time plus a justification surfaced in every denial**
 — Codex execpolicy's load-tested-rules pattern
-([03](https://github.com/Xpitfire/sema/blob/main/docs/research/03-harness-archaeology.md)). Policies key on **typed effects, never command
+([03](https://github.com/sftwrk/sema/blob/main/docs/research/03-harness-archaeology.md)). Policies key on **typed effects, never command
 strings** — every surveyed string-matching gate is respellable
-([03](https://github.com/Xpitfire/sema/blob/main/docs/research/03-harness-archaeology.md)).
+([03](https://github.com/sftwrk/sema/blob/main/docs/research/03-harness-archaeology.md)).
 
 Compact policy groups are pure syntax sugar. `allow:` followed by effect-list rows expands to
 one `allow` rule per row; `forbid cap:` expands to `forbid cap ...` rules. Policy examples are
@@ -591,10 +591,10 @@ widening doors, and the danger floor.
 
 **Dynamic semantics.** Denials are typed values with the policy name, rule, and justification
 (prompt injection becomes "a denied request with an audit trail" —
-[02](https://github.com/Xpitfire/sema/blob/main/docs/research/02-aion-os.md)). `proc.spawn` propagates the policy envelope into children (closing
-the Deno `--allow-run` hole, [08](https://github.com/Xpitfire/sema/blob/main/docs/research/08-policy-governance.md)). Meta-rule: code running
+[02](https://github.com/sftwrk/sema/blob/main/docs/research/02-aion-os.md)). `proc.spawn` propagates the policy envelope into children (closing
+the Deno `--allow-run` hole, [08](https://github.com/sftwrk/sema/blob/main/docs/research/08-policy-governance.md)). Meta-rule: code running
 under a policy cannot modify that policy; policy change is a distinguished human-approved
-transaction ([03](https://github.com/Xpitfire/sema/blob/main/docs/research/03-harness-archaeology.md)).
+transaction ([03](https://github.com/sftwrk/sema/blob/main/docs/research/03-harness-archaeology.md)).
 
 **Failure modes.** Over-broad prelude → approval fatigue (CaMeL critique,
 [arXiv:2503.18813](https://arxiv.org/abs/2503.18813)) — mitigated by a standard policy prelude
@@ -632,7 +632,7 @@ conformal_martingale(alpha=&lt;float literal in (0, 0.5]&gt;)` (alpha defaults t
 reactions `on drifted:` / `on undecided:`. `baseline`, other tests, other `on` verdicts, and a
 struct-returning target without `capture` are `sema check` errors. The null is the stream's own
 history (no reference profile is loaded). Monitors are O(1) time/memory per observation
-(NASA Copilot hard-real-time precedent, [10](https://github.com/Xpitfire/sema/blob/main/docs/research/10-self-healing-drift.md)).
+(NASA Copilot hard-real-time precedent, [10](https://github.com/sftwrk/sema/blob/main/docs/research/10-self-healing-drift.md)).
 
 **Derived monitors for decision sites.** Monitor-or-decay (§3.7; THEORY §3.1 rule 1) obligates
 an active input-stream monitor for *every* `statistical(α)` obligation — which includes every
@@ -645,8 +645,8 @@ the same `(judge hash, calibration set)` pair feed one aggregated monitor, becau
 exchangeability assumption they guard is the same assumption — so the monitor population grows
 with distinct judge+calibration pairs, not with syntactic sites. Each derived monitor is the
 same O(1)-per-observation mergeable sketch as a declared one (t-digest/centroid profiles,
-[11](https://github.com/Xpitfire/sema/blob/main/docs/research/11-semantic-memory.md); Copilot hard-real-time discipline,
-[10](https://github.com/Xpitfire/sema/blob/main/docs/research/10-self-healing-drift.md)) and is charged to the enclosing module's SMG
+[11](https://github.com/sftwrk/sema/blob/main/docs/research/11-semantic-memory.md); Copilot hard-real-time discipline,
+[10](https://github.com/sftwrk/sema/blob/main/docs/research/10-self-healing-drift.md)) and is charged to the enclosing module's SMG
 sketch-memory budget in the runtime's accounting design (RUNTIME §5). Per-monitor memory/CPU
 reporting is a design target, not output of an implemented doctor command.
 An explicit `monitor` declaration on the same stream overrides and absorbs the derived one.
@@ -658,8 +658,8 @@ not a default.
 test martingale / e-process**: fixed-sample tests repeated on a stream eventually false-alarm;
 anytime-valid tests bound false-alarm probability ≤ α over an *unbounded* horizon
 ([Ramdas et al.](https://arxiv.org/abs/2210.01948);
-[05 §4.3](https://github.com/Xpitfire/sema/blob/main/docs/research/05-pl-theory-guarantees.md)). Verdicts are three-valued
-`{conforming, drifted, undecided}` (LTL3 honesty, [10](https://github.com/Xpitfire/sema/blob/main/docs/research/10-self-healing-drift.md)).
+[05 §4.3](https://github.com/sftwrk/sema/blob/main/docs/research/05-pl-theory-guarantees.md)). Verdicts are three-valued
+`{conforming, drifted, undecided}` (LTL3 honesty, [10](https://github.com/sftwrk/sema/blob/main/docs/research/10-self-healing-drift.md)).
 Default action is warn/degrade; `heal` is opt-in and reserved for `simulate` sites whose
 descriptors are the patchable surface.
 
@@ -686,10 +686,10 @@ must use an implemented explicit binding/container operation under its policy.
 **Failure modes.** Reference profile too small → `undecided` verdicts, surfaced amber at
 compile time; embedding-model drift (monitor-on-the-monitor) → judge identity pinning makes it
 a build event, not silent decay; no prior art exists in any surveyed language or harness
-([03](https://github.com/Xpitfire/sema/blob/main/docs/research/03-harness-archaeology.md), [04 §4](https://github.com/Xpitfire/sema/blob/main/docs/research/04-ai-native-languages.md)) —
+([03](https://github.com/sftwrk/sema/blob/main/docs/research/03-harness-archaeology.md), [04 §4](https://github.com/sftwrk/sema/blob/main/docs/research/04-ai-native-languages.md)) —
 this is simultaneously Sema's originality claim and its largest design risk.
 
-*Naming:* kept `monitor` **against** [12 §2.3](https://github.com/Xpitfire/sema/blob/main/docs/research/12-syntax-dx.md)'s rename advice —
+*Naming:* kept `monitor` **against** [12 §2.3](https://github.com/sftwrk/sema/blob/main/docs/research/12-syntax-dx.md)'s rename advice —
 see Decision record D8 for the reasoning; the collision is with textbook concurrency
 vocabulary, not with any construct Sema has (Sema has no Hoare monitors — [Hoare
 1974](https://doi.org/10.1145/355620.361161)). `monitor` is
@@ -703,8 +703,8 @@ three-valued verdicts; typed domain signals with per-delivery handlers are `even
 **Evidence-driven change to the brief.** BRIEF §3.7 uses one keyword for two operations with
 opposite risk profiles. Java's 30-year `native` precedent means "implemented outside the
 language"; extending it to LLM translation stretches it past recognition
-([12 §2.3](https://github.com/Xpitfire/sema/blob/main/docs/research/12-syntax-dx.md)); and the interop evidence says *bind ecosystems,
-translate only self-contained algorithmic code* ([07](https://github.com/Xpitfire/sema/blob/main/docs/research/07-interop.md)).
+([12 §2.3](https://github.com/sftwrk/sema/blob/main/docs/research/12-syntax-dx.md)); and the interop evidence says *bind ecosystems,
+translate only self-contained algorithmic code* ([07](https://github.com/sftwrk/sema/blob/main/docs/research/07-interop.md)).
 **Decision: split.**
 
 **Non-runnable foreign/signature sketch.** Foreign-interface shape. External vendor files and DocumentInput/TextFeatures declarations are application-owned. The begin python body is Python, not standalone Sema.
@@ -735,7 +735,7 @@ bridge python.isolated quick_glue:
 ```
 
 **Static semantics.** `native` binds via the C-ABI narrow waist (types generated from one
-internal IR, [07](https://github.com/Xpitfire/sema/blob/main/docs/research/07-interop.md)); foreign calls carry a declared effect row and
+internal IR, [07](https://github.com/sftwrk/sema/blob/main/docs/research/07-interop.md)); foreign calls carry a declared effect row and
 `untrusted` returns. `ported` invokes the toolchain's deterministic translation pipeline: LLM
 translation under **type-constrained decoding** (generated code well-typed by construction,
 halving compile errors — [PLDI 2025](https://arxiv.org/abs/2504.09246)), gated by differential
@@ -743,7 +743,7 @@ testing against the source, synthesized properties, and contracts; the result is
 content-addressed in the lockfile. Only an admitted translation may execute: a missing or
 unverified artifact fails with a typed `PortedError` and points to the deterministic port and
 differential-verification gate. It never changes execution regime by silently binding or
-fabricating a result ([07](https://github.com/Xpitfire/sema/blob/main/docs/research/07-interop.md)). A `ported def` body holds contracts
+fabricating a result ([07](https://github.com/sftwrk/sema/blob/main/docs/research/07-interop.md)). A `ported def` body holds contracts
 only; the differential gate belongs to that pipeline, not to a source clause — a
 `differential` line is a check/load error (D152).
 
@@ -777,7 +777,7 @@ mapping with `symbol "<foreign_name>"` (C ABI naming, Python dunder avoidance).
 **Dynamic semantics.** `ported` code, once admitted, is ordinary Sema — full verification,
 policies, and monitors apply. Re-translation occurs only on source-hash change; builds are
 reproducible from the cached trace (record/replay handlers,
-[05 §3.3](https://github.com/Xpitfire/sema/blob/main/docs/research/05-pl-theory-guarantees.md)).
+[05 §3.3](https://github.com/sftwrk/sema/blob/main/docs/research/05-pl-theory-guarantees.md)).
 Bridge calls emit foreign-call events with source hash, bridge mode, data crossing regime
 (handle/copy/Arrow/DLPack), policy decision, and foreign stack trace. `python.inline` and trusted
 JS-host modes are fast but only best-effort confined inside the process; `python.isolated`,
@@ -804,8 +804,8 @@ contracts, or return type.
 
 **Evidence-driven change to the brief.** BRIEF §3.8 sketches a program-wide opt-in mode.
 Erlang's lesson is that recovery policy is *structural* — supervision trees with blast-radius
-scoping and restart-intensity budgets, not a flag ([10](https://github.com/Xpitfire/sema/blob/main/docs/research/10-self-healing-drift.md);
-[12 §2.3](https://github.com/Xpitfire/sema/blob/main/docs/research/12-syntax-dx.md)). And intrinsic LLM self-repair without external grounded
+scoping and restart-intensity budgets, not a flag ([10](https://github.com/sftwrk/sema/blob/main/docs/research/10-self-healing-drift.md);
+[12 §2.3](https://github.com/sftwrk/sema/blob/main/docs/research/12-syntax-dx.md)). And intrinsic LLM self-repair without external grounded
 feedback often costs more than resampling and can degrade results
 ([Olausson ICLR'24](https://arxiv.org/abs/2306.09896);
 [Huang ICLR'24](https://arxiv.org/abs/2310.01798)). **Decision: healing is a supervision-scope
@@ -813,7 +813,7 @@ property with a fixed triage ladder and a deterministic acceptance gauntlet.**
 
 The same decision deliberately narrows the *other* half of BRIEF §3.8 — "repair, **extend**,
 and re-run … the language extends its own codebase — software that grows." Across the v0.x
-series (sequencing per [ROADMAP](https://github.com/Xpitfire/sema/blob/main/docs/ROADMAP.md): deterministic triage in Phase 1, synthesis
+series (sequencing per [ROADMAP](https://github.com/sftwrk/sema/blob/main/docs/ROADMAP.md): deterministic triage in Phase 1, synthesis
 behind the gauntlet in Phase 2), `heal`
 repairs the blamed region and nothing else: its `code.patch` capability is patch-scoped, and
 autonomous addition of new functionality is out of scope (Decision record D14). The rationale
@@ -821,7 +821,7 @@ is the same evidence base: intrinsic self-modification without external grounded
 degrades results ([Olausson ICLR'24](https://arxiv.org/abs/2306.09896);
 [Huang ICLR'24](https://arxiv.org/abs/2310.01798)), and a healer holding a general write
 capability would break the escalation-proof-dead-end property that makes healing safe under
-prompt injection ([08](https://github.com/Xpitfire/sema/blob/main/docs/research/08-policy-governance.md)). The brief's "growing software" is
+prompt injection ([08](https://github.com/sftwrk/sema/blob/main/docs/research/08-policy-governance.md)). The brief's "growing software" is
 served through two sanctioned, governed paths instead: **descriptor-space regeneration at
 `simulate` sites** — because the implementation *is* the model, revising descriptors, budgets,
 and protocols grows behavior without any code-write authority (the VISION §6.1 terrain-model
@@ -871,10 +871,10 @@ deterministic = true # Explicit mock/test mode, not factual model-quality eviden
 **Static semantics.** `heal` is only legal inside `supervise`; the healer runs under the
 site's policy envelope with a patch-scoped `code.patch` capability and **zero endorsement power**
 — a prompt-injection-driven heal is an escalation-proof dead end
-([08](https://github.com/Xpitfire/sema/blob/main/docs/research/08-policy-governance.md)). Repair candidates are generated with
+([08](https://github.com/sftwrk/sema/blob/main/docs/research/08-policy-governance.md)). Repair candidates are generated with
 type-constrained decoding (§5.10) and enter the *same* gate as human commits: parse + type +
 contract + regenerated verification + replayed failing trace — atomic, or they never existed
-(SWE-agent lint-gate generalized, [03](https://github.com/Xpitfire/sema/blob/main/docs/research/03-harness-archaeology.md)). The pre-patch
+(SWE-agent lint-gate generalized, [03](https://github.com/sftwrk/sema/blob/main/docs/research/03-harness-archaeology.md)). The pre-patch
 obligation set is **frozen before synthesis begins**: the gauntlet's pass condition is always
 evaluated against the frozen oracle, and post-heal baseline recapture is never part of it
 (RUNTIME.md heal ledger). **Gates are ordinary user expressions.** Each `require`
@@ -892,17 +892,17 @@ is accepted — recorded observations, not an enforced deployment pipeline.
 
 **Dynamic semantics.** Triage ladder is language semantics: clean-state restart → governed
 synthesis (the heal gauntlet) → contract-declared fallback
-([10](https://github.com/Xpitfire/sema/blob/main/docs/research/10-self-healing-drift.md)). On exhaustion, the fallback expression is
+([10](https://github.com/sftwrk/sema/blob/main/docs/research/10-self-healing-drift.md)). On exhaustion, the fallback expression is
 evaluated once, journaled, and returned from the enclosing callable. A successful
 supervise body still falls through normally. Context assembly is a deterministic, LLM-free,
 budgeted query over the semantic knowledge graph (stack trace + AST + descriptors + blame
-labels + recent trace — [11](https://github.com/Xpitfire/sema/blob/main/docs/research/11-semantic-memory.md)); the healer holds real semantic
+labels + recent trace — [11](https://github.com/sftwrk/sema/blob/main/docs/research/11-semantic-memory.md)); the healer holds real semantic
 context, not copy-pasted strings — fixing the string-mediated, ephemeral
 retry-with-the-error-text pattern ([Chen et al. 2024](https://arxiv.org/abs/2304.05128)).
 Patches are versioned overlays in the code graph, never in-place file mutation; every step
 lands in the append-only healing ledger with PROV-grade provenance; outcomes are typed:
 `HEALED | MITIGATED | REJECTED | ROLLED_BACK | ESCALATED | ABORTED`
-([10](https://github.com/Xpitfire/sema/blob/main/docs/research/10-self-healing-drift.md)). Never silent (BRIEF §3.8).
+([10](https://github.com/sftwrk/sema/blob/main/docs/research/10-self-healing-drift.md)). Never silent (BRIEF §3.8).
 
 **Failure modes.** Budget exhaustion → `ESCALATED` to humans, mandatory; healer/workload
 compute contention → healer yields (resource governor); repair shifting the distribution its
@@ -1022,12 +1022,12 @@ protocol Review:                        # session type for a multi-turn generati
 **Static semantics.** All concurrency is structured (no orphan tasks); `scope`/`parallel` bodies
 compile to independent dataflow branches — parallel by default (BRIEF §4), and the compiler
 maps shared meaning-IR prefixes and forks onto KV-cache reuse and batching (SGLang co-design
-evidence, 5–6× — [04 §6.7](https://github.com/Xpitfire/sema/blob/main/docs/research/04-ai-native-languages.md)). Multi-turn `simulate`
+evidence, 5–6× — [04 §6.7](https://github.com/sftwrk/sema/blob/main/docs/research/04-ai-native-languages.md)). Multi-turn `simulate`
 conversations and tool interactions are typed against `protocol` declarations: **message
 content is stochastic, message structure is not** — fidelity, progress, and deadlock-freedom
 become compile-time facts (multiparty session types,
 [JACM 2016](https://dl.acm.org/doi/10.1145/2827695);
-[05 §3.4](https://github.com/Xpitfire/sema/blob/main/docs/research/05-pl-theory-guarantees.md)), subsuming MCP-style tool schemas as
+[05 §3.4](https://github.com/sftwrk/sema/blob/main/docs/research/05-pl-theory-guarantees.md)), subsuming MCP-style tool schemas as
 degenerate two-party sessions. A `simulate` site or `context` declaration binds to a
 session type with `use protocol <Name>`; a protocol state with no outgoing transition is
 terminal (`end` is the optional explicit terminal). The reference executor defers spawned
@@ -1930,7 +1930,7 @@ repair feeds *only the defects* back to the model:
 - **R0 — syntax.** Malformed wire text. When Sema's own engine serves the call this stage
   is impossible by construction (grammar-constrained decoding, §5.5); for unowned models,
   schema-aligned parsing repairs most damage locally (BAML lineage,
-  [04 §2.2](https://github.com/Xpitfire/sema/blob/main/docs/research/04-ai-native-languages.md)); the residue becomes a parser diagnostic
+  [04 §2.2](https://github.com/sftwrk/sema/blob/main/docs/research/04-ai-native-languages.md)); the residue becomes a parser diagnostic
   (position, expected tokens) in the repair context.
 - **R1 — shape.** Missing required fields, unknown fields, wrong collection arity. The
   repair context is a field-path diff; the model is asked to produce only what is missing.
@@ -2624,7 +2624,7 @@ attributes, annotations, and tagged JSON. Assumptions, symbolic integration,
 complex equation/interval domains, wider factorization, CSP/SMT
 certificates, and the release-scale differential corpora are not implemented.
 Production completeness is governed by
-[SCIENTIFIC-COMPUTING.md](https://github.com/Xpitfire/sema/blob/main/docs/SCIENTIFIC-COMPUTING.md), the release-blocking matrix
+[SCIENTIFIC-COMPUTING.md](https://github.com/sftwrk/sema/blob/main/docs/SCIENTIFIC-COMPUTING.md), the release-blocking matrix
 for number domains, functions/symbolics, shape/dtype/device dispatch, linalg/
 solvers/numerics/statistics, oracle/performance gates, and sound external formal
 adapters. The kernels below are partial implementation evidence, not that
@@ -2662,7 +2662,7 @@ equation from a paper should enter a Sema program shape-intact —
 quantifiers, big operators, gradients, `s.t.` constraints and all — with the
 efficient implementation (autodiff, numeric kernels, dense linear algebra in
 the Rust runtime) chosen under the hood. The operator inventory is normed by
-[FUNDAMENTAL_MATHEMATICAL_OPERATORS.md](https://github.com/Xpitfire/sema/blob/main/docs/FUNDAMENTAL_MATHEMATICAL_OPERATORS.md).
+[FUNDAMENTAL_MATHEMATICAL_OPERATORS.md](https://github.com/sftwrk/sema/blob/main/docs/FUNDAMENTAL_MATHEMATICAL_OPERATORS.md).
 
 **Syntax.**
 

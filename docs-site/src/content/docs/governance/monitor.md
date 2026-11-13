@@ -60,7 +60,7 @@ result abbreviates `result.<name>`**; if that name is *also* bound at the call
 `result.<name>`. A struct-returning target needs a `capture`. From the verified
 `robotics-cell` corpus:
 
-**Named real-context fragment — not standalone.** Exact excerpt from [`examples/robotics-cell/src/monitors.sema`](https://github.com/Xpitfire/sema/blob/main/examples/robotics-cell/src/monitors.sema#L24-L28); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/robotics-cell/src/monitors.sema`](https://github.com/sftwrk/sema/blob/main/examples/robotics-cell/src/monitors.sema#L24-L28); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
 
 ```sema
 monitor recovery_plan_drift on propose_recovery:
@@ -121,7 +121,7 @@ emit an [event](/governance/events/). The `robotics-cell` monitor raises an alar
 a drift verdict, while the deterministic hardware reaction to a faulted frame is the
 `CellFaultDetected` event that synchronous live execution emits:
 
-**Named real-context fragment — not standalone.** Exact excerpt from [`examples/robotics-cell/src/monitors.sema`](https://github.com/Xpitfire/sema/blob/main/examples/robotics-cell/src/monitors.sema#L5-L16); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/robotics-cell/src/monitors.sema`](https://github.com/sftwrk/sema/blob/main/examples/robotics-cell/src/monitors.sema#L5-L16); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
 
 ```sema
 monitor telemetry_fault_drift on detect_fault:

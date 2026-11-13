@@ -20,7 +20,7 @@ version = "0.1.0"
 edition = "2021"
 license = "LicenseRef-Proprietary"
 publish = false
-repository = "https://github.com/Xpitfire/sema"
+repository = "https://github.com/sftwrk/sema"
 
 [workspace.dependencies]
 sema-syntax = { path = "crates/sema-syntax" }

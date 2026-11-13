@@ -9,7 +9,7 @@ sidebar:
 Illustrative excerpt of the reference PEG, restricted to the constructs above (full grammar is
 a toolchain artifact; the tree-sitter grammar and the constrained-decoding GBNF are
 co-maintained with a CI drift check against it — single-sourcing is not a commitment,
-TOOLCHAIN.md D8 — [12 §8](https://github.com/Xpitfire/sema/blob/main/docs/research/12-syntax-dx.md)). Soft keywords marked `?`.
+TOOLCHAIN.md D8 — [12 §8](https://github.com/sftwrk/sema/blob/main/docs/research/12-syntax-dx.md)). Soft keywords marked `?`.
 
 **Non-runnable foreign/signature sketch.** EBNF grammar, a foreign meta-language specification rather than executable Sema.
 
@@ -502,7 +502,7 @@ format_spec     = { FORMAT_CHAR } ;
 The normative grammar is a PEG; the published machine-readable CFG/GBNF export
 **overapproximates** it, so grammar-constrained decoding raises the syntactic-validity rate
 of *generated* Sema but the reference parser's post-check remains the decider — masks alone
-are not the guarantee (THEORY.md T2; [05 §1.3](https://github.com/Xpitfire/sema/blob/main/docs/research/05-pl-theory-guarantees.md);
+are not the guarantee (THEORY.md T2; [05 §1.3](https://github.com/sftwrk/sema/blob/main/docs/research/05-pl-theory-guarantees.md);
 [grammar prompting, NeurIPS 2023](https://arxiv.org/abs/2305.19234)).
 
 ---

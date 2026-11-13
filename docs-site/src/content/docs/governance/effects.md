@@ -121,7 +121,7 @@ namespaces are closed: `!{fs.raed}` parses, but project checking rejects the
 unknown operation and suggests `fs.read`. This deliberately rejected fixture
 contains no filesystem call, so the diagnostic tests the row itself:
 
-**Intentional rejection — [`governance-effects-rejected-operation`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Project checking must reject this source with ``effect `fs.raed` in `broken()` names an unknown operation on the built-in namespace `fs` (canonical: read, write); did you mean `fs.read`?``.
+**Intentional rejection — [`governance-effects-rejected-operation`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Project checking must reject this source with ``effect `fs.raed` in `broken()` names an unknown operation on the built-in namespace `fs` (canonical: read, write); did you mean `fs.read`?``.
 
 ```sema
 def broken() -> str !{fs.raed}:

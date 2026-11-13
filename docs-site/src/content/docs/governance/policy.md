@@ -36,7 +36,7 @@ the whole vocabulary: a `deny` rule (write `forbid`), `where` predicates, policy
 `budget` rules, and unknown words are `sema check` errors and refuse to load —
 `deny:` exists only as the denied-example group inside `examples:`:
 
-**Complete executable project — [`governance-policy-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+**Complete executable project — [`governance-policy-1`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
 
 ```sema
 policy NoExecFromGen:
@@ -128,7 +128,7 @@ claims …` error. A policy that claims to forbid `code.exec` but whose `deny:`
 
 From the verified `finops-ledger` corpus (`policies.sema`):
 
-**Named real-context fragment — not standalone.** Exact excerpt from [`examples/finops-ledger/src/policies.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/policies.sema#L29-L42); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/finops-ledger/src/policies.sema`](https://github.com/sftwrk/sema/blob/main/examples/finops-ledger/src/policies.sema#L29-L42); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
 
 ```sema
 pub policy RegulatedExport:
@@ -167,7 +167,7 @@ The `crisis-logistics` corpus uses several stacked policies for one service —
 `ResponderMobile` for field devices — each forbidding `code.exec`/`proc.spawn` so no
 untrusted report body can ever gain execution authority:
 
-**Named real-context fragment — not standalone.** Exact excerpt from [`examples/crisis-logistics/src/policies.sema`](https://github.com/Xpitfire/sema/blob/main/examples/crisis-logistics/src/policies.sema#L29-L43); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/crisis-logistics/src/policies.sema`](https://github.com/sftwrk/sema/blob/main/examples/crisis-logistics/src/policies.sema#L29-L43); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
 
 ```sema
 pub policy PublicComms:

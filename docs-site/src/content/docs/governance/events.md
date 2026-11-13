@@ -52,7 +52,7 @@ briefing guard. A denied candidate emits a withheld/redacted briefing and privat
 verdict evidence; the declaration itself neither installs a persistence subscriber
 nor proves that a live publication/backend profile has been qualified:
 
-**Named real-context fragment — not standalone.** Exact excerpt from [`examples/crisis-logistics/src/dispatch.sema`](https://github.com/Xpitfire/sema/blob/main/examples/crisis-logistics/src/dispatch.sema#L147-L150); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/crisis-logistics/src/dispatch.sema`](https://github.com/sftwrk/sema/blob/main/examples/crisis-logistics/src/dispatch.sema#L147-L150); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
 
 ```sema
 event IncidentQuarantined:
@@ -92,7 +92,7 @@ The `robotics-cell` corpus brings the cell to a deterministic safe stop when a
 [monitor](/governance/monitor/) emits a fault event — the monitor detects drift, the
 event carries it, the subscriber reacts:
 
-**Named real-context fragment — not standalone.** Exact excerpt from [`examples/robotics-cell/src/monitors.sema`](https://github.com/Xpitfire/sema/blob/main/examples/robotics-cell/src/monitors.sema#L18-L22); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/robotics-cell/src/monitors.sema`](https://github.com/sftwrk/sema/blob/main/examples/robotics-cell/src/monitors.sema#L18-L22); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
 
 ```sema
 subscriber safe_stop on CellFaultDetected:

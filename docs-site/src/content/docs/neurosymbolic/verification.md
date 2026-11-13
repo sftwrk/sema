@@ -69,7 +69,7 @@ inputs from the parameter types (`int`/`float`/`bool`/`str`/`list[int]`), calls 
 function many times, and reports any violated `ensure` **with the concrete
 counterexample**. Self-referential algebraic properties work naturally:
 
-**Complete executable project — [`neurosymbolic-verification-2`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+**Complete executable project — [`neurosymbolic-verification-2`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
 
 ```sema
 def add(a: int, b: int) -> int !{}:

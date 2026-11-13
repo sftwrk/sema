@@ -22,7 +22,7 @@ class PublicationStateTests(unittest.TestCase):
     def test_unqualified_publication_never_reaches_github_api(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
-            args = SimpleNamespace(repository='Xpitfire/sema', source=directory, commit='f'*40, qualification_receipt=directory / 'absent.json')
+            args = SimpleNamespace(repository='sftwrk/sema', source=directory, commit='f'*40, qualification_receipt=directory / 'absent.json')
             with mock.patch.object(release, 'identity', return_value={'commit':args.commit}), mock.patch.object(release, 'api') as api:
                 with self.assertRaises(FileNotFoundError):
                     release.publication(args)
@@ -47,13 +47,13 @@ class PublicationStateTests(unittest.TestCase):
     def test_annotated_tag_peels_to_exact_commit(self):
         replies = [{'object':{'type':'tag','sha':'1' * 40}}, {'object':{'type':'commit','sha':'2' * 40}}]
         with mock.patch.object(release, 'api', side_effect=replies) as api:
-            self.assertEqual(release.tag_commit('gh','Xpitfire/sema','v0.1.0'), '2' * 40)
+            self.assertEqual(release.tag_commit('gh','sftwrk/sema','v0.1.0'), '2' * 40)
             self.assertEqual(api.call_count, 2)
 
     def test_missing_tag_and_tag_object_cycle_fail(self):
         for replies in ([None], [{'object':{'type':'tag','sha':'1' * 40}}, {'object':{'type':'tag','sha':'1' * 40}}]):
             with mock.patch.object(release, 'api', side_effect=replies), self.assertRaises(release.PublicationError):
-                release.tag_commit('gh','Xpitfire/sema','v0.1.0')
+                release.tag_commit('gh','sftwrk/sema','v0.1.0')
 
     def test_validation_requires_both_real_cryptographic_predicates_per_subject(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -61,7 +61,7 @@ class PublicationStateTests(unittest.TestCase):
             subject = directory / 'subject.tar.xz'
             subject.write_bytes(b'exact artifact bytes')
             (directory / 'sema-release-subjects.sha256').write_text(release.digest(subject) + ' *subject.tar.xz\n')
-            args = SimpleNamespace(source=directory, gh='selected-gh', repository='Xpitfire/sema', commit='f'*40, tag='v0.1.0')
+            args = SimpleNamespace(source=directory, gh='selected-gh', repository='sftwrk/sema', commit='f'*40, tag='v0.1.0')
             with mock.patch.object(release, 'run', return_value=b'') as run:
                 release.validate(args, directory)
             calls = [call.args[0] for call in run.call_args_list]
@@ -82,7 +82,7 @@ class PublicationStateTests(unittest.TestCase):
     def test_gh_auth_error_is_not_absent_release(self):
         result = SimpleNamespace(returncode=4, stdout=b'', stderr=b'authentication required')
         with mock.patch.object(release.subprocess, 'run', return_value=result), self.assertRaisesRegex(release.PublicationError, 'authentication'):
-            release.api('gh','repos/Xpitfire/sema/releases/tags/v0.1.0')
+            release.api('gh','repos/sftwrk/sema/releases/tags/v0.1.0')
 
 if __name__ == '__main__':
     unittest.main()

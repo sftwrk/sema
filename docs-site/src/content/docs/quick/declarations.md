@@ -90,7 +90,7 @@ form accepts a Python-style one-line body; `equation` is the one exception
 † `equation` is the only form that refuses a one-line body — the indented block
 *is* the construct:
 
-**Named real-context fragment — `quick-declarations-1`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `quick-declarations-1`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 equation kinetic(m: any, v: any) -> any:
@@ -112,7 +112,7 @@ equation kinetic(m: any, v: any) -> any:
 
 ### Contracts — four words, four different promises
 
-**Named real-context fragment — `quick-declarations-2`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `quick-declarations-2`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 def clipped(scores: list[f64], cap: f64) -> list[f64] !{}:
@@ -150,7 +150,7 @@ re-verifies it, both fail-closed: an unprovable claim is a loud **error**,
 never a silent acceptance. A verified claim is statically discharged — `total`
 is not a runtime value.
 
-**Complete executable program — `quick-declarations-3`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Complete executable program — `quick-declarations-3`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 def mean_floor(xs: list[int]) -> int !{}:
@@ -165,7 +165,7 @@ def main() -> int !{}:
 
 ### Generative clauses — inside `simulate def` / `agent`
 
-**Named real-context fragment — `quick-declarations-4`.** Explicit deterministic test engine in the fixture manifest; not evidence of model quality. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `quick-declarations-4`.** Explicit deterministic test engine in the fixture manifest; not evidence of model quality. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 model writer = model("local:writer")
@@ -192,7 +192,7 @@ plain `def` or nested in a block they are `sema check` errors. `repair`,
 
 ### Robustness
 
-**Named real-context fragment — `quick-declarations-5`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `quick-declarations-5`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 def robust(x: int) -> int !{code.patch}:
@@ -228,7 +228,7 @@ def parsed(raw: str) -> int !{}:
 
 ### Flow
 
-**Named real-context fragment — `quick-declarations-6`.** Explicit deterministic test engine in the fixture manifest; not evidence of model quality. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `quick-declarations-6`.** Explicit deterministic test engine in the fixture manifest; not evidence of model quality. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 def refine(query: str) -> str !{}:
@@ -283,7 +283,7 @@ def metered() -> int !{model.invoke, model.embed}:
 
 ### `policy`
 
-**Named real-context fragment — `quick-declarations-7`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `quick-declarations-7`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 policy Scratch:
@@ -313,7 +313,7 @@ and `budget` rules are rejected.
 
 ### `monitor`
 
-**Named real-context fragment — `quick-declarations-8`.** Explicit deterministic test engine in the fixture manifest; not evidence of model quality. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `quick-declarations-8`.** Explicit deterministic test engine in the fixture manifest; not evidence of model quality. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 monitor tag_drift on tag:
@@ -336,7 +336,7 @@ There is no `baseline` clause: the martingale scores against the stream's own hi
 
 ### `bridge`
 
-**Named real-context fragment — `quick-declarations-9`.** The surrounding bridge is Sema; only begin python/end python is foreign Python. The named fixture calls that real bridge with ffi.call. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `quick-declarations-9`.** The surrounding bridge is Sema; only begin python/end python is foreign Python. The named fixture calls that real bridge with ffi.call. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 bridge python.isolated title_glue:
@@ -360,7 +360,7 @@ bridge python.isolated title_glue:
 
 ### `container`
 
-**Named real-context fragment — `quick-declarations-10`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `quick-declarations-10`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 container QuickApp:
@@ -379,7 +379,7 @@ clause.
 
 ### `template`
 
-**Named real-context fragment — `quick-declarations-11`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `quick-declarations-11`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 template quick_system(domain: str) -> Prompt[str]:

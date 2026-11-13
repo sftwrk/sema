@@ -19,7 +19,7 @@ scarce resources must be assigned to incidents under hard rules.
 A `solve:` block declares variables over finite domains and constraints, and the
 runtime searches for a satisfying assignment, binding it into the enclosing scope:
 
-**Complete executable project — [`guides-solve-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+**Complete executable project — [`guides-solve-1`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
 
 ```sema
 def main() -> None !{observe.record}:
@@ -54,7 +54,7 @@ legal constraint.
 Use `solve all:` to bind a `solutions` list of every satisfying assignment
 instead of just the first:
 
-**Complete executable project — [`guides-solve-2`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+**Complete executable project — [`guides-solve-2`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
 
 ```sema
 def main() -> None !{observe.record}:
@@ -85,7 +85,7 @@ The `crisis-logistics` example dispatches scarce resources — ambulances, rescu
 boats, generators — to incidents. Its `domain` models the pieces `solve` reasons
 over:
 
-**Named real-context fragment — not standalone.** Exact excerpt from [`examples/crisis-logistics/src/domain.sema`](https://github.com/Xpitfire/sema/blob/main/examples/crisis-logistics/src/domain.sema#L58-L66); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/crisis-logistics/src/domain.sema`](https://github.com/sftwrk/sema/blob/main/examples/crisis-logistics/src/domain.sema#L58-L66); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
 
 ```sema
 pub struct Resource:
@@ -104,7 +104,7 @@ choose exactly one slot per incident such that no slot is used twice. This
 three-incident example enforces distinctness; it does not model resource capacities. That is a finite-domain search — a perfect fit for
 `solve`:
 
-**Complete executable project — [`guides-solve-4`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+**Complete executable project — [`guides-solve-4`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
 
 ```sema
 def assign_slots(n_slots: int) -> None !{observe.record}:

@@ -48,7 +48,7 @@ the optional explicit terminal.
 The verified `robotics-cell` corpus declares two operational protocols this way — an
 operator recovery workflow and the cell supervisor lifecycle:
 
-**Named real-context fragment — not standalone.** Exact excerpt from [`examples/robotics-cell/src/protocols.sema`](https://github.com/Xpitfire/sema/blob/main/examples/robotics-cell/src/protocols.sema#L6-L18); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/robotics-cell/src/protocols.sema`](https://github.com/sftwrk/sema/blob/main/examples/robotics-cell/src/protocols.sema#L6-L18); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
 
 ```sema
 protocol OperatorRecovery:

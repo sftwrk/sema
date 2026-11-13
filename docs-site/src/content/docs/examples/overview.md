@@ -48,22 +48,22 @@ own providers and authorization; the model test engine does not fabricate them.
 
 | Project | Checked-in setup and external boundary |
 |---|---|
-| [finops-ledger](https://github.com/Xpitfire/sema/tree/main/examples/finops-ledger) | Explicit deterministic engine and `LedgerOps` policy; bounded local ledger workflow, not a qualified payment integration. |
-| [trial-safety](https://github.com/Xpitfire/sema/tree/main/examples/trial-safety) | Explicit deterministic engine, `TrialSafetyOps` and audit journal configuration; clinical/human workflows are not medical validation. Review the current source status before execution. |
-| [crisis-logistics](https://github.com/Xpitfire/sema/tree/main/examples/crisis-logistics) | Explicit deterministic engine and `CrisisService`; real agency/network integrations require providers. |
-| [robotics-cell](https://github.com/Xpitfire/sema/tree/main/examples/robotics-cell) | Explicit deterministic engine and `CellRuntime`; live hardware requires authorized device providers, not a test-engine switch. |
-| [agent-research](https://github.com/Xpitfire/sema/tree/main/examples/agent-research) | Explicit deterministic model fixture; real research requires configured model/tool providers. |
-| [agent-software](https://github.com/Xpitfire/sema/tree/main/examples/agent-software) | Explicit deterministic model fixture; review patch authority before a real tool-backed run. |
-| [agent-scientific](https://github.com/Xpitfire/sema/tree/main/examples/agent-scientific) | Explicit deterministic agent fixture; auditor output is not external theorem or experiment validation. |
-| [research-agent](https://github.com/Xpitfire/sema/tree/main/examples/research-agent) | Explicit deterministic engine and embedded stdlib; real model quality is not tested by this profile. |
-| [semantic-library](https://github.com/Xpitfire/sema/tree/main/examples/semantic-library) | Explicit deterministic engine and `LibrarySynthesis`; inspect the current project status and source contracts before execution. |
-| [hybrid-interop](https://github.com/Xpitfire/sema/tree/main/examples/hybrid-interop) | Actual Python interpreter, Node and C compiler; foreign sources run in real workers/shared libraries even with deterministic model calls. |
-| [graphrag](https://github.com/Xpitfire/sema/tree/main/examples/graphrag) | Explicit deterministic engine and local corpus; external host integration has separate bridge requirements. |
-| [sdk-demo](https://github.com/Xpitfire/sema/tree/main/examples/sdk-demo) | Explicit deterministic text/agent profile and its checked-in SDK module; real model execution requires the corresponding configured backend. |
-| [sdk-multimodal](https://github.com/Xpitfire/sema/tree/main/examples/sdk-multimodal) | Python and checked-in fixture assets for the default bridge profile; development-only real adapters require `scripts/build-sdk.sh`, its managed interpreter, `SEMA_SDK_MULTIMODAL_BACKEND=real` and model artifacts. |
-| [polymorphism](https://github.com/Xpitfire/sema/tree/main/examples/polymorphism) | Pure language example; no model opt-in. The manifest carries its larger assurance execution bound. |
-| [ai-console](https://github.com/Xpitfire/sema/tree/main/examples/ai-console) | Explicit deterministic AI fixture; model-backed production behavior needs configured providers/artifacts. |
-| [biological-computer](https://github.com/Xpitfire/sema/tree/main/examples/biological-computer) | Native physics plus calibration assets; atomic focus requires project `uv sync`, the managed Python/OpenMM environment and public structure downloads. A requested unavailable MD platform fails. |
+| [finops-ledger](https://github.com/sftwrk/sema/tree/main/examples/finops-ledger) | Explicit deterministic engine and `LedgerOps` policy; bounded local ledger workflow, not a qualified payment integration. |
+| [trial-safety](https://github.com/sftwrk/sema/tree/main/examples/trial-safety) | Explicit deterministic engine, `TrialSafetyOps` and audit journal configuration; clinical/human workflows are not medical validation. Review the current source status before execution. |
+| [crisis-logistics](https://github.com/sftwrk/sema/tree/main/examples/crisis-logistics) | Explicit deterministic engine and `CrisisService`; real agency/network integrations require providers. |
+| [robotics-cell](https://github.com/sftwrk/sema/tree/main/examples/robotics-cell) | Explicit deterministic engine and `CellRuntime`; live hardware requires authorized device providers, not a test-engine switch. |
+| [agent-research](https://github.com/sftwrk/sema/tree/main/examples/agent-research) | Explicit deterministic model fixture; real research requires configured model/tool providers. |
+| [agent-software](https://github.com/sftwrk/sema/tree/main/examples/agent-software) | Explicit deterministic model fixture; review patch authority before a real tool-backed run. |
+| [agent-scientific](https://github.com/sftwrk/sema/tree/main/examples/agent-scientific) | Explicit deterministic agent fixture; auditor output is not external theorem or experiment validation. |
+| [research-agent](https://github.com/sftwrk/sema/tree/main/examples/research-agent) | Explicit deterministic engine and embedded stdlib; real model quality is not tested by this profile. |
+| [semantic-library](https://github.com/sftwrk/sema/tree/main/examples/semantic-library) | Explicit deterministic engine and `LibrarySynthesis`; inspect the current project status and source contracts before execution. |
+| [hybrid-interop](https://github.com/sftwrk/sema/tree/main/examples/hybrid-interop) | Actual Python interpreter, Node and C compiler; foreign sources run in real workers/shared libraries even with deterministic model calls. |
+| [graphrag](https://github.com/sftwrk/sema/tree/main/examples/graphrag) | Explicit deterministic engine and local corpus; external host integration has separate bridge requirements. |
+| [sdk-demo](https://github.com/sftwrk/sema/tree/main/examples/sdk-demo) | Explicit deterministic text/agent profile and its checked-in SDK module; real model execution requires the corresponding configured backend. |
+| [sdk-multimodal](https://github.com/sftwrk/sema/tree/main/examples/sdk-multimodal) | Python and checked-in fixture assets for the default bridge profile; development-only real adapters require `scripts/build-sdk.sh`, its managed interpreter, `SEMA_SDK_MULTIMODAL_BACKEND=real` and model artifacts. |
+| [polymorphism](https://github.com/sftwrk/sema/tree/main/examples/polymorphism) | Pure language example; no model opt-in. The manifest carries its larger assurance execution bound. |
+| [ai-console](https://github.com/sftwrk/sema/tree/main/examples/ai-console) | Explicit deterministic AI fixture; model-backed production behavior needs configured providers/artifacts. |
+| [biological-computer](https://github.com/sftwrk/sema/tree/main/examples/biological-computer) | Native physics plus calibration assets; atomic focus requires project `uv sync`, the managed Python/OpenMM environment and public structure downloads. A requested unavailable MD platform fails. |
 
 ## Governance & finance
 
@@ -143,11 +143,11 @@ Focused tours of the surface syntax and the native AI capabilities.
 
 ## Scientific showcase: a bounded multiscale model
 
-[biological-computer source and setup](https://github.com/Xpitfire/sema/tree/main/examples/biological-computer)
+[biological-computer source and setup](https://github.com/sftwrk/sema/tree/main/examples/biological-computer)
 models glucose-stimulated insulin secretion, not a clinically validated digital
-patient. The [source registry](https://github.com/Xpitfire/sema/blob/main/examples/biological-computer/src/units_and_sources.sema)
+patient. The [source registry](https://github.com/sftwrk/sema/blob/main/examples/biological-computer/src/units_and_sources.sema)
 distinguishes literature inputs, derived quantities and engineering choices;
-the [fidelity ledger](https://github.com/Xpitfire/sema/blob/main/examples/biological-computer/src/ledger.sema)
+the [fidelity ledger](https://github.com/sftwrk/sema/blob/main/examples/biological-computer/src/ledger.sema)
 records approximations by stable A-number. These are source links, not fresh
 external-link checks or a substitute for a run's artifact hashes.
 
@@ -187,8 +187,8 @@ Atomic preparation fingerprints downloaded
 [6S34](https://www.rcsb.org/structure/6S34) and
 [1MSO](https://www.rcsb.org/structure/1MSO) artifacts; retain the actual run's
 digests rather than copying invented hashes into prose. Consult the
-[physics contract](https://github.com/Xpitfire/sema/blob/main/docs/PHYSICS.md) and
-[scientific conformance ledger](https://github.com/Xpitfire/sema/blob/main/impl/scientific-conformance.json)
+[physics contract](https://github.com/sftwrk/sema/blob/main/docs/PHYSICS.md) and
+[scientific conformance ledger](https://github.com/sftwrk/sema/blob/main/impl/scientific-conformance.json)
 for per-operation limits: a contract or citation alone is not release evidence.
 
 ## The neurosymbolic port

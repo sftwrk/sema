@@ -32,7 +32,7 @@ process, started lazily, reused for every call. Anything not JSON-serializable (
 NumPy array, a class instance, a module) comes back as an **object handle** whose
 attributes and methods dispatch back into the worker:
 
-**Complete executable project — [`guides-python-interop-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Required: SEMA_PYTHON must name the admitted Python interpreter with numpy==2.4.6 installed; ffi.call authority is required; no deterministic substitute.
+**Complete executable project — [`guides-python-interop-1`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Required: SEMA_PYTHON must name the admitted Python interpreter with numpy==2.4.6 installed; ffi.call authority is required; no deterministic substitute.
 
 ```sema
 import python
@@ -70,7 +70,7 @@ library or install a working adapter. The current
 [`trial-safety`](/reference/examples-api/trial-safety/) source declares an external
 PDF boundary this way. Its synthetic narrative-intake profile does not call it:
 
-**Named real-context fragment — not standalone.** Exact excerpt from [`examples/trial-safety/src/intake.sema`](https://github.com/Xpitfire/sema/blob/main/examples/trial-safety/src/intake.sema#L7-L7); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/trial-safety/src/intake.sema`](https://github.com/sftwrk/sema/blob/main/examples/trial-safety/src/intake.sema#L7-L7); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
 
 ```sema
 native import python.isolated.pdf as pdf
@@ -111,7 +111,7 @@ effects, descriptors, and **contracts** — foreign return values are re-validat
 at the membrane and are `untrusted` until the blocking contracts pass. The
 `hybrid-interop` example wraps Python, TypeScript, and C behind one file:
 
-**Named real-context fragment — not standalone.** Exact excerpt from [`examples/hybrid-interop/src/bridges.sema`](https://github.com/Xpitfire/sema/blob/main/examples/hybrid-interop/src/bridges.sema#L5-L13); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/hybrid-interop/src/bridges.sema`](https://github.com/sftwrk/sema/blob/main/examples/hybrid-interop/src/bridges.sema#L5-L13); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
 
 ```sema
 pub bridge python.inline text_features from "foreign/python/text_features.py":
@@ -135,7 +135,7 @@ pub bridge python.inline text_features from "foreign/python/text_features.py":
 
 Calling a bridged function is then plain Sema:
 
-**Named real-context fragment — not standalone.** Exact excerpt from [`examples/hybrid-interop/src/pipeline.sema`](https://github.com/Xpitfire/sema/blob/main/examples/hybrid-interop/src/pipeline.sema#L13-L14); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/hybrid-interop/src/pipeline.sema`](https://github.com/sftwrk/sema/blob/main/examples/hybrid-interop/src/pipeline.sema#L13-L14); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
 
 ```sema
     normalized_title = title_glue.normalize_title(doc.title)

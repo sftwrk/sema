@@ -59,7 +59,7 @@ Generated from `scripts/examples-manifest.json`; a portable PASS is not full-rel
 
 ## Canonical SDK packages
 
-- `sema_sdk` 0.1.0: [`sdk/sema`](https://github.com/Xpitfire/sema/tree/main/sdk/sema); install with the real `sema add` command in each fresh consumer root. Installer does not supply a version/hash lock; the gate compares installed bytes.
+- `sema_sdk` 0.1.0: [`sdk/sema`](https://github.com/sftwrk/sema/tree/main/sdk/sema); install with the real `sema add` command in each fresh consumer root. Installer does not supply a version/hash lock; the gate compares installed bytes.
 
 ## External and lifecycle lanes
 

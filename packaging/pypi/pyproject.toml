@@ -32,7 +32,7 @@ reserved = false
 release-requires = ["owner-reservation", "trusted-publisher"]
 
 [project.urls]
-Homepage = "https://github.com/Xpitfire/sema"
+Homepage = "https://github.com/sftwrk/sema"
 
 [tool.maturin]
 # Package the `sema` binary (bin bindings) from the workspace CLI crate.

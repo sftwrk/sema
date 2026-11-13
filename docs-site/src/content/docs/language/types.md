@@ -38,7 +38,7 @@ the default `int`/`float` is **checked**:
 - Conversions are explicit constructor calls; there is **no implicit widening**
   between the integer and float families.
 
-**Complete executable program — `language-types-1`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Complete executable program — `language-types-1`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 def half(x: int) -> int !{}:
@@ -58,7 +58,7 @@ A sized type is **observable**, not cosmetic — casts round `x` through the act
 IEEE / two's-complement representation, which is exactly the quantization behavior
 ML code needs, native:
 
-**Named real-context fragment — `language-types-2`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-types-2`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 q  = f16(0.1)          # != 0.1 — rounded through IEEE binary16
@@ -112,7 +112,7 @@ combinators — is on the [Error Handling](/language/error-handling/) page.
 `list[T]`, `dict[K, V]`, and `set[T]` are built in, **homogeneous** (one element
 type), and reference-semantic (see below). Literals and comprehensions are Pythonic:
 
-**Named real-context fragment — `language-types-4`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-types-4`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 xs   = [1, 2, 3]
@@ -157,7 +157,7 @@ isdigit  isalpha  isalnum  isspace
 repeat  len
 ```
 
-**Named real-context fragment — `language-types-6`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-types-6`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 name = "  Ada Lovelace  ".strip()
@@ -172,7 +172,7 @@ if slug.startswith("ada") and slug.count("-") == 1:
 frames, digests. It indexes, slices, iterates, and compares like the other
 sequences, in both the interpreter and the bytecode VM:
 
-**Named real-context fragment — `language-types-7`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-types-7`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 def header(path: str) -> list[int] !{fs.read}:
@@ -209,7 +209,7 @@ whose aggregate contents may also be mutated in place. Assigning to a plain
 binding is a **compile error**. Every binding is **monomorphic** — one type for
 its lifetime; rebinding cannot change type.
 
-**Named real-context fragment — `language-types-8`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-types-8`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 base = 10              # immutable — a plain `name = value` binds; there is no `let`
@@ -235,7 +235,7 @@ Structs and collections are **reference-semantic**: assignment and argument
 passing bind another name to the *same* aggregate, and a mutation through any of
 those names is visible through all of them.
 
-**Named real-context fragment — `language-types-9`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-types-9`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 mut a = [1, 2, 3]
@@ -266,7 +266,7 @@ Mutation interacts with the rest of the language in three fixed ways:
 It sits below every binary operator and above `lambda`/`=>` in precedence, and
 its `else` branch chains right-associatively:
 
-**Named real-context fragment — `language-types-10`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-types-10`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 label = "hot" if score > 0.9 else ("warm" if score > 0.5 else "cold")

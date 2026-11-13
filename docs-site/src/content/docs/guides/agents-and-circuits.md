@@ -41,7 +41,7 @@ loop. The declaration fixes its input, output, role, model, tools, budget, and
 completion contracts. Here `search` reads a two-entry local fixture catalog,
 not a web search service; missing topics return an explicit no-match:
 
-**Named real-context fragment — not standalone.** Compose with the complete [`guides-agents-research`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs. Its model operations explicitly use deterministic fixture mode; this is not real model inference.
+**Named real-context fragment — not standalone.** Compose with the complete [`guides-agents-research`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs. Its model operations explicitly use deterministic fixture mode; this is not real model inference.
 
 ```sema
 model research_model = model("research-model")
@@ -79,7 +79,7 @@ remain typed failures; a model judge cannot overrule them.
 
 A circuit is normal Sema with durable agent calls:
 
-**Named real-context fragment — not standalone.** Compose with the complete [`guides-agents-research`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs. Its model operations explicitly use deterministic fixture mode; this is not real model inference.
+**Named real-context fragment — not standalone.** Compose with the complete [`guides-agents-research`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs. Its model operations explicitly use deterministic fixture mode; this is not real model inference.
 
 ```sema
 model writer_model = model("writer-model")
@@ -170,7 +170,7 @@ Use `spawn` to retain an owned task handle until a synchronization point.
 The reference executor defers the child until `join` or owner exit; do not
 infer independent background execution from the handle:
 
-**Named real-context fragment — not standalone.** Exact excerpt from [`examples/agent-software/src/main.sema`](https://github.com/Xpitfire/sema/blob/main/examples/agent-software/src/main.sema#L64-L71); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/agent-software/src/main.sema`](https://github.com/sftwrk/sema/blob/main/examples/agent-software/src/main.sema#L64-L71); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
 
 ```sema
 circuit deliver(request: ChangeRequest) -> PatchArtifact !{agent.spawn, model.invoke}:

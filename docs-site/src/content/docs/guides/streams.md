@@ -28,7 +28,7 @@ consumer via windowing adapters, never by a producer guessing.
 reference executor, `yield` accumulates values eagerly and a bare `return` ends
 the producer. Keep the source finite, as in this complete ten-unit sum:
 
-**Complete executable project — [`guides-streams-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+**Complete executable project — [`guides-streams-1`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
 
 ```sema
 stream def rows(values: list[int]) -> Stream[int] !{}:
@@ -102,7 +102,7 @@ Two ready-to-use streaming builtins let a program show partial output instead of
 blocking. `generate_stream` streams an LLM completion token-by-token — each
 decoded piece is emitted live and the chunks are returned as a list:
 
-**Complete executable project — [`guides-streams-3`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
+**Complete executable project — [`guides-streams-3`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
 
 ```sema
 def main() -> None !{model.invoke, observe.record}:
@@ -134,7 +134,7 @@ language primitive. `import stream` gives you a **streaming fold with automatic
 compaction**, so processing an entire book with an 8k-context model is one call at
 constant memory:
 
-**Complete executable project — [`guides-streams-4`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
+**Complete executable project — [`guides-streams-4`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
 
 ```sema
 import stream

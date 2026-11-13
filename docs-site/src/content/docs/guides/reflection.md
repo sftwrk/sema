@@ -29,7 +29,7 @@ The point is that reflection is **prompt-ready by construction**. `TypeInfo` and
 `CallableInfo` carry a canonical, build-stable rendering, so handing a model the
 shape *and meaning* of anything is one splice into a prompt template:
 
-**Named real-context fragment — not standalone.** Compose with the complete [`guides-reflection-template`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs.
+**Named real-context fragment — not standalone.** Compose with the complete [`guides-reflection-template`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs.
 
 ```sema
 template extraction_prompt(note: str) -> Prompt[Patient]:
@@ -64,7 +64,7 @@ This complete example uses the canonical external-backend fixture. It requires a
 real-model-enabled CLI plus admitted GGUF/tokenizer assets; no deterministic
 provider replaces failed generation. The expected result is exactly `[4.0, 6.0]`:
 
-**Complete executable project — [`language-generated-scorer`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Required: a real-model-enabled CLI and compatible GGUF/tokenizer assets installed at the manifest paths; generation is not mocked SEMA_DOCS_GGUF and SEMA_DOCS_TOKENIZER supply the admitted assets at the exact required_assets destinations. Missing assets are blocked, never deterministic fallback.
+**Complete executable project — [`language-generated-scorer`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Required: a real-model-enabled CLI and compatible GGUF/tokenizer assets installed at the manifest paths; generation is not mocked SEMA_DOCS_GGUF and SEMA_DOCS_TOKENIZER supply the admitted assets at the exact required_assets destinations. Missing assets are blocked, never deterministic fallback.
 
 ```sema
 model coder = model("scorer-writer")
@@ -124,7 +124,7 @@ then assembles a self-describing packet by reflecting the functions involved —
 their signatures, effect rows, and docstrings — so a human *and* a model have
 everything needed to self-fix behind one word:
 
-**Complete executable project — [`guides-reflection-3`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+**Complete executable project — [`guides-reflection-3`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
 
 ```sema
 def connect(port: int) -> int !{}:

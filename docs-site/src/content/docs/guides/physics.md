@@ -11,7 +11,7 @@ D161).
 
 ## Particles: Brownian dynamics with reactions
 
-**Complete executable project — [`guides-physics-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+**Complete executable project — [`guides-physics-1`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
 
 ```sema
 import physics
@@ -63,7 +63,7 @@ transitions. See the limits and approximation rule in `docs/PHYSICS.md` §5.4 (D
 
 ## A coupled-cell network
 
-**Complete executable project — [`guides-physics-2`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+**Complete executable project — [`guides-physics-2`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
 
 ```sema
 import physics
@@ -102,7 +102,7 @@ def main() -> None !{observe.record}:
 
 ## A diffusion field
 
-**Complete executable project — [`guides-physics-3`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+**Complete executable project — [`guides-physics-3`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
 
 ```sema
 import physics
@@ -132,7 +132,7 @@ the same step in every run.
 
 Serve frames directly — no base64:
 
-**Named real-context fragment — not standalone.** Compose with the complete [`guides-physics-group-response`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs.
+**Named real-context fragment — not standalone.** Compose with the complete [`guides-physics-group-response`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs.
 
 ```sema
 from std.web import router, get, serve, raw
@@ -151,7 +151,7 @@ A network and a field coupled by your program must sit at the same simulated tim
 multiple of every member's `dt`), so they stay lock-stepped at any rate — under load the
 whole group slows (`observe()["achieved_rate"]`) instead of drifting apart:
 
-**Named real-context fragment — not standalone.** Compose with the complete [`guides-physics-group-response`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs.
+**Named real-context fragment — not standalone.** Compose with the complete [`guides-physics-group-response`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs.
 
 ```sema
     g = physics.group({"islet": net, "tissue": field}, dt_sync=2ms)

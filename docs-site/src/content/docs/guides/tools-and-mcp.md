@@ -22,7 +22,7 @@ typed **parameters**, and a leading **`sem "…"`** as the description — into 
 schema, drives the agentic loop, executes the *real* functions, and returns the
 answer plus a trace:
 
-**Complete executable project — [`guides-tools-and-mcp-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
+**Complete executable project — [`guides-tools-and-mcp-1`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
 
 ```sema
 import tools
@@ -69,7 +69,7 @@ Skills load from Markdown with YAML frontmatter (`name`, `description`, body =
 instructions) — exactly the format today's tools ship, so existing skill
 libraries work unchanged. Import `skills` and load a folder or a file:
 
-**Complete executable project — [`guides-tools-and-mcp-2`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+**Complete executable project — [`guides-tools-and-mcp-2`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
 
 ```sema
 import skills

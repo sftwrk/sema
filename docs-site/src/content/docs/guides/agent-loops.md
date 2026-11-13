@@ -36,7 +36,7 @@ agentic loop. The body runs, **then** the condition is checked — it is a
 do-until, so it always runs at least once — and `max_iters N` caps the iteration
 count:
 
-**Complete executable project — [`guides-agent-loops-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+**Complete executable project — [`guides-agent-loops-1`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
 
 ```sema
 from std.belief import Belief
@@ -67,7 +67,7 @@ The `research-agent` example drives its loop from a **belief** — a Beta-Bernou
 posterior that updates as evidence arrives — and stops once confidence crosses a
 threshold, bounded by the evidence available:
 
-**Complete executable project — [`guides-agent-loops-2`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+**Complete executable project — [`guides-agent-loops-2`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
 
 ```sema
 from std.belief import Belief
@@ -89,7 +89,7 @@ When you want the loop to *return a value* and keep the state immutable, use the
 combinator [`std.agent_loop.loop_until`](/stdlib/agent_loop/). It runs a pure
 `step: state -> state` until `done(state)` or `max_iters`:
 
-**Complete executable project — [`guides-agent-loops-3`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+**Complete executable project — [`guides-agent-loops-3`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
 
 ```sema
 from std.agent_loop import loop_until
@@ -122,7 +122,7 @@ threading `(result, usage)` tuples through every call.
 `u` — `u.total_calls`, `u.prompt_tokens`, `u.completion_tokens`,
 `u.total_tokens`, and `u.cost`:
 
-**Complete executable project — [`guides-agent-loops-4`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
+**Complete executable project — [`guides-agent-loops-4`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
 
 ```sema
 def main() -> None !{model.invoke, observe.record}:
@@ -144,7 +144,7 @@ are the one [budget vocabulary](/governance/budget/#one-budget-vocabulary)
 (`model_calls`, `tokens`, `agent_calls`, `spawn_depth`, `time=90s`); an absent
 key is uncapped:
 
-**Complete executable project — [`guides-agent-loops-5`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
+**Complete executable project — [`guides-agent-loops-5`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
 
 ```sema
 def main() -> None !{model.invoke, observe.record}:
@@ -194,7 +194,7 @@ introspects each one — name, typed parameters, and a leading `sem "…"` as th
 description — into a schema, drives the loop, executes the *real* functions, and
 returns the answer plus a trace:
 
-**Complete executable project — [`guides-agent-loops-7`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
+**Complete executable project — [`guides-agent-loops-7`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
 
 ```sema
 import tools
@@ -224,7 +224,7 @@ The `research-agent` example composes all of this into one small pipeline:
 de-duplicate candidate facts semantically, run a belief-driven loop, draft a
 synthesis under an ambient meter, and render a typed report.
 
-**Complete executable project — [`guides-agent-loops-8`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
+**Complete executable project — [`guides-agent-loops-8`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
 
 ```sema
 from std.provenance import Cit, Doc, build_url_to_id, rewrite

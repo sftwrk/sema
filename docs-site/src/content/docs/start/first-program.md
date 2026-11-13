@@ -42,7 +42,7 @@ Now put this in `hello/src/main.sema`. It uses a `struct`, immutable bindings,
 a comprehension, and an f-string. `greeting` is pure; `main` declares the
 observable console effect it uses:
 
-**Complete executable program — `start-first-program-3`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Complete executable program — `start-first-program-3`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 """A first Sema program — greet a few users, deterministically."""
@@ -133,7 +133,7 @@ does not establish the calibrated semantic accuracy of a learned model.
 Edit `hello/src/main.sema` to collapse a list of roughly-duplicate tags before
 greeting. Add a helper and call it from `main`:
 
-**Complete executable program — `start-first-program-7`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Complete executable program — `start-first-program-7`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 """A first Sema program — greet a few users, then de-duplicate their interests."""

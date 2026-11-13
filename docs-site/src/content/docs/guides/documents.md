@@ -30,7 +30,7 @@ deterministic `render(report, nl)` that emits Markdown. `nl` is the newline
 separator — parametrizable so the same renderer emits a single-line form for
 tests or real newlines for output.
 
-**Named real-context fragment — not standalone.** Exact excerpt from [`crates/sema-runtime/assets/stdlib/sema/document.sema`](https://github.com/Xpitfire/sema/blob/main/crates/sema-runtime/assets/stdlib/sema/document.sema#L12-L20); use the containing project, not this block alone.
+**Named real-context fragment — not standalone.** Exact excerpt from [`crates/sema-runtime/assets/stdlib/sema/document.sema`](https://github.com/sftwrk/sema/blob/main/crates/sema-runtime/assets/stdlib/sema/document.sema#L12-L20); use the containing project, not this block alone.
 
 ```sema
 pub struct Report:
@@ -47,7 +47,7 @@ pub struct Report:
 Rendering is a function, so what you build is what you get — no regex repair of
 freeform LLM Markdown, and section placement is structural:
 
-**Complete executable project — [`guides-documents-2`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+**Complete executable project — [`guides-documents-2`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
 
 ```sema
 from std.document import Report, render
@@ -82,7 +82,7 @@ ask it for the typed fields. A `simulate def … by <model>` has the model
 implement the body, decoded into your struct, with contracts on the result. The
 `finops-ledger` example drafts a compliance case summary this way:
 
-**Named real-context fragment — not standalone.** Exact excerpt from [`examples/finops-ledger/src/reporting.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/reporting.sema#L17-L29); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/finops-ledger/src/reporting.sema`](https://github.com/sftwrk/sema/blob/main/examples/finops-ledger/src/reporting.sema#L17-L29); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
 
 ```sema
 simulate def draft_suspicious_activity(decision: ReconciliationDecision, bank: BankLine, ledger: list[LedgerEntry]) -> SuspiciousActivityDraft by anomaly_writer:
@@ -120,7 +120,7 @@ In `finops-ledger`, the export path requires a human approval record, sanitizes
 the draft, and wraps the write in a semantic guard so a non-conforming draft is
 quarantined instead of shipped:
 
-**Named real-context fragment — not standalone.** Exact excerpt from [`examples/finops-ledger/src/reporting.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/reporting.sema#L57-L75); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/finops-ledger/src/reporting.sema`](https://github.com/sftwrk/sema/blob/main/examples/finops-ledger/src/reporting.sema#L57-L75); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
 
 ```sema
 @RegulatedExport
@@ -156,7 +156,7 @@ triple-quoted string as the first statement of a module, `def`, `struct`, or
 `enum` (as in Python). Unlike a comment, a docstring is a real value the runtime
 can reflect:
 
-**Complete executable project — [`guides-documents-5`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+**Complete executable project — [`guides-documents-5`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
 
 ```sema
 """Geometry helpers."""

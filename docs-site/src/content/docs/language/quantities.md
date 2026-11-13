@@ -9,7 +9,7 @@ signature can demand a dimension. The normative text is
 [LANGUAGE.md §5.55](/reference/language-spec/05-construct-catalog/); the decision
 records are D154–D158.
 
-**Complete executable program — `language-quantities-1`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Complete executable program — `language-quantities-1`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 import math

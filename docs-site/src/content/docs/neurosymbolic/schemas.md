@@ -22,7 +22,7 @@ same shape twice — one type for the program, one schema for the model — is a
 two-sources-of-truth defect, and it drifts. Sema refuses it: your struct *is* the
 schema the model must fill.
 
-**Named real-context fragment — not standalone.** Exact excerpt from [`examples/finops-ledger/src/ingest.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/ingest.sema#L14-L20); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/finops-ledger/src/ingest.sema`](https://github.com/sftwrk/sema/blob/main/examples/finops-ledger/src/ingest.sema#L14-L20); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
 
 ```sema
 struct StatementRow:

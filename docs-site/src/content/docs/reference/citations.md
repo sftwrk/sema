@@ -171,9 +171,9 @@ related reading is not a substitute for a release matrix or producer evidence le
 |---|---|
 | `BRIEF.md` — the requirements the spec implements | the normative rules throughout the [Language Spec](/reference/language-spec/01-design-principles/) |
 | `ROADMAP.md` — phase gates and sequencing | [Decision Log](/reference/decision-log/) |
-| [SCIENTIFIC-COMPUTING.md](https://github.com/Xpitfire/sema/blob/main/docs/SCIENTIFIC-COMPUTING.md) — release matrix | [Equations & Math](/language/equations/) |
-| [PHYSICS.md](https://github.com/Xpitfire/sema/blob/main/docs/PHYSICS.md) — physical engines and limitations | [Physics Engines](/guides/physics/) |
-| [RUNTIME.md](https://github.com/Xpitfire/sema/blob/main/docs/RUNTIME.md) — execution boundaries | [Toolchain](/start/toolchain/) |
-| [DEBUGGING.md](https://github.com/Xpitfire/sema/blob/main/docs/DEBUGGING.md) — journal and debugging contract | [CLI debugging](/reference/cli/#sema-debug) |
-| [INTEROP.md](https://github.com/Xpitfire/sema/blob/main/docs/INTEROP.md) — bridge/foreign authority | [Python Interop](/guides/python-interop/) |
+| [SCIENTIFIC-COMPUTING.md](https://github.com/sftwrk/sema/blob/main/docs/SCIENTIFIC-COMPUTING.md) — release matrix | [Equations & Math](/language/equations/) |
+| [PHYSICS.md](https://github.com/sftwrk/sema/blob/main/docs/PHYSICS.md) — physical engines and limitations | [Physics Engines](/guides/physics/) |
+| [RUNTIME.md](https://github.com/sftwrk/sema/blob/main/docs/RUNTIME.md) — execution boundaries | [Toolchain](/start/toolchain/) |
+| [DEBUGGING.md](https://github.com/sftwrk/sema/blob/main/docs/DEBUGGING.md) — journal and debugging contract | [CLI debugging](/reference/cli/#sema-debug) |
+| [INTEROP.md](https://github.com/sftwrk/sema/blob/main/docs/INTEROP.md) — bridge/foreign authority | [Python Interop](/guides/python-interop/) |
 | `FUNDAMENTAL_MATHEMATICAL_OPERATORS.md` — the operator inventory behind `equation` | [Native API: math](/reference/native-api/native-math/) |

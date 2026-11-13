@@ -9,7 +9,7 @@ sidebar:
 
 Classification: **benchmark-rejection**. Required assurance: **not applicable (intentional rejection)**. These are requirements, not a claim of passing evidence.
 
-The [canonical release manifest](https://github.com/Xpitfire/sema/blob/main/scripts/examples-manifest.json) owns admitted source/data, profile environment, package bootstrap and behavioral validators. Portable consumer evidence does not certify real models, clinical decisions, hardware or qualified performance.
+The [canonical release manifest](https://github.com/sftwrk/sema/blob/main/scripts/examples-manifest.json) owns admitted source/data, profile environment, package bootstrap and behavioral validators. Portable consumer evidence does not certify real models, clinical decisions, hardware or qualified performance.
 
 This project has no separate README; the profile prerequisites below and canonical manifest are authoritative.
 
@@ -20,7 +20,7 @@ This project has no separate README; the profile prerequisites below and canonic
 
 ## Source preview
 
-Named real-context fragment: [`benchmarks/scientific-modular/rejections/bridge/src/main.sema`](https://github.com/Xpitfire/sema/blob/main/benchmarks/scientific-modular/rejections/bridge/src/main.sema), lines 1–6 of 6. This bounded preview is not a standalone runnable program. Run the admitted whole project; do not paste an excerpt as a demo.
+Named real-context fragment: [`benchmarks/scientific-modular/rejections/bridge/src/main.sema`](https://github.com/sftwrk/sema/blob/main/benchmarks/scientific-modular/rejections/bridge/src/main.sema), lines 1–6 of 6. This bounded preview is not a standalone runnable program. Run the admitted whole project; do not paste an excerpt as a demo.
 
 ```text
 bridge python.inline echo from "foreign/echo.py":
@@ -31,7 +31,7 @@ def main() -> any !{ffi.call}:
     return echo.bounce(Modular(4, 7))
 ```
 
-The complete [source tree](https://github.com/Xpitfire/sema/tree/main/benchmarks/scientific-modular/rejections/bridge) contains 1 admitted source files and 1 admitted data files. No source or data is silently treated as optional.
+The complete [source tree](https://github.com/sftwrk/sema/tree/main/benchmarks/scientific-modular/rejections/bridge) contains 1 admitted source files and 1 admitted data files. No source or data is silently treated as optional.
 
 ## Reflected module inventory
 

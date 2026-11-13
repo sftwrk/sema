@@ -72,7 +72,7 @@ Rather than call the raw builders everywhere, `sdk-multimodal` exposes each
 capability as a clean Sema function whose backend is chosen by the config/model
 registry. The whole surface is ordinary Sema with declared effects:
 
-**Named real-context fragment — not standalone.** Exact excerpt from [`sdk/sema/src/ai.sema`](https://github.com/Xpitfire/sema/blob/main/sdk/sema/src/ai.sema#L68-L90); use the containing project, not this block alone. The canonical module imports python and tools. These Python adapters require ffi.call plus their declared process/filesystem capabilities and actual installed dependencies; deterministic engine mode does not replace them.
+**Named real-context fragment — not standalone.** Exact excerpt from [`sdk/sema/src/ai.sema`](https://github.com/sftwrk/sema/blob/main/sdk/sema/src/ai.sema#L68-L90); use the containing project, not this block alone. The canonical module imports python and tools. These Python adapters require ffi.call plus their declared process/filesystem capabilities and actual installed dependencies; deterministic engine mode does not replace them.
 
 ```sema
 pub def caption(image_path: str) -> str !{proc.run, fs.read, ffi.call}:
@@ -108,7 +108,7 @@ a real SDK profile or an explicit fixture bridge; the latter does not exercise
 real model inference. Its imports require both the installed package and the
 project-owned `fixture_bridge` module:
 
-**Named real-context fragment — not standalone.** Exact excerpt from [`examples/sdk-multimodal/src/main.sema`](https://github.com/Xpitfire/sema/blob/main/examples/sdk-multimodal/src/main.sema#L1-L36); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/sdk-multimodal/src/main.sema`](https://github.com/sftwrk/sema/blob/main/examples/sdk-multimodal/src/main.sema#L1-L36); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
 
 ```sema
 from sema_sdk.ai import caption, vqa, ocr, transcribe, speak, speak_streaming, transcribe_streaming, chat_mm, voice_reply

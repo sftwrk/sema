@@ -9,9 +9,9 @@ sidebar:
 
 Classification: **example**. Required assurance: **silver**. These are requirements, not a claim of passing evidence.
 
-The [canonical release manifest](https://github.com/Xpitfire/sema/blob/main/scripts/examples-manifest.json) owns admitted source/data, profile environment, package bootstrap and behavioral validators. Portable consumer evidence does not certify real models, clinical decisions, hardware or qualified performance.
+The [canonical release manifest](https://github.com/sftwrk/sema/blob/main/scripts/examples-manifest.json) owns admitted source/data, profile environment, package bootstrap and behavioral validators. Portable consumer evidence does not certify real models, clinical decisions, hardware or qualified performance.
 
-Read the maintained [project README and prerequisites](https://github.com/Xpitfire/sema/blob/main/examples/langgraph-orchestrator-worker/README.md) before running.
+Read the maintained [project README and prerequisites](https://github.com/sftwrk/sema/blob/main/examples/langgraph-orchestrator-worker/README.md) before running.
 
 ## Profiles and prerequisites
 
@@ -20,7 +20,7 @@ Read the maintained [project README and prerequisites](https://github.com/Xpitfi
 
 ## Source preview
 
-Named real-context fragment: [`examples/langgraph-orchestrator-worker/src/main.sema`](https://github.com/Xpitfire/sema/blob/main/examples/langgraph-orchestrator-worker/src/main.sema), lines 1–80 of 174. This bounded preview is not a standalone runnable program. Run the admitted whole project; do not paste an excerpt as a demo.
+Named real-context fragment: [`examples/langgraph-orchestrator-worker/src/main.sema`](https://github.com/sftwrk/sema/blob/main/examples/langgraph-orchestrator-worker/src/main.sema), lines 1–80 of 174. This bounded preview is not a standalone runnable program. Run the admitted whole project; do not paste an excerpt as a demo.
 
 ```text
 """LangGraph-parity orchestrator-worker flow over durable native Sema circuits.
@@ -105,7 +105,7 @@ circuit approved_report(topic: str, approved: bool, note: str) -> dict[str, any]
     budget agent_calls=3, model_calls=3, tokens=1024
 ```
 
-The complete [source tree](https://github.com/Xpitfire/sema/tree/main/examples/langgraph-orchestrator-worker) contains 1 admitted source files and 2 admitted data files. No source or data is silently treated as optional.
+The complete [source tree](https://github.com/sftwrk/sema/tree/main/examples/langgraph-orchestrator-worker) contains 1 admitted source files and 2 admitted data files. No source or data is silently treated as optional.
 
 ## Reflected module inventory
 

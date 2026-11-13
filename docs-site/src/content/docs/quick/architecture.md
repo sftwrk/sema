@@ -72,7 +72,7 @@ The corpus pattern, module by module:
 `domain.sema` is where meaning is declared once — types carry their own
 documentation and their own checks:
 
-**Named real-context fragment — `quick-architecture-3`.** Real multi-module finops fixture includes domain algebra, the filesystem loader, reconciliation contracts and statement.txt; main exercises the advertised behavior. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `quick-architecture-3`.** Real multi-module finops fixture includes domain algebra, the filesystem loader, reconciliation contracts and statement.txt; main exercises the advertised behavior. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 pub enum MatchState:
@@ -96,7 +96,7 @@ operator +(left: Money, right: Money) -> Money !{}:
 a log line. Everything with a decision in it lives in a module that `assure`
 can reach without going through `main`:
 
-**Named real-context fragment — `quick-architecture-3`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `quick-architecture-3`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 from finops.domain import Money
@@ -184,7 +184,7 @@ Sort every module onto one side of the `!{}` boundary and keep it there. The
 effectful edge is thin adapters; the core is pure and therefore fuzzable,
 memoizable, and replay-exempt:
 
-**Named real-context fragment — `quick-architecture-3`.** Real multi-module finops fixture includes domain algebra, the filesystem loader, reconciliation contracts and statement.txt; main exercises the advertised behavior. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `quick-architecture-3`.** Real multi-module finops fixture includes domain algebra, the filesystem loader, reconciliation contracts and statement.txt; main exercises the advertised behavior. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 import io
@@ -237,7 +237,7 @@ Each verification construct has one home:
 
 A feature module carries its contracts and its tests together:
 
-**Named real-context fragment — `quick-architecture-3`.** Real multi-module finops fixture includes domain algebra, the filesystem loader, reconciliation contracts and statement.txt; main exercises the advertised behavior. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `quick-architecture-3`.** Real multi-module finops fixture includes domain algebra, the filesystem loader, reconciliation contracts and statement.txt; main exercises the advertised behavior. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 from finops.domain import Money, same_currency
@@ -278,7 +278,7 @@ All policies live in `policies.sema` as **named, reviewed declarations** — the
 finops ledger ships exactly three (`LedgerOps`, `RegulatedExport`,
 `AnalystWorkbench`), each attached by name (`@LedgerOps`) where it governs:
 
-**Named real-context fragment — `quick-architecture-7`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `quick-architecture-7`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 from ledgergov.domain import BankLine
@@ -329,7 +329,7 @@ The escalation ladder — take the first rung that suffices:
    `sema circuit resume` reuses every finished leaf instead of re-spending
    the tokens.
 
-**Named real-context fragment — `quick-architecture-8`.** Explicit deterministic test engine in the fixture manifest; not evidence of model quality. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `quick-architecture-8`.** Explicit deterministic test engine in the fixture manifest; not evidence of model quality. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 from ledgergov.models import triage_writer
@@ -368,7 +368,7 @@ grab-bag, unless — like the harness above — agents *are* the feature.
 
 Prompt text is program surface. Keep it out of expression position:
 
-**Named real-context fragment — `quick-architecture-9`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `quick-architecture-9`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 template briefing_system(domain: str) -> Prompt[str]:
@@ -419,7 +419,7 @@ All wiring lives in `config.sema` — the finops file holds the *entire* chain
 `args → config → provide → component → container`, and nothing else in the
 codebase constructs a dependency by hand:
 
-**Named real-context fragment — `quick-architecture-11`.** Real config/provider/component/container fixture; optional YAML is absent and FINOPS_ environment overrides must be absent. This constructs a model handle but does not invoke it. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `quick-architecture-11`.** Real config/provider/component/container fixture; optional YAML is absent and FINOPS_ environment overrides must be absent. This constructs a model handle but does not invoke it. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 from ledgergov.models import triage_writer

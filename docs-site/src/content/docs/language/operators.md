@@ -31,7 +31,7 @@ structural equality, always.
 type *is* that concrete type, or *conforms to* that trait (transitively through
 supertraits). It works on concrete types, traits, and built-ins:
 
-**Complete executable program — `language-operators-1`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Complete executable program — `language-operators-1`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 struct Rule:
@@ -113,7 +113,7 @@ built-in scalar operands; a user-defined operator dispatches only on its declare
 operand types. Ambiguous overloads are compile errors. Effects, trust labels,
 policy reachability, contracts, and monitors apply exactly as they do to `def`:
 
-**Named real-context fragment — `language-operators-4`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-operators-4`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 operator +(left: Money, right: Money) -> Money !{}:

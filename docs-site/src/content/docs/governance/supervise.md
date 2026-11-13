@@ -191,7 +191,7 @@ A complete program, run under the deterministic engine
 always fails; the restart budget is spent; the gauntlet proposes a patch, one gate
 rejects it; the fallback returns to the caller:
 
-**Complete executable project — [`governance-supervise-3`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
+**Complete executable project — [`governance-supervise-3`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
 
 ```sema
 def parse_batch(path: str) -> int !{}:

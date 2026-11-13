@@ -433,7 +433,7 @@ class Gate:
         # Existing configured read authentication is inherited; no token is read or embedded.
         dentate = self.work / 'dentate-source'
         if not dentate.exists():
-            self.run('dentate-clone', ['git', 'clone', '--no-checkout', 'https://github.com/Xpitfire/dentate.git', dentate])
+            self.run('dentate-clone', ['git', 'clone', '--no-checkout', 'https://github.com/sftwrk/dentate.git', dentate])
         self.run('dentate-checkout', ['git', '-C', dentate, 'checkout', '--detach', DENTATE_SHA])
         require(git(dentate, 'rev-parse', 'HEAD') == DENTATE_SHA and not git(dentate, 'status', '--porcelain'), 'Dentate immutable checkout is not clean')
         self.env['DENTATE_M6_ROOT'] = str(dentate)

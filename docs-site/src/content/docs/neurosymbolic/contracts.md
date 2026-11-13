@@ -105,7 +105,7 @@ verified* but not enforced as a blocking gate. This corpus example layers two so
 semantic checks over a generated `Book`, against two different `verifier`-role
 judges:
 
-**Named real-context fragment — not standalone.** Exact excerpt from [`examples/semantic-library/src/operators.sema`](https://github.com/Xpitfire/sema/blob/main/examples/semantic-library/src/operators.sema#L17-L18); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements. The consumer-fixture profile uses explicit provenance edits; these model operators require the separately admitted model profile and judges.
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/semantic-library/src/operators.sema`](https://github.com/sftwrk/sema/blob/main/examples/semantic-library/src/operators.sema#L17-L18); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements. The consumer-fixture profile uses explicit provenance edits; these model operators require the separately admitted model profile and judges.
 
 ```sema
     check semantics("every substantive incoming claim is grounded in result with its citation", paper, result, judge=claim_judge, alpha=0.01)
@@ -158,7 +158,7 @@ row; no floats, no `while`, no recursion — with partiality discharged by `requ
 facts: `require len(xs) > 0` licenses `// len(xs)`, index-bound facts license
 `xs[i]`, `require k in d` licenses `d[k]`.
 
-**Complete executable project — [`neurosymbolic-contracts-4`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+**Complete executable project — [`neurosymbolic-contracts-4`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
 
 ```sema
 def mean_floor(xs: list[int]) -> int !{}:

@@ -35,7 +35,7 @@ Import from another module with `from … import …` or `import … [as …]`. 
 resolve at compile time against the package graph — there is no runtime path
 search:
 
-**Named real-context fragment — `start-project-layout-2`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `start-project-layout-2`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 from finops.domain import LedgerEntry, Money
@@ -174,7 +174,7 @@ which is how you shadow or patch a dependency locally.
 The `std` package ships **embedded in the compiler** — its source lives in Sema
 itself — so it is available to every project with no `sema add`:
 
-**Named real-context fragment — `start-project-layout-8`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `start-project-layout-8`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 from std.belief import Belief

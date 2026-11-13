@@ -13,7 +13,7 @@ effect-tracked, budgeted* language operation.
 
 ## The shape
 
-**Complete executable project — [`neurosymbolic-simulate-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
+**Complete executable project — [`neurosymbolic-simulate-1`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
 
 ```sema
 enum Sentiment:
@@ -110,7 +110,7 @@ Static consequences of writing `simulate def`:
 multi-line descriptor under one keyword rather than repeating `sem "…"` on every
 line. You may also stack several single-line `sem` clauses; the corpus does both.
 
-**Complete executable project — [`neurosymbolic-simulate-2`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
+**Complete executable project — [`neurosymbolic-simulate-2`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
 
 ```sema
 struct BankLine:
@@ -150,7 +150,7 @@ identity, subject identity and semantic grounding before merging or publishing.
 Those admission guards are deliberately outside repairable model postconditions;
 the excerpt itself supplies the model declaration's template and resource bounds:
 
-**Named real-context fragment — not standalone.** Exact excerpt from [`examples/trial-safety/src/intake.sema`](https://github.com/Xpitfire/sema/blob/main/examples/trial-safety/src/intake.sema#L18-L22); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/trial-safety/src/intake.sema`](https://github.com/sftwrk/sema/blob/main/examples/trial-safety/src/intake.sema#L18-L22); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
 
 ```sema
 simulate def extract_adverse_event(report: SafetyReport) -> AdverseEvent by event_extractor:
@@ -174,7 +174,7 @@ clinical grounding still require independently admitted model and judge backends
 exhaustion raises `BudgetExceeded{dimension, limit, spent}` before the call that would
 cross the cap.
 
-**Named real-context fragment — not standalone.** Exact excerpt from [`examples/semantic-library/src/operators.sema`](https://github.com/Xpitfire/sema/blob/main/examples/semantic-library/src/operators.sema#L13-L13); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements. The consumer-fixture profile uses explicit provenance edits; these model operators require the separately admitted model profile and judges.
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/semantic-library/src/operators.sema`](https://github.com/sftwrk/sema/blob/main/examples/semantic-library/src/operators.sema#L13-L13); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements. The consumer-fixture profile uses explicit provenance edits; these model operators require the separately admitted model profile and judges.
 
 ```sema
     budget tokens=4096, time=12s
@@ -238,7 +238,7 @@ and layers two calibrated `check semantics(...)` clauses over the generated resu
 this is the deep end of the construct: a model *implementing an operator*, `book +
 paper`, that integrates a paper's claims into a book:
 
-**Named real-context fragment — not standalone.** Exact excerpt from [`examples/semantic-library/src/operators.sema`](https://github.com/Xpitfire/sema/blob/main/examples/semantic-library/src/operators.sema#L8-L18); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements. The consumer-fixture profile uses explicit provenance edits; these model operators require the separately admitted model profile and judges.
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/semantic-library/src/operators.sema`](https://github.com/sftwrk/sema/blob/main/examples/semantic-library/src/operators.sema#L8-L18); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements. The consumer-fixture profile uses explicit provenance edits; these model operators require the separately admitted model profile and judges.
 
 ```sema
 @LibrarySynthesis

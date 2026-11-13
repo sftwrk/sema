@@ -25,7 +25,7 @@ cache hits. The original `require`/`ensure`/`check` contracts remain enforced.
 Proceed expires when the wrapper exits; it is not reusable ambient authority.
 The strict fixture gate exercises this actual compiler/stdlib contract.
 
-Complete executable program — `cache-memory`; [source and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+Complete executable program — `cache-memory`; [source and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 from std.cache import memoize
@@ -58,7 +58,7 @@ The explicit local fixture service returns `report one: 3 accepted` at
 `/report/one` and `report two: 5 accepted` at `/report/two`. Its synthetic data is
 input-sensitive; the network request and cache are real, not a model fallback.
 
-Complete executable program — `cache-disk`; [source and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+Complete executable program — `cache-disk`; [source and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 from std.cache import memoize_disk

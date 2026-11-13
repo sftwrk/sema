@@ -79,7 +79,7 @@ replayable `UnwrapFailed` fault. It is for cases you have already proven cannot
 fail, or for scripts. `@assure(gold)` functions **reject reachable `unwrap`** the
 way release builds reject a reachable `todo`:
 
-**Named real-context fragment — `language-error-handling-3`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-error-handling-3`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 value = maybe_value.unwrap()        # aborts with blame if it's None/Err
@@ -91,7 +91,7 @@ Contract clauses raise typed `ContractViolation` values on failure — and cruci
 the raw result **cannot flow onward** (this is the core Sema principle: a value that
 fails its contract is *typed as failed*):
 
-**Complete executable program — `language-error-handling-4`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Complete executable program — `language-error-handling-4`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 struct Money:
@@ -140,7 +140,7 @@ Python's `assert` strips under optimization and unwinds — semantics Sema will 
 let you accidentally rely on.
 :::
 
-**Exact rejection — `language-error-handling-assert-rejected`.** Non-runnable negative fixture: `sema check` must fail with the parser diagnostic naming `ensure`/`check`. [Fixture source](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Exact rejection — `language-error-handling-assert-rejected`.** Non-runnable negative fixture: `sema check` must fail with the parser diagnostic naming `ensure`/`check`. [Fixture source](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 def main() -> None !{}:

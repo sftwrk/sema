@@ -25,7 +25,7 @@ frames.
 `with meter as u:` accumulates every model call's usage within the block into `u`,
 which is read inside the block (the name is scoped to it):
 
-**Complete executable project — [`governance-budget-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
+**Complete executable project — [`governance-budget-1`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
 
 ```sema
 def main() -> None !{model.invoke, observe.record}:
@@ -46,7 +46,7 @@ The meter exposes:
 The verified `research-agent` example reads exactly these fields at the end of a
 synthesis step, with no tuple threading anywhere in the call chain:
 
-**Complete executable project — [`governance-budget-2`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
+**Complete executable project — [`governance-budget-2`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
 
 ```sema
 def main() -> None !{model.invoke, observe.record}:
@@ -75,7 +75,7 @@ A budget is a meter with a ceiling. A model call that would push spend *past* th
 raises `BudgetExceeded{dimension, limit, spent}` **before** the call is made (pre-flight),
 blamed on the call site, rather than silently overspending:
 
-**Complete executable project — [`governance-budget-3`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
+**Complete executable project — [`governance-budget-3`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
 
 ```sema
 def main() -> None !{model.invoke, observe.record}:
@@ -89,7 +89,7 @@ def main() -> None !{model.invoke, observe.record}:
 Because `BudgetExceeded` is an ordinary [typed failure](/language/error-handling/),
 you catch and degrade rather than crash:
 
-**Complete executable project — [`governance-budget-4`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
+**Complete executable project — [`governance-budget-4`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.
 
 ```sema
 def summarize(query: str) -> str !{model.invoke}:

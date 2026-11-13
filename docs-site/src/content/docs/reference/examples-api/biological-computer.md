@@ -9,9 +9,9 @@ sidebar:
 
 Classification: **example**. Required assurance: **silver**. These are requirements, not a claim of passing evidence.
 
-The [canonical release manifest](https://github.com/Xpitfire/sema/blob/main/scripts/examples-manifest.json) owns admitted source/data, profile environment, package bootstrap and behavioral validators. Portable consumer evidence does not certify real models, clinical decisions, hardware or qualified performance.
+The [canonical release manifest](https://github.com/sftwrk/sema/blob/main/scripts/examples-manifest.json) owns admitted source/data, profile environment, package bootstrap and behavioral validators. Portable consumer evidence does not certify real models, clinical decisions, hardware or qualified performance.
 
-Read the maintained [project README and prerequisites](https://github.com/Xpitfire/sema/blob/main/examples/biological-computer/README.md) before running.
+Read the maintained [project README and prerequisites](https://github.com/sftwrk/sema/blob/main/examples/biological-computer/README.md) before running.
 
 ## Profiles and prerequisites
 
@@ -20,7 +20,7 @@ Read the maintained [project README and prerequisites](https://github.com/Xpitfi
 
 ## Source preview
 
-Named real-context fragment: [`examples/biological-computer/src/main.sema`](https://github.com/Xpitfire/sema/blob/main/examples/biological-computer/src/main.sema), lines 1–80 of 104. This bounded preview is not a standalone runnable program. Run the admitted whole project; do not paste an excerpt as a demo.
+Named real-context fragment: [`examples/biological-computer/src/main.sema`](https://github.com/sftwrk/sema/blob/main/examples/biological-computer/src/main.sema), lines 1–80 of 104. This bounded preview is not a standalone runnable program. Run the admitted whole project; do not paste an excerpt as a demo.
 
 ```text
 """Real-time multiscale glucose-stimulated insulin secretion: organism ⇄ islet, closed loop.
@@ -105,7 +105,7 @@ def main() -> any !{clock.read, fs.read, fs.write, net.listen, observe.record, f
     if IsletCli.calibrate_dose:
 ```
 
-The complete [source tree](https://github.com/Xpitfire/sema/tree/main/examples/biological-computer) contains 18 admitted source files and 15 admitted data files. No source or data is silently treated as optional.
+The complete [source tree](https://github.com/sftwrk/sema/tree/main/examples/biological-computer) contains 18 admitted source files and 15 admitted data files. No source or data is silently treated as optional.
 
 ## Reflected module inventory
 

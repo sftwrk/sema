@@ -17,7 +17,7 @@ project. It uses no model, network, or external data. The observation values bel
 are explicit synthetic evidence used to demonstrate arithmetic, not measured
 classifier performance.
 
-Complete executable program — `belief-posterior`; [source and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+Complete executable program — `belief-posterior`; [source and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 from std.belief import Belief, prior

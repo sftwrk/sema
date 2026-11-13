@@ -151,7 +151,7 @@ def qualified_payload(args):
     require(actual == expected, 'publication artifacts differ from fully qualified subjects')
 
 def publication(args):
-    require(args.repository == 'Xpitfire/sema', 'publication repository is not the reviewed release surface')
+    require(args.repository == 'sftwrk/sema', 'publication repository is not the reviewed release surface')
     qualified_payload(args)
     require(run(['git', 'rev-parse', 'HEAD'], cwd=args.source).decode().strip() == args.commit, 'candidate HEAD mismatch')
     require(not run(['git', 'status', '--porcelain', '--untracked-files=no'], cwd=args.source).strip(), 'tracked source is dirty')
@@ -188,7 +188,7 @@ def main():
     parser.add_argument('--artifacts', type=Path, required=True)
     parser.add_argument('--qualification-receipt', type=Path, required=True)
     parser.add_argument('--prehost-receipt', type=Path, required=True)
-    parser.add_argument('--repository', default='Xpitfire/sema')
+    parser.add_argument('--repository', default='sftwrk/sema')
     parser.add_argument('--tag', required=True)
     parser.add_argument('--commit', required=True)
     parser.add_argument('--gh', default='gh')

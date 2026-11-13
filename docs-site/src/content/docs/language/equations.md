@@ -114,7 +114,7 @@ normal Sema project and run project-mode check followed by strict run. The hard
 requirements below execute; numerical tolerances are example checks, not proof
 of scientific validity.
 
-Complete executable program — `equations-2`; [source and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+Complete executable program — `equations-2`; [source and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 equation derivative() -> str:
@@ -173,7 +173,7 @@ normal Sema project and run project-mode check followed by strict run. The hard
 requirements below execute; numerical tolerances are example checks, not proof
 of scientific validity.
 
-Complete executable program — `equations-3`; [source and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+Complete executable program — `equations-3`; [source and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 def main() -> None !{observe.record}:
@@ -210,7 +210,7 @@ normal Sema project and run project-mode check followed by strict run. The hard
 requirements below execute; numerical tolerances are example checks, not proof
 of scientific validity.
 
-Complete executable program — `equations-4`; [source and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+Complete executable program — `equations-4`; [source and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 import math
@@ -249,7 +249,7 @@ normal Sema project and run project-mode check followed by strict run. The hard
 requirements below execute; numerical tolerances are example checks, not proof
 of scientific validity.
 
-Complete executable program — `equations-5`; [source and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+Complete executable program — `equations-5`; [source and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 def linalg_tour() -> any !{}:
@@ -291,7 +291,7 @@ normal Sema project and run project-mode check followed by strict run. The hard
 requirements below execute; numerical tolerances are example checks, not proof
 of scientific validity.
 
-Complete executable program — `equations-6`; [source and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+Complete executable program — `equations-6`; [source and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 equation stats_tour() -> any:
@@ -316,7 +316,7 @@ normal Sema project and run project-mode check followed by strict run. The hard
 requirements below execute; numerical tolerances are example checks, not proof
 of scientific validity.
 
-Complete executable program — `equations-7`; [source and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+Complete executable program — `equations-7`; [source and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 equation numbers_tour() -> any:
@@ -370,7 +370,7 @@ normal Sema project and run project-mode check followed by strict run. The hard
 requirements below execute; numerical tolerances are example checks, not proof
 of scientific validity.
 
-Complete executable program — `equations-8`; [source and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+Complete executable program — `equations-8`; [source and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 import math
@@ -401,7 +401,7 @@ normal Sema project and run project-mode check followed by strict run. The hard
 requirements below execute; numerical tolerances are example checks, not proof
 of scientific validity.
 
-Complete executable program — `equations-9`; [source and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+Complete executable program — `equations-9`; [source and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 equation lj(r: f64, eps: f64, sigma: f64) -> f64:

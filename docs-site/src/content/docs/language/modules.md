@@ -13,7 +13,7 @@ wildcard imports.
 
 Two forms, both resolved at compile time:
 
-**Named real-context fragment — `language-modules-1`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-modules-1`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 from finops.domain import LedgerEntry, Money        # bring specific names in
@@ -31,7 +31,7 @@ A project splits across files under `src/`, each addressed as `<pkg>.<file>`. Th
 (types / embed / similarity / store / api / main) to demonstrate a non-monolithic
 layout:
 
-**Named real-context fragment — `language-modules-2`.** Real GraphRAG embed/similarity/types module source is included in the named finite fixture; this arithmetic embed function is distinct from the model.embed builtin. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-modules-2`.** Real GraphRAG embed/similarity/types module source is included in the named finite fixture; this arithmetic embed function is distinct from the model.embed builtin. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 from graphrag.embed import embed, project
@@ -70,7 +70,7 @@ attachment unit for `assure` grades, module-level policies, and monitor budgets.
 
 Re-export is **explicit** — there is no implicit passthrough:
 
-**Named real-context fragment — `language-modules-4`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-modules-4`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 pub from finops.domain import Money        # re-export Money from this module
@@ -87,7 +87,7 @@ Sema draws a clean line between two orthogonal axes:
 - **Standard-library modules** (`math`, `io`, `http`, and the `std.*` libraries)
   are *APIs you call*. They must be brought in with an **explicit `import`**.
 
-**Named real-context fragment — `language-modules-5`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-modules-5`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 import math                  # numeric functions + constants

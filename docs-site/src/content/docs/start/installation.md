@@ -43,7 +43,7 @@ Clone the repository and build the release binary from the `sema/` directory:
 Foreign shell commands — use the stated working directory and prerequisites; not a standalone Sema program.
 
 ```bash
-git clone https://github.com/Xpitfire/sema
+git clone https://github.com/sftwrk/sema
 cd sema
 cargo build --release
 ```
@@ -96,7 +96,7 @@ For real generation, build `real-model`, provision the actual files and configur
 configure an admitted `models.bundle`. The bundle and legacy path settings are
 mutually exclusive. Remove deterministic test mode and any fixture provider;
 otherwise you have not exercised the intended real backend. See the
-[model artifact contract](https://github.com/Xpitfire/sema/blob/main/docs/PRODUCTION-READINESS.md)
+[model artifact contract](https://github.com/sftwrk/sema/blob/main/docs/PRODUCTION-READINESS.md)
 and [providers](/guides/packaging/) for configuration and authority boundaries.
 A model declaration names a binding; it does not itself install assets.
 

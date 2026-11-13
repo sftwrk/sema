@@ -1,9 +1,9 @@
 [submodule "examples/biological-computer"]
 	path = examples/biological-computer
-	url = https://github.com/Xpitfire/sema-biological-computer.git
+	url = https://github.com/sftwrk/sema-biological-computer.git
 [submodule "examples/magna-ev-digital-twin"]
 	path = examples/magna-ev-digital-twin
-	url = https://github.com/Xpitfire/sema-magna-ev-digital-twin.git
+	url = https://github.com/sftwrk/sema-magna-ev-digital-twin.git
 [submodule "flymatter"]
 	path = flymatter
-	url = https://github.com/Xpitfire/sema-flymatter.git
+	url = https://github.com/sftwrk/sema-flymatter.git

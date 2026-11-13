@@ -195,11 +195,11 @@ FFI/opaque values need adapters before they become `Semantic`.
 
 - Embedding computation is **tiered**: default tier is an always-resident static-embedding
   model (~30 MB, hot-loop viable at ~40 µs/sentence CPU); escalation to a transformer embedder
-  is explicit or scheduler-driven ([06](https://github.com/Xpitfire/sema/blob/main/docs/research/06-runtime-substrate.md)). The tier is part
+  is explicit or scheduler-driven ([06](https://github.com/sftwrk/sema/blob/main/docs/research/06-runtime-substrate.md)). The tier is part
   of the judge identity (§3.3).
 - Because `~=` sites are compiler-visible IR operations, the optimizer may hoist embeddings out
   of loops, batch cold misses, and pre-embed string literals into the binary
-  ([06](https://github.com/Xpitfire/sema/blob/main/docs/research/06-runtime-substrate.md)) — an optimization no library can perform.
+  ([06](https://github.com/sftwrk/sema/blob/main/docs/research/06-runtime-substrate.md)) — an optimization no library can perform.
 - Embeddings never change observable semantics except through the graded operators of §5.1.
 
 **Complete executable project — `language-article`.** Save the Sema block as `src/main.sema` in a project with `sema.toml`; an empty manifest is sufficient. Its assertions are acceptance criteria, not a claim of a run in this document.
@@ -249,7 +249,7 @@ graded value travels with its subject, the pair is written `(T, Sim)` — there 
 `Sim` is the single graded-truth substrate: `~=` scores, contract `check` results, and
 `semantics()` scores all inhabit it, so thresholding, evidence reporting, and the guarantee map
 treat them uniformly (BAML's `@check`-as-metadata generalized,
-[04 §2.2](https://github.com/Xpitfire/sema/blob/main/docs/research/04-ai-native-languages.md)).
+[04 §2.2](https://github.com/sftwrk/sema/blob/main/docs/research/04-ai-native-languages.md)).
 
 **Coercion to control flow** is explicit or calibrated, never silent:
 
@@ -261,7 +261,7 @@ treat them uniformly (BAML's `@check`-as-metadata generalized,
 - `if (a ~= b).score > 0.9:` is always legal but the region types as `best_effort` unless the
   literal threshold is itself certified against a calibration set.
 - Uncalibrated judges compile with a warning and type as `best_effort`; they cannot guard
-  `proved` or `checked` regions ([05 §6.2](https://github.com/Xpitfire/sema/blob/main/docs/research/05-pl-theory-guarantees.md)).
+  `proved` or `checked` regions ([05 §6.2](https://github.com/sftwrk/sema/blob/main/docs/research/05-pl-theory-guarantees.md)).
 - The `if` rule generalizes to every **boolean coercion context** — `while` conditions,
   boolean operands, and a `bool`-returning position such as `return semantics(...)`: a
   calibrated verdict coerces with the enclosing region (and, through the signature's
@@ -278,7 +278,7 @@ calibration set is bound (package- or module-level binding). Corpus examples tha
 
 **Non-properties, stated in the spec:** `~=` is reflexive and symmetric by construction, but
 **not transitive** — it is similarity, not equivalence
-([05 §5 guarantee map](https://github.com/Xpitfire/sema/blob/main/docs/research/05-pl-theory-guarantees.md)). Chained rewriting that assumes
+([05 §5 guarantee map](https://github.com/sftwrk/sema/blob/main/docs/research/05-pl-theory-guarantees.md)). Chained rewriting that assumes
 transitivity is a compile-time error.
 
 *Rejected alternative:* full provenance-semiring propagation of graded truth through all
@@ -355,7 +355,7 @@ policy-sensitive `semantics(...)` sites, not harmless class-level traits.
 Every value carries a trust label from the lattice `untrusted < validated < trusted`
 (FIDES-style product of integrity with type,
 [arXiv:2505.23643](https://arxiv.org/abs/2505.23643);
-[08](https://github.com/Xpitfire/sema/blob/main/docs/research/08-policy-governance.md)). Sources are language constructs, so labeling is
+[08](https://github.com/sftwrk/sema/blob/main/docs/research/08-policy-governance.md)). Sources are language constructs, so labeling is
 nearly annotation-free: `simulate` outputs, network/file reads, and FFI returns are born
 `untrusted`; string literals and pure computation over `trusted` inputs are `trusted`.
 Sinks (`code.exec`, `proc.spawn`, SQL identifiers/fragments, tool dispatch, `ported` splice-in) require `trusted`.
@@ -378,7 +378,7 @@ produces can ever run."
 
 Sema types **effects in rows** on function signatures, Koka-style
 ([Leijen, POPL 2017](https://dl.acm.org/doi/10.1145/3009837.3009872);
-[05 §3.3](https://github.com/Xpitfire/sema/blob/main/docs/research/05-pl-theory-guarantees.md)). This list is the **one canonical effect
+[05 §3.3](https://github.com/sftwrk/sema/blob/main/docs/research/05-pl-theory-guarantees.md)). This list is the **one canonical effect
 vocabulary** for the whole doc set (GOVERNANCE.md §3 mirrors it and defers here):
 
 **Non-runnable signature/sketch.** Effect-vocabulary listing, not source code.
@@ -418,7 +418,7 @@ same gate as `fs.*`. `fs.copy` requires source `fs.read` plus destination
   stays `code.exec`-free even when invoked elsewhere.
 - The runtime is an effect-handler stack: record/replay, mocking, batching, and policy
   enforcement are all handlers over these operations
-  ([05 §3.3](https://github.com/Xpitfire/sema/blob/main/docs/research/05-pl-theory-guarantees.md); Pyro Poutines precedent,
+  ([05 §3.3](https://github.com/sftwrk/sema/blob/main/docs/research/05-pl-theory-guarantees.md); Pyro Poutines precedent,
   [arXiv:1810.09538](https://arxiv.org/abs/1810.09538)).
 
 **An omitted row is inferred, never a wildcard.** Writing no `!{...}` does not grant
@@ -787,11 +787,11 @@ conformal/e-process bound under exchangeability; `best_effort` = evaluated but u
 blame-carrying labels naming the generative call at fault (gradual verification lineage:
 [Bader/Aldrich/Tanter VMCAI 2018](http://www.cs.cmu.edu/~aldrich/papers/vmcai2018-gradual-verification.pdf),
 [Gradual C0, POPL 2024](https://dl.acm.org/doi/10.1145/3632927)). The `statistical(α)` point is
-new metatheory Sema must own ([05 §6.10](https://github.com/Xpitfire/sema/blob/main/docs/research/05-pl-theory-guarantees.md)).
+new metatheory Sema must own ([05 §6.10](https://github.com/sftwrk/sema/blob/main/docs/research/05-pl-theory-guarantees.md)).
 
 **Language rule:** a `statistical(α)` obligation requires an active `monitor` on its input
 stream; without one it decays to `best_effort` *at the type level*
-([05 §6.7](https://github.com/Xpitfire/sema/blob/main/docs/research/05-pl-theory-guarantees.md)). The certificate is honest only while the
+([05 §6.7](https://github.com/sftwrk/sema/blob/main/docs/research/05-pl-theory-guarantees.md)). The certificate is honest only while the
 deployment distribution matches calibration, and `monitor` is what guards that assumption.
 The rule applies **per calibrated decision site** — every calibrated `~=` branch and
 `semantics()` guard, not only `simulate` outputs. Where no explicit `monitor` declaration

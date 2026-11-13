@@ -10,7 +10,7 @@ deterministic, and that makes authority conspicuous rather than ambient.
 
 ## The shape of a function
 
-**Named real-context fragment — `language-functions-and-effects-1`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-functions-and-effects-1`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 def candidate_score(bank: BankLine, entry: LedgerEntry) -> f32 !{model.embed}:
@@ -27,7 +27,7 @@ Parameters are typed; the return type follows `->`; the effect row follows the
 return type. Keyword arguments, defaults, `*args`, and `**kwargs` all work as in
 Python:
 
-**Named real-context fragment — `language-functions-and-effects-2`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-functions-and-effects-2`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 def total(*nums) -> int !{}:              # *args -> tuple of surplus positionals
@@ -91,7 +91,7 @@ Two rules make this enforceable rather than aspirational:
   at `bronze` and errors at `silver`+, and the runtime refuses to admit a `!{*}`
   row under any policy that bounds capability.
 
-**Named real-context fragment — `language-functions-and-effects-4`.** Both variants are exercised under distinct names; the inference example deliberately uses bronze rather than claiming silver admission. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-functions-and-effects-4`.** Both variants are exercised under distinct names; the inference example deliberately uses bronze rather than claiming silver admission. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 def summarize_inferred(text: str) -> str:          # no row written → inferred from the body
@@ -131,7 +131,7 @@ Because the effect row is part of the function *type*, a higher-order function
 cannot smuggle effects its own row does not admit. A parameter of function type
 carries its callee's row:
 
-**Named real-context fragment — `language-functions-and-effects-5`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-functions-and-effects-5`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 # This function's own row must admit whatever `render` can do — you can't hide it.
@@ -144,7 +144,7 @@ def render_all(items: list[Renderer], render: (Renderer) -> str !{}) -> str !{}:
 Lambdas are first-class typed closures — same effect-row-in-type discipline as
 named functions. Two spellings, identical meaning:
 
-**Named real-context fragment — `language-functions-and-effects-6`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-functions-and-effects-6`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 inc    = lambda x: x + 1
@@ -161,7 +161,7 @@ that admits only `!{}` is a type error.
 Model calls cost tokens and money. Rather than thread a `(result, usage)` tuple
 through every call, Sema accumulates usage **ambiently** in a scope:
 
-**Complete executable program — `language-functions-and-effects-7`.** Explicit deterministic test engine in the fixture manifest; not evidence of model quality. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Complete executable program — `language-functions-and-effects-7`.** Explicit deterministic test engine in the fixture manifest; not evidence of model quality. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 model writer = model("fixture-writer")

@@ -21,7 +21,7 @@ below.
 
 ## `if` / `elif` / `else`
 
-**Named real-context fragment — `language-control-flow-1`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-control-flow-1`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 def tier(score: f32) -> str !{}:
@@ -37,7 +37,7 @@ A binding made inside an `if` arm is visible after the block — blocks do not o
 new scope. For the concise expression form (only the taken branch is evaluated),
 use the conditional expression `x if cond else y`, which chains:
 
-**Named real-context fragment — `language-control-flow-2`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-control-flow-2`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 label = "hot" if score > 0.9 else ("warm" if score > 0.5 else "cold")
@@ -47,7 +47,7 @@ label = "hot" if score > 0.9 else ("warm" if score > 0.5 else "cold")
 
 `for` iterates any `Iterable` — lists, dicts, sets, ranges, and `Stream[T]`:
 
-**Complete executable program — `language-control-flow-3`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Complete executable program — `language-control-flow-3`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 stream def readings() -> Stream[int] !{}:
@@ -73,7 +73,7 @@ def main() -> int !{observe.record}:
 
 Comprehensions are the expression form of the same protocol:
 
-**Named real-context fragment — `language-control-flow-4`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Named real-context fragment — `language-control-flow-4`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 struct User:
@@ -90,7 +90,7 @@ by_id = {u.id: u for u in users}
 
 ## `while`
 
-**Complete executable program — `language-control-flow-5`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Complete executable program — `language-control-flow-5`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 def main() -> int !{}:
@@ -115,7 +115,7 @@ Alongside `while`/`for`, `loop … until` is the declarative surface for a **bou
 agentic loop**. The body runs, *then* the condition is checked — it is a do-until,
 so it runs **at least once**:
 
-**Complete executable program — `language-control-flow-6`.** Complete finite evidence-accumulation loop; confidence is the observed fraction of this fixed evidence list, not a model-calibrated probability. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Complete executable program — `language-control-flow-6`.** Complete finite evidence-accumulation loop; confidence is the observed fraction of this fixed evidence list, not a model-calibrated probability. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 struct ResearchState:
@@ -147,7 +147,7 @@ A complete finite example using the same `Belief` API as the
 until the Beta-Bernoulli posterior mean crosses a threshold, bounded by the
 evidence available. This numerical threshold alone is not a calibration claim:
 
-**Complete executable program — `language-control-flow-7`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).
+**Complete executable program — `language-control-flow-7`.** Finite inputs and hard assertions are supplied by the named fixture. [Complete fixture files and assertions](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).
 
 ```sema
 from std.belief import Belief

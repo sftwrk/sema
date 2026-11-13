@@ -23,13 +23,13 @@
       "baseline_body_sha256": "befb443ab79ee1355c1619f3a0a2da73da83b1742afb3004b21504740f78330d",
       "body_sha256": "5a96c1ddfd49d475f21ee1b6898166812dd6014a1c461fc264222082de127a3a",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`governance-budget-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.",
+      "label": "**Complete executable project \u2014 [`governance-budget-1`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.",
       "classification": "complete-executable",
       "fixture_id": "governance-budget-1",
       "fixture_ids": [
         "governance-budget-1"
       ],
-      "reason": "**Complete executable project \u2014 [`governance-budget-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference."
+      "reason": "**Complete executable project \u2014 [`governance-budget-1`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference."
     },
     {
       "path": "docs-site/src/content/docs/governance/budget.md",
@@ -37,13 +37,13 @@
       "baseline_body_sha256": "6ebb56bfa0d166f28e5f6949e57b51ab7d89db36eb7483c1e20443a7a6128cae",
       "body_sha256": "9f1823aaca98828cb9690daf95309c9f254d647dc93c73fa333f3bcdd4b121c6",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`governance-budget-2`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.",
+      "label": "**Complete executable project \u2014 [`governance-budget-2`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.",
       "classification": "complete-executable",
       "fixture_id": "governance-budget-2",
       "fixture_ids": [
         "governance-budget-2"
       ],
-      "reason": "**Complete executable project \u2014 [`governance-budget-2`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference."
+      "reason": "**Complete executable project \u2014 [`governance-budget-2`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference."
     },
     {
       "path": "docs-site/src/content/docs/governance/budget.md",
@@ -51,13 +51,13 @@
       "baseline_body_sha256": "13fb11b7218985d56ee609d7fc03f3e5ee041fb342e0cc604207654f4109fb96",
       "body_sha256": "00015e2e24f8cbaf4fc595ff21dffd1a35dbc4891a9b8b21d96201cab3a5521e",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`governance-budget-3`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.",
+      "label": "**Complete executable project \u2014 [`governance-budget-3`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.",
       "classification": "complete-executable",
       "fixture_id": "governance-budget-3",
       "fixture_ids": [
         "governance-budget-3"
       ],
-      "reason": "**Complete executable project \u2014 [`governance-budget-3`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference."
+      "reason": "**Complete executable project \u2014 [`governance-budget-3`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference."
     },
     {
       "path": "docs-site/src/content/docs/governance/budget.md",
@@ -65,13 +65,13 @@
       "baseline_body_sha256": "d9b89d12f2acee584d9df6369436f970a01e79f2df10ed50d1f288681bf7971f",
       "body_sha256": "325be66a364900ce96ea09bcd271737dfef0da7480e785cf153185c768b82ebb",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`governance-budget-4`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.",
+      "label": "**Complete executable project \u2014 [`governance-budget-4`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.",
       "classification": "complete-executable",
       "fixture_id": "governance-budget-4",
       "fixture_ids": [
         "governance-budget-4"
       ],
-      "reason": "**Complete executable project \u2014 [`governance-budget-4`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference."
+      "reason": "**Complete executable project \u2014 [`governance-budget-4`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference."
     },
     {
       "path": "docs-site/src/content/docs/governance/budget.md",
@@ -101,13 +101,13 @@
       "baseline_body_sha256": "8bb0a447136734048b3954a1d9620baffd9cbd1fdaef15e8da1c6ae5c3d093f2",
       "body_sha256": "135b1b90310b64c3d19ad612a5d034272e4dd125e447bd8b6fa8d57529f50253",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`governance-collectors-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
+      "label": "**Complete executable project \u2014 [`governance-collectors-1`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
       "classification": "complete-executable",
       "fixture_id": "governance-collectors-1",
       "fixture_ids": [
         "governance-collectors-1"
       ],
-      "reason": "**Complete executable project \u2014 [`governance-collectors-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
+      "reason": "**Complete executable project \u2014 [`governance-collectors-1`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
     },
     {
       "path": "docs-site/src/content/docs/governance/collectors.md",
@@ -115,7 +115,7 @@
       "baseline_body_sha256": "78fe06e86dcb41aed7e4044cc62b92eeefc7172e9b1a16564b60269f773fbb25",
       "body_sha256": "9f1074bffec4f0a05e4a78517812826d742099245928874748aedc43c9a1e478",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/reconcile.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/reconcile.sema#L33-L36); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/reconcile.sema`](https://github.com/sftwrk/sema/blob/main/examples/finops-ledger/src/reconcile.sema#L33-L36); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "classification": "named-real-context-fragment",
       "source_context": "examples/finops-ledger/src/reconcile.sema",
       "context": {
@@ -145,7 +145,7 @@
       },
       "backend_note": "Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "fixture_ids": [],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/reconcile.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/reconcile.sema#L33-L36); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/reconcile.sema`](https://github.com/sftwrk/sema/blob/main/examples/finops-ledger/src/reconcile.sema#L33-L36); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "corpus_id": "finops-ledger"
     },
     {
@@ -154,7 +154,7 @@
       "baseline_body_sha256": "4850d233b98d7f515267e0f97ccfd50942db24d43d5f2b892cb94399ab8d1aa6",
       "body_sha256": "acd3cb58adbd908b375f523708fd2923dad1320a7d92d4db13ccd4c5ed841e8e",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/reconcile.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/reconcile.sema#L61-L61); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/reconcile.sema`](https://github.com/sftwrk/sema/blob/main/examples/finops-ledger/src/reconcile.sema#L61-L61); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "classification": "named-real-context-fragment",
       "source_context": "examples/finops-ledger/src/reconcile.sema",
       "context": {
@@ -184,7 +184,7 @@
       },
       "backend_note": "Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "fixture_ids": [],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/reconcile.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/reconcile.sema#L61-L61); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/reconcile.sema`](https://github.com/sftwrk/sema/blob/main/examples/finops-ledger/src/reconcile.sema#L61-L61); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "corpus_id": "finops-ledger"
     },
     {
@@ -226,7 +226,7 @@
       "baseline_body_sha256": "51201a95255d6984a869bc06d11b1127a906b01c6b37aa7d25e7d8ff689803ed",
       "body_sha256": "289cc2c92230ea443245aeebfbc0fdacd16d0ed1feb5fc060241b1427b4e53b0",
       "language": "sema",
-      "label": "**Intentional rejection \u2014 [`governance-effects-rejected-operation`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Project checking must reject this source with ``effect `fs.raed` in `broken()` names an unknown operation on the built-in namespace `fs` (canonical: read, write); did you mean `fs.read`?``.",
+      "label": "**Intentional rejection \u2014 [`governance-effects-rejected-operation`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Project checking must reject this source with ``effect `fs.raed` in `broken()` names an unknown operation on the built-in namespace `fs` (canonical: read, write); did you mean `fs.read`?``.",
       "classification": "exact-rejection",
       "fixture_id": "governance-effects-rejected-operation",
       "diagnostic": "effect `fs.raed` in `broken()` names an unknown operation on the built-in namespace `fs` (canonical: read, write); did you mean `fs.read`?",
@@ -234,7 +234,7 @@
       "fixture_ids": [
         "governance-effects-rejected-operation"
       ],
-      "reason": "**Intentional rejection \u2014 [`governance-effects-rejected-operation`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Project checking must reject this source with ``effect `fs.raed` in `broken()` names an unknown operation on the built-in namespace `fs` (canonical: read, write); did you mean `fs.read`?``."
+      "reason": "**Intentional rejection \u2014 [`governance-effects-rejected-operation`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Project checking must reject this source with ``effect `fs.raed` in `broken()` names an unknown operation on the built-in namespace `fs` (canonical: read, write); did you mean `fs.read`?``."
     },
     {
       "path": "docs-site/src/content/docs/governance/effects.md",
@@ -275,7 +275,7 @@
       "baseline_body_sha256": "35a3c97463cb8c97ed79127b570bde01e56c12fbda1297a3cd34a592f3a0b755",
       "body_sha256": "e3c4c1af512067f5bb4bdbdffadc807d2697a23c695284c7e2a507f6652530f6",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/crisis-logistics/src/dispatch.sema`](https://github.com/Xpitfire/sema/blob/main/examples/crisis-logistics/src/dispatch.sema#L147-L150); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/crisis-logistics/src/dispatch.sema`](https://github.com/sftwrk/sema/blob/main/examples/crisis-logistics/src/dispatch.sema#L147-L150); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "classification": "named-real-context-fragment",
       "source_context": "examples/crisis-logistics/src/dispatch.sema",
       "context": {
@@ -305,7 +305,7 @@
       },
       "backend_note": "Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "fixture_ids": [],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/crisis-logistics/src/dispatch.sema`](https://github.com/Xpitfire/sema/blob/main/examples/crisis-logistics/src/dispatch.sema#L147-L150); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/crisis-logistics/src/dispatch.sema`](https://github.com/sftwrk/sema/blob/main/examples/crisis-logistics/src/dispatch.sema#L147-L150); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "corpus_id": "crisis-logistics"
     },
     {
@@ -325,7 +325,7 @@
       "baseline_body_sha256": "456a3c06db601062a5d870bf85bd6666c1d3565d513c65164def77397c65888b",
       "body_sha256": "148bd15b6d2e430af5ef8103f517584790b518b14dabae2082270b52723be299",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/robotics-cell/src/monitors.sema`](https://github.com/Xpitfire/sema/blob/main/examples/robotics-cell/src/monitors.sema#L18-L22); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/robotics-cell/src/monitors.sema`](https://github.com/sftwrk/sema/blob/main/examples/robotics-cell/src/monitors.sema#L18-L22); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "classification": "named-real-context-fragment",
       "source_context": "examples/robotics-cell/src/monitors.sema",
       "context": {
@@ -355,7 +355,7 @@
       },
       "backend_note": "Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "fixture_ids": [],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/robotics-cell/src/monitors.sema`](https://github.com/Xpitfire/sema/blob/main/examples/robotics-cell/src/monitors.sema#L18-L22); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/robotics-cell/src/monitors.sema`](https://github.com/sftwrk/sema/blob/main/examples/robotics-cell/src/monitors.sema#L18-L22); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "corpus_id": "robotics-cell"
     },
     {
@@ -386,7 +386,7 @@
       "baseline_body_sha256": "328e5fb628d0c4ed3a6e943c343a7d5696368cbf9d0aa304fc501b409a0befc7",
       "body_sha256": "328e5fb628d0c4ed3a6e943c343a7d5696368cbf9d0aa304fc501b409a0befc7",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/robotics-cell/src/monitors.sema`](https://github.com/Xpitfire/sema/blob/main/examples/robotics-cell/src/monitors.sema#L24-L28); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/robotics-cell/src/monitors.sema`](https://github.com/sftwrk/sema/blob/main/examples/robotics-cell/src/monitors.sema#L24-L28); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "classification": "named-real-context-fragment",
       "source_context": "examples/robotics-cell/src/monitors.sema",
       "context": {
@@ -416,7 +416,7 @@
       },
       "backend_note": "Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "fixture_ids": [],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/robotics-cell/src/monitors.sema`](https://github.com/Xpitfire/sema/blob/main/examples/robotics-cell/src/monitors.sema#L24-L28); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/robotics-cell/src/monitors.sema`](https://github.com/sftwrk/sema/blob/main/examples/robotics-cell/src/monitors.sema#L24-L28); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "corpus_id": "robotics-cell"
     },
     {
@@ -425,7 +425,7 @@
       "baseline_body_sha256": "34b2b4b804413c6f5cbae1e00053b2418194e32a6e169fe25fd77df06538d5ba",
       "body_sha256": "e11854a8d09b66af1a05120761154b1106c1acbc68a1f69fc39a8519afcae37b",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/robotics-cell/src/monitors.sema`](https://github.com/Xpitfire/sema/blob/main/examples/robotics-cell/src/monitors.sema#L5-L16); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/robotics-cell/src/monitors.sema`](https://github.com/sftwrk/sema/blob/main/examples/robotics-cell/src/monitors.sema#L5-L16); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "classification": "named-real-context-fragment",
       "source_context": "examples/robotics-cell/src/monitors.sema",
       "context": {
@@ -455,7 +455,7 @@
       },
       "backend_note": "Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "fixture_ids": [],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/robotics-cell/src/monitors.sema`](https://github.com/Xpitfire/sema/blob/main/examples/robotics-cell/src/monitors.sema#L5-L16); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/robotics-cell/src/monitors.sema`](https://github.com/sftwrk/sema/blob/main/examples/robotics-cell/src/monitors.sema#L5-L16); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "corpus_id": "robotics-cell"
     },
     {
@@ -464,13 +464,13 @@
       "baseline_body_sha256": "37b015694cd8e7ad5c6b010e0d9ab2fb84a01d6b8bcac2c02ee9fdefc1c80475",
       "body_sha256": "06c928569556873cb13092b5109838b33c138e496b043e2acfad4e7e58e0befb",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`governance-policy-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
+      "label": "**Complete executable project \u2014 [`governance-policy-1`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
       "classification": "complete-executable",
       "fixture_id": "governance-policy-1",
       "fixture_ids": [
         "governance-policy-1"
       ],
-      "reason": "**Complete executable project \u2014 [`governance-policy-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
+      "reason": "**Complete executable project \u2014 [`governance-policy-1`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
     },
     {
       "path": "docs-site/src/content/docs/governance/policy.md",
@@ -511,7 +511,7 @@
       "baseline_body_sha256": "d6915dfe0617dfa1a44c5a9241f91a6566cae6d80791766b4611f401cb2b8493",
       "body_sha256": "f8e0ab0ba49ff1b04bf5583fa64e6c784cd77744bc732ae1f6ea00e64fa8b4c9",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/policies.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/policies.sema#L29-L42); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/policies.sema`](https://github.com/sftwrk/sema/blob/main/examples/finops-ledger/src/policies.sema#L29-L42); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "classification": "named-real-context-fragment",
       "source_context": "examples/finops-ledger/src/policies.sema",
       "context": {
@@ -541,7 +541,7 @@
       },
       "backend_note": "Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "fixture_ids": [],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/policies.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/policies.sema#L29-L42); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/policies.sema`](https://github.com/sftwrk/sema/blob/main/examples/finops-ledger/src/policies.sema#L29-L42); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "corpus_id": "finops-ledger"
     },
     {
@@ -550,7 +550,7 @@
       "baseline_body_sha256": "8e136363c83383fd64e95d0574c2a97e3c891185deb20f86d9c2a474eb728138",
       "body_sha256": "38c912be1a24043cbecdcb273906e48509e8f51bf559363bd3d72ff4cc208e3d",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/crisis-logistics/src/policies.sema`](https://github.com/Xpitfire/sema/blob/main/examples/crisis-logistics/src/policies.sema#L29-L43); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/crisis-logistics/src/policies.sema`](https://github.com/sftwrk/sema/blob/main/examples/crisis-logistics/src/policies.sema#L29-L43); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "classification": "named-real-context-fragment",
       "source_context": "examples/crisis-logistics/src/policies.sema",
       "context": {
@@ -580,7 +580,7 @@
       },
       "backend_note": "Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "fixture_ids": [],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/crisis-logistics/src/policies.sema`](https://github.com/Xpitfire/sema/blob/main/examples/crisis-logistics/src/policies.sema#L29-L43); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/crisis-logistics/src/policies.sema`](https://github.com/sftwrk/sema/blob/main/examples/crisis-logistics/src/policies.sema#L29-L43); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "corpus_id": "crisis-logistics"
     },
     {
@@ -611,7 +611,7 @@
       "baseline_body_sha256": "27e13d814f09427310efba2c533bd066db886091a5902f646ecf5c95906ea405",
       "body_sha256": "27e13d814f09427310efba2c533bd066db886091a5902f646ecf5c95906ea405",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/robotics-cell/src/protocols.sema`](https://github.com/Xpitfire/sema/blob/main/examples/robotics-cell/src/protocols.sema#L6-L18); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/robotics-cell/src/protocols.sema`](https://github.com/sftwrk/sema/blob/main/examples/robotics-cell/src/protocols.sema#L6-L18); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "classification": "named-real-context-fragment",
       "source_context": "examples/robotics-cell/src/protocols.sema",
       "context": {
@@ -640,7 +640,7 @@
       },
       "backend_note": "Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "fixture_ids": [],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/robotics-cell/src/protocols.sema`](https://github.com/Xpitfire/sema/blob/main/examples/robotics-cell/src/protocols.sema#L6-L18); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/robotics-cell/src/protocols.sema`](https://github.com/sftwrk/sema/blob/main/examples/robotics-cell/src/protocols.sema#L6-L18); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "corpus_id": "robotics-cell"
     },
     {
@@ -715,13 +715,13 @@
       "baseline_body_sha256": "8a3eb657f908b6f26ba77d12d9dfd5cc814423f379bf0001acd97e03e57ec41b",
       "body_sha256": "11da9ffda50c9c19192aadbcf47a178df4e7342bf94c1c9b5c218deeb06b5df9",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`governance-supervise-3`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.",
+      "label": "**Complete executable project \u2014 [`governance-supervise-3`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.",
       "classification": "complete-executable",
       "fixture_id": "governance-supervise-3",
       "fixture_ids": [
         "governance-supervise-3"
       ],
-      "reason": "**Complete executable project \u2014 [`governance-supervise-3`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference."
+      "reason": "**Complete executable project \u2014 [`governance-supervise-3`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference."
     },
     {
       "path": "docs-site/src/content/docs/governance/supervise.md",
@@ -740,13 +740,13 @@
       "baseline_body_sha256": "a9a73537bb21a8d3ad49a16443bd2b298beac1545e086f3d81119568a54e1344",
       "body_sha256": "1416981ac9414b74ed9a669cf0030b7867a340fdd66863e8d09cf8e27193654b",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`guides-agent-loops-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
+      "label": "**Complete executable project \u2014 [`guides-agent-loops-1`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
       "classification": "complete-executable",
       "fixture_id": "guides-agent-loops-1",
       "fixture_ids": [
         "guides-agent-loops-1"
       ],
-      "reason": "**Complete executable project \u2014 [`guides-agent-loops-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
+      "reason": "**Complete executable project \u2014 [`guides-agent-loops-1`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
     },
     {
       "path": "docs-site/src/content/docs/guides/agent-loops.md",
@@ -754,13 +754,13 @@
       "baseline_body_sha256": "dd9d12dc1c765ef80f7deb646146dda31915f882df26e34b583bc4ad93393707",
       "body_sha256": "b914697d6f400bfded384f65165fb36b0fabf975363a0db46dba4a3d5c9e1a48",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`guides-agent-loops-2`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
+      "label": "**Complete executable project \u2014 [`guides-agent-loops-2`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
       "classification": "complete-executable",
       "fixture_id": "guides-agent-loops-2",
       "fixture_ids": [
         "guides-agent-loops-2"
       ],
-      "reason": "**Complete executable project \u2014 [`guides-agent-loops-2`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
+      "reason": "**Complete executable project \u2014 [`guides-agent-loops-2`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
     },
     {
       "path": "docs-site/src/content/docs/guides/agent-loops.md",
@@ -768,13 +768,13 @@
       "baseline_body_sha256": "2933f5844a3394292c9cf05e4c5e6d05054dcd47820bf185069c00f08bbccd03",
       "body_sha256": "07fa0f49f39bb7d2ec5f79141c801c94bf8c8730887d3c597e3fce5546b4c141",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`guides-agent-loops-3`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
+      "label": "**Complete executable project \u2014 [`guides-agent-loops-3`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
       "classification": "complete-executable",
       "fixture_id": "guides-agent-loops-3",
       "fixture_ids": [
         "guides-agent-loops-3"
       ],
-      "reason": "**Complete executable project \u2014 [`guides-agent-loops-3`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
+      "reason": "**Complete executable project \u2014 [`guides-agent-loops-3`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
     },
     {
       "path": "docs-site/src/content/docs/guides/agent-loops.md",
@@ -782,13 +782,13 @@
       "baseline_body_sha256": "6ebb56bfa0d166f28e5f6949e57b51ab7d89db36eb7483c1e20443a7a6128cae",
       "body_sha256": "9f1823aaca98828cb9690daf95309c9f254d647dc93c73fa333f3bcdd4b121c6",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`guides-agent-loops-4`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.",
+      "label": "**Complete executable project \u2014 [`guides-agent-loops-4`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.",
       "classification": "complete-executable",
       "fixture_id": "guides-agent-loops-4",
       "fixture_ids": [
         "guides-agent-loops-4"
       ],
-      "reason": "**Complete executable project \u2014 [`guides-agent-loops-4`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference."
+      "reason": "**Complete executable project \u2014 [`guides-agent-loops-4`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference."
     },
     {
       "path": "docs-site/src/content/docs/guides/agent-loops.md",
@@ -796,13 +796,13 @@
       "baseline_body_sha256": "13fb11b7218985d56ee609d7fc03f3e5ee041fb342e0cc604207654f4109fb96",
       "body_sha256": "00015e2e24f8cbaf4fc595ff21dffd1a35dbc4891a9b8b21d96201cab3a5521e",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`guides-agent-loops-5`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.",
+      "label": "**Complete executable project \u2014 [`guides-agent-loops-5`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.",
       "classification": "complete-executable",
       "fixture_id": "guides-agent-loops-5",
       "fixture_ids": [
         "guides-agent-loops-5"
       ],
-      "reason": "**Complete executable project \u2014 [`guides-agent-loops-5`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference."
+      "reason": "**Complete executable project \u2014 [`guides-agent-loops-5`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference."
     },
     {
       "path": "docs-site/src/content/docs/guides/agent-loops.md",
@@ -821,13 +821,13 @@
       "baseline_body_sha256": "b7a51560fa3411884b176362640551b8a25198b9d402f1d96011b9c2d3a52fff",
       "body_sha256": "119874daa36af59f45fe01808080adb762c88feb636d053d28357927362a20d5",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`guides-agent-loops-7`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.",
+      "label": "**Complete executable project \u2014 [`guides-agent-loops-7`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.",
       "classification": "complete-executable",
       "fixture_id": "guides-agent-loops-7",
       "fixture_ids": [
         "guides-agent-loops-7"
       ],
-      "reason": "**Complete executable project \u2014 [`guides-agent-loops-7`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference."
+      "reason": "**Complete executable project \u2014 [`guides-agent-loops-7`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference."
     },
     {
       "path": "docs-site/src/content/docs/guides/agent-loops.md",
@@ -835,13 +835,13 @@
       "baseline_body_sha256": "33f94a98775821203aa5a6db305a4ff4968a617d81613e12f08df5aca3ecc92c",
       "body_sha256": "3a59767b4e7d5c56f13a7a52d68e5b5fb6bba4f9e1dfc800969f6cd59d0ca7d1",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`guides-agent-loops-8`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.",
+      "label": "**Complete executable project \u2014 [`guides-agent-loops-8`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.",
       "classification": "complete-executable",
       "fixture_id": "guides-agent-loops-8",
       "fixture_ids": [
         "guides-agent-loops-8"
       ],
-      "reason": "**Complete executable project \u2014 [`guides-agent-loops-8`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference."
+      "reason": "**Complete executable project \u2014 [`guides-agent-loops-8`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference."
     },
     {
       "path": "docs-site/src/content/docs/guides/agent-loops.md",
@@ -860,7 +860,7 @@
       "baseline_body_sha256": "c18216ee0d60c26e25eb8e42a7183e1ab72061c236cf94a5f842476d3531745a",
       "body_sha256": "298dd86d23702403dae915d2f55d62bae4916bcdd202f8d77ebc0bd2b9863575",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`guides-agents-research`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs. Its model operations explicitly use deterministic fixture mode; this is not real model inference.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`guides-agents-research`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs. Its model operations explicitly use deterministic fixture mode; this is not real model inference.",
       "classification": "named-real-context-fragment",
       "fixture_id": "guides-agents-research",
       "context_path": "src/main.sema",
@@ -874,7 +874,7 @@
       "fixture_ids": [
         "guides-agents-research"
       ],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`guides-agents-research`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs. Its model operations explicitly use deterministic fixture mode; this is not real model inference."
+      "reason": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`guides-agents-research`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs. Its model operations explicitly use deterministic fixture mode; this is not real model inference."
     },
     {
       "path": "docs-site/src/content/docs/guides/agents-and-circuits.md",
@@ -882,7 +882,7 @@
       "baseline_body_sha256": "e52a7d58737dfd69e106aacb1d417bdf34fbe18bf890c8f38933a9c2e23a35ae",
       "body_sha256": "e52a7d58737dfd69e106aacb1d417bdf34fbe18bf890c8f38933a9c2e23a35ae",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`guides-agents-research`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs. Its model operations explicitly use deterministic fixture mode; this is not real model inference.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`guides-agents-research`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs. Its model operations explicitly use deterministic fixture mode; this is not real model inference.",
       "classification": "named-real-context-fragment",
       "fixture_id": "guides-agents-research",
       "context_path": "src/main.sema",
@@ -896,7 +896,7 @@
       "fixture_ids": [
         "guides-agents-research"
       ],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`guides-agents-research`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs. Its model operations explicitly use deterministic fixture mode; this is not real model inference."
+      "reason": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`guides-agents-research`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs. Its model operations explicitly use deterministic fixture mode; this is not real model inference."
     },
     {
       "path": "docs-site/src/content/docs/guides/agents-and-circuits.md",
@@ -926,7 +926,7 @@
       "baseline_body_sha256": "f70ab9cccef670ee8b602ade28bd7462b925542ea1e7db487fae5a0109ce903c",
       "body_sha256": "44d57ab9d23725520ea44865486c951be0a1cc429a04712b17fa1b4f29d4be3a",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/agent-software/src/main.sema`](https://github.com/Xpitfire/sema/blob/main/examples/agent-software/src/main.sema#L64-L71); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/agent-software/src/main.sema`](https://github.com/sftwrk/sema/blob/main/examples/agent-software/src/main.sema#L64-L71); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "classification": "named-real-context-fragment",
       "source_context": "examples/agent-software/src/main.sema",
       "context": {
@@ -956,7 +956,7 @@
       },
       "backend_note": "Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "fixture_ids": [],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/agent-software/src/main.sema`](https://github.com/Xpitfire/sema/blob/main/examples/agent-software/src/main.sema#L64-L71); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/agent-software/src/main.sema`](https://github.com/sftwrk/sema/blob/main/examples/agent-software/src/main.sema#L64-L71); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "corpus_id": "agent-software"
     },
     {
@@ -1009,7 +1009,7 @@
       "baseline_body_sha256": "9a9061efafa23efa98ecebf79557990a1da585e960ac1b0f2d1846da5148d6a0",
       "body_sha256": "5987e6da02d7132ac531657f2181f711571996cf39527a94983a62edda51a287",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`crates/sema-runtime/assets/stdlib/sema/document.sema`](https://github.com/Xpitfire/sema/blob/main/crates/sema-runtime/assets/stdlib/sema/document.sema#L12-L20); use the containing project, not this block alone.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`crates/sema-runtime/assets/stdlib/sema/document.sema`](https://github.com/sftwrk/sema/blob/main/crates/sema-runtime/assets/stdlib/sema/document.sema#L12-L20); use the containing project, not this block alone.",
       "classification": "named-real-context-fragment",
       "source_context": "crates/sema-runtime/assets/stdlib/sema/document.sema",
       "context": {
@@ -1021,7 +1021,7 @@
       "fixture_ids": [
         "stdlib-document"
       ],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`crates/sema-runtime/assets/stdlib/sema/document.sema`](https://github.com/Xpitfire/sema/blob/main/crates/sema-runtime/assets/stdlib/sema/document.sema#L12-L20); use the containing project, not this block alone."
+      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`crates/sema-runtime/assets/stdlib/sema/document.sema`](https://github.com/sftwrk/sema/blob/main/crates/sema-runtime/assets/stdlib/sema/document.sema#L12-L20); use the containing project, not this block alone."
     },
     {
       "path": "docs-site/src/content/docs/guides/documents.md",
@@ -1029,13 +1029,13 @@
       "baseline_body_sha256": "2171fe3ca715eee4fa09e554119bed3de9e3aef297e22f064b35eaf3cd2ed910",
       "body_sha256": "d0ef11bfe712824ec81c897c2ff45dc548a778748726e1df92a6c25b29ce6427",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`guides-documents-2`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
+      "label": "**Complete executable project \u2014 [`guides-documents-2`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
       "classification": "complete-executable",
       "fixture_id": "guides-documents-2",
       "fixture_ids": [
         "guides-documents-2"
       ],
-      "reason": "**Complete executable project \u2014 [`guides-documents-2`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
+      "reason": "**Complete executable project \u2014 [`guides-documents-2`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
     },
     {
       "path": "docs-site/src/content/docs/guides/documents.md",
@@ -1043,7 +1043,7 @@
       "baseline_body_sha256": "b68dc2d9219a08c25c2bc10e2bd1e31140d9fbb7e4076d380f17f18255d93c50",
       "body_sha256": "9724ed82171f9260ba8e9c9fbb6256de97d8e93823717ad650f1942f722f756b",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/reporting.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/reporting.sema#L17-L29); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/reporting.sema`](https://github.com/sftwrk/sema/blob/main/examples/finops-ledger/src/reporting.sema#L17-L29); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "classification": "named-real-context-fragment",
       "source_context": "examples/finops-ledger/src/reporting.sema",
       "context": {
@@ -1072,7 +1072,7 @@
       },
       "backend_note": "Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "fixture_ids": [],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/reporting.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/reporting.sema#L17-L29); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/reporting.sema`](https://github.com/sftwrk/sema/blob/main/examples/finops-ledger/src/reporting.sema#L17-L29); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "corpus_id": "finops-ledger"
     },
     {
@@ -1081,7 +1081,7 @@
       "baseline_body_sha256": "c423bf577a76706474a185539bd862ad4aa6bb21492d0df00c665c5f424cb4f2",
       "body_sha256": "43a1e448fa604490742eb9e05cc1698661198c760102e36df8cedaad37a6f474",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/reporting.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/reporting.sema#L57-L75); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/reporting.sema`](https://github.com/sftwrk/sema/blob/main/examples/finops-ledger/src/reporting.sema#L57-L75); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "classification": "named-real-context-fragment",
       "source_context": "examples/finops-ledger/src/reporting.sema",
       "context": {
@@ -1110,7 +1110,7 @@
       },
       "backend_note": "Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "fixture_ids": [],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/reporting.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/reporting.sema#L57-L75); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/reporting.sema`](https://github.com/sftwrk/sema/blob/main/examples/finops-ledger/src/reporting.sema#L57-L75); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "corpus_id": "finops-ledger"
     },
     {
@@ -1119,13 +1119,13 @@
       "baseline_body_sha256": "d981faef9853941f2a47ef09835511800f556c4486c7b7810e10f0d064dd2f0e",
       "body_sha256": "643e00afab1b2a0b31521bc44f82db6eb784e54a6841545d9c4057a65ee38bbc",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`guides-documents-5`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
+      "label": "**Complete executable project \u2014 [`guides-documents-5`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
       "classification": "complete-executable",
       "fixture_id": "guides-documents-5",
       "fixture_ids": [
         "guides-documents-5"
       ],
-      "reason": "**Complete executable project \u2014 [`guides-documents-5`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
+      "reason": "**Complete executable project \u2014 [`guides-documents-5`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
     },
     {
       "path": "docs-site/src/content/docs/guides/documents.md",
@@ -1166,7 +1166,7 @@
       "baseline_body_sha256": "66f8b7b8bace6c38185bcccd7aec45a0137d259988963cca55de85c0aacc656e",
       "body_sha256": "357171e31d0738ec424ea8a048d299ddfba28157317be37113fd1291fa746cb8",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`sdk/sema/src/ai.sema`](https://github.com/Xpitfire/sema/blob/main/sdk/sema/src/ai.sema#L68-L90); use the containing project, not this block alone. The canonical module imports python and tools. These Python adapters require ffi.call plus their declared process/filesystem capabilities and actual installed dependencies; deterministic engine mode does not replace them.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`sdk/sema/src/ai.sema`](https://github.com/sftwrk/sema/blob/main/sdk/sema/src/ai.sema#L68-L90); use the containing project, not this block alone. The canonical module imports python and tools. These Python adapters require ffi.call plus their declared process/filesystem capabilities and actual installed dependencies; deterministic engine mode does not replace them.",
       "classification": "named-real-context-fragment",
       "source_context": "sdk/sema/src/ai.sema",
       "context": {
@@ -1178,7 +1178,7 @@
       },
       "backend_note": "The canonical module imports python and tools. These Python adapters require ffi.call plus their declared process/filesystem capabilities and actual installed dependencies; deterministic engine mode does not replace them.",
       "fixture_ids": [],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`sdk/sema/src/ai.sema`](https://github.com/Xpitfire/sema/blob/main/sdk/sema/src/ai.sema#L68-L90); use the containing project, not this block alone. The canonical module imports python and tools. These Python adapters require ffi.call plus their declared process/filesystem capabilities and actual installed dependencies; deterministic engine mode does not replace them.",
+      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`sdk/sema/src/ai.sema`](https://github.com/sftwrk/sema/blob/main/sdk/sema/src/ai.sema#L68-L90); use the containing project, not this block alone. The canonical module imports python and tools. These Python adapters require ffi.call plus their declared process/filesystem capabilities and actual installed dependencies; deterministic engine mode does not replace them.",
       "corpus_id": "sdk-multimodal",
       "corpus_profile": "fixture-bridge"
     },
@@ -1188,7 +1188,7 @@
       "baseline_body_sha256": "cfa8f32986f169ee1a0b93e4dbc66b43edef59f25d6f4b7b674f5c44bea9db60",
       "body_sha256": "14134e67f6278055eb21c2df5011d6b1885939e88519397c9e61855383c4f33c",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/sdk-multimodal/src/main.sema`](https://github.com/Xpitfire/sema/blob/main/examples/sdk-multimodal/src/main.sema#L1-L36); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/sdk-multimodal/src/main.sema`](https://github.com/sftwrk/sema/blob/main/examples/sdk-multimodal/src/main.sema#L1-L36); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "classification": "named-real-context-fragment",
       "source_context": "examples/sdk-multimodal/src/main.sema",
       "context": {
@@ -1234,7 +1234,7 @@
       "fixture_ids": [
         "guides-multimodal-consumer"
       ],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/sdk-multimodal/src/main.sema`](https://github.com/Xpitfire/sema/blob/main/examples/sdk-multimodal/src/main.sema#L1-L36); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements."
+      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/sdk-multimodal/src/main.sema`](https://github.com/sftwrk/sema/blob/main/examples/sdk-multimodal/src/main.sema#L1-L36); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements."
     },
     {
       "path": "docs-site/src/content/docs/guides/multimodal.md",
@@ -1286,7 +1286,7 @@
       "baseline_body_sha256": "c992a0dbf3f07014c3253055cf5eb0eeceddca7178cd43354047d680be84fa4f",
       "body_sha256": "c992a0dbf3f07014c3253055cf5eb0eeceddca7178cd43354047d680be84fa4f",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`guides-packaging-stdlib-imports`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`guides-packaging-stdlib-imports`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs.",
       "classification": "named-real-context-fragment",
       "fixture_id": "guides-packaging-stdlib-imports",
       "context_path": "src/main.sema",
@@ -1300,7 +1300,7 @@
       "fixture_ids": [
         "guides-packaging-stdlib-imports"
       ],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`guides-packaging-stdlib-imports`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs."
+      "reason": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`guides-packaging-stdlib-imports`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs."
     },
     {
       "path": "docs-site/src/content/docs/guides/packaging.md",
@@ -1319,7 +1319,7 @@
       "baseline_body_sha256": "dc06a20530c8797198e5f7899015b5ac2755a8b919a0ba6b580bb712be4614ef",
       "body_sha256": "6357f912305865830ae0256b7a677ee644f21ae05ef1107fa4ef3f776490c4e5",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/config.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/config.sema#L5-L26); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/config.sema`](https://github.com/sftwrk/sema/blob/main/examples/finops-ledger/src/config.sema#L5-L26); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "classification": "named-real-context-fragment",
       "source_context": "examples/finops-ledger/src/config.sema",
       "context": {
@@ -1349,7 +1349,7 @@
       },
       "backend_note": "Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "fixture_ids": [],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/config.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/config.sema#L5-L26); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/config.sema`](https://github.com/sftwrk/sema/blob/main/examples/finops-ledger/src/config.sema#L5-L26); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "corpus_id": "finops-ledger"
     },
     {
@@ -1358,7 +1358,7 @@
       "baseline_body_sha256": "3d4923cb8e5af47949d7f42a134a62c270fda9aaf85db55aa1d7b3cd182a889c",
       "body_sha256": "91c8d93172e571657933f62c7eb7899b48779e8c85e307868d277bfb66ee7f30",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/config.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/config.sema#L44-L59); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/config.sema`](https://github.com/sftwrk/sema/blob/main/examples/finops-ledger/src/config.sema#L44-L59); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "classification": "named-real-context-fragment",
       "source_context": "examples/finops-ledger/src/config.sema",
       "context": {
@@ -1388,7 +1388,7 @@
       },
       "backend_note": "Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "fixture_ids": [],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/config.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/config.sema#L44-L59); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/config.sema`](https://github.com/sftwrk/sema/blob/main/examples/finops-ledger/src/config.sema#L44-L59); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "corpus_id": "finops-ledger"
     },
     {
@@ -1397,7 +1397,7 @@
       "baseline_body_sha256": "7a7cca031d0b1a440ed7146434ff48a442099c7c5c735e58a49ee05b1276b4d5",
       "body_sha256": "9620e182a4cb901e48b4328307fd0324e2309c9cabe457f7b8794945a3204c4a",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/main.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/main.sema#L27-L31); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/main.sema`](https://github.com/sftwrk/sema/blob/main/examples/finops-ledger/src/main.sema#L27-L31); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "classification": "named-real-context-fragment",
       "source_context": "examples/finops-ledger/src/main.sema",
       "context": {
@@ -1427,7 +1427,7 @@
       },
       "backend_note": "Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "fixture_ids": [],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/main.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/main.sema#L27-L31); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/main.sema`](https://github.com/sftwrk/sema/blob/main/examples/finops-ledger/src/main.sema#L27-L31); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "corpus_id": "finops-ledger"
     },
     {
@@ -1458,13 +1458,13 @@
       "baseline_body_sha256": "1652b9de046105c267264cfc8865328ed026b10e4d08db5ff2c188c6bc0f48e3",
       "body_sha256": "483d27b583f7415deabadbaf2310ee44bb7ca62eacdefab9efd63d7aaee4438e",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`guides-physics-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
+      "label": "**Complete executable project \u2014 [`guides-physics-1`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
       "classification": "complete-executable",
       "fixture_id": "guides-physics-1",
       "fixture_ids": [
         "guides-physics-1"
       ],
-      "reason": "**Complete executable project \u2014 [`guides-physics-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
+      "reason": "**Complete executable project \u2014 [`guides-physics-1`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
     },
     {
       "path": "docs-site/src/content/docs/guides/physics.md",
@@ -1472,13 +1472,13 @@
       "baseline_body_sha256": "587208b8022d60103c7ebce2e4be47aa2bb83e8fc9ca8612d0352ea735451584",
       "body_sha256": "96220b13ac34a155046c002f93e5074e52ec4b3d5d007cbf8cfef079edda031a",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`guides-physics-2`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
+      "label": "**Complete executable project \u2014 [`guides-physics-2`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
       "classification": "complete-executable",
       "fixture_id": "guides-physics-2",
       "fixture_ids": [
         "guides-physics-2"
       ],
-      "reason": "**Complete executable project \u2014 [`guides-physics-2`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
+      "reason": "**Complete executable project \u2014 [`guides-physics-2`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
     },
     {
       "path": "docs-site/src/content/docs/guides/physics.md",
@@ -1486,13 +1486,13 @@
       "baseline_body_sha256": "c7a8c6dade3c5752b564dc954856d54ddf0faaf0c705f4d505e29fe2070d3dd4",
       "body_sha256": "6b0737fc4a7c8d8d9ced8594ae60fdce205b08a8264109f2737a279c92f82a33",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`guides-physics-3`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
+      "label": "**Complete executable project \u2014 [`guides-physics-3`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
       "classification": "complete-executable",
       "fixture_id": "guides-physics-3",
       "fixture_ids": [
         "guides-physics-3"
       ],
-      "reason": "**Complete executable project \u2014 [`guides-physics-3`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
+      "reason": "**Complete executable project \u2014 [`guides-physics-3`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
     },
     {
       "path": "docs-site/src/content/docs/guides/physics.md",
@@ -1500,7 +1500,7 @@
       "baseline_body_sha256": "17aa4fbfa6673cd71d09489bb29401e6e6572e8063afb19e40effd4dad5fcb19",
       "body_sha256": "17aa4fbfa6673cd71d09489bb29401e6e6572e8063afb19e40effd4dad5fcb19",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`guides-physics-group-response`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`guides-physics-group-response`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs.",
       "classification": "named-real-context-fragment",
       "fixture_id": "guides-physics-group-response",
       "context_path": "src/main.sema",
@@ -1514,7 +1514,7 @@
       "fixture_ids": [
         "guides-physics-group-response"
       ],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`guides-physics-group-response`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs."
+      "reason": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`guides-physics-group-response`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs."
     },
     {
       "path": "docs-site/src/content/docs/guides/physics.md",
@@ -1522,7 +1522,7 @@
       "baseline_body_sha256": "c98f5c2d7a710023ff8863093d99df9c7c2685a3369fb8173823b295c9167b29",
       "body_sha256": "56a29392f5f966a86fbd2994466de3fe7c4b73cf9685abba989040e2463e596e",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`guides-physics-group-response`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`guides-physics-group-response`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs.",
       "classification": "named-real-context-fragment",
       "fixture_id": "guides-physics-group-response",
       "context_path": "src/main.sema",
@@ -1536,7 +1536,7 @@
       "fixture_ids": [
         "guides-physics-group-response"
       ],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`guides-physics-group-response`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs."
+      "reason": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`guides-physics-group-response`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs."
     },
     {
       "path": "docs-site/src/content/docs/guides/python-interop.md",
@@ -1544,13 +1544,13 @@
       "baseline_body_sha256": "ca4a797f599822561e55f11326924b75839e19615360286f72b6dc5d6b7a91e1",
       "body_sha256": "4ec7b8c45a11aba016ce074abf482f2ae94c55aa91ee8b29138f66844102b29e",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`guides-python-interop-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Required: SEMA_PYTHON must name the admitted Python interpreter with numpy==2.4.6 installed; ffi.call authority is required; no deterministic substitute.",
+      "label": "**Complete executable project \u2014 [`guides-python-interop-1`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Required: SEMA_PYTHON must name the admitted Python interpreter with numpy==2.4.6 installed; ffi.call authority is required; no deterministic substitute.",
       "classification": "complete-executable",
       "fixture_id": "guides-python-interop-1",
       "fixture_ids": [
         "guides-python-interop-1"
       ],
-      "reason": "**Complete executable project \u2014 [`guides-python-interop-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Required: SEMA_PYTHON must name the admitted Python interpreter with numpy==2.4.6 installed; ffi.call authority is required; no deterministic substitute."
+      "reason": "**Complete executable project \u2014 [`guides-python-interop-1`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Required: SEMA_PYTHON must name the admitted Python interpreter with numpy==2.4.6 installed; ffi.call authority is required; no deterministic substitute."
     },
     {
       "path": "docs-site/src/content/docs/guides/python-interop.md",
@@ -1558,7 +1558,7 @@
       "baseline_body_sha256": "edaf5dc41c067534fd9c95610c5001bb4ade79bb75cd6373d61c6f5372f02418",
       "body_sha256": "f427d60a1f9c289949ceb4430ed775cd53cdb8bffc05e167ec92c0e38261396d",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/trial-safety/src/intake.sema`](https://github.com/Xpitfire/sema/blob/main/examples/trial-safety/src/intake.sema#L7-L7); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/trial-safety/src/intake.sema`](https://github.com/sftwrk/sema/blob/main/examples/trial-safety/src/intake.sema#L7-L7); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "classification": "named-real-context-fragment",
       "source_context": "examples/trial-safety/src/intake.sema",
       "context": {
@@ -1588,7 +1588,7 @@
       },
       "backend_note": "Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "fixture_ids": [],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/trial-safety/src/intake.sema`](https://github.com/Xpitfire/sema/blob/main/examples/trial-safety/src/intake.sema#L7-L7); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/trial-safety/src/intake.sema`](https://github.com/sftwrk/sema/blob/main/examples/trial-safety/src/intake.sema#L7-L7); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "corpus_id": "trial-safety"
     },
     {
@@ -1608,7 +1608,7 @@
       "baseline_body_sha256": "953b2f4f7ae6c6f11082b6d67db8f0796271cef55f4a7a3d59d24ddbc54c4221",
       "body_sha256": "b3cf17c7f064401634306c0cd4ac0703b20485349ea630e78099007a10125746",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/hybrid-interop/src/bridges.sema`](https://github.com/Xpitfire/sema/blob/main/examples/hybrid-interop/src/bridges.sema#L5-L13); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/hybrid-interop/src/bridges.sema`](https://github.com/sftwrk/sema/blob/main/examples/hybrid-interop/src/bridges.sema#L5-L13); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "classification": "named-real-context-fragment",
       "source_context": "examples/hybrid-interop/src/bridges.sema",
       "context": {
@@ -1637,7 +1637,7 @@
       },
       "backend_note": "Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "fixture_ids": [],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/hybrid-interop/src/bridges.sema`](https://github.com/Xpitfire/sema/blob/main/examples/hybrid-interop/src/bridges.sema#L5-L13); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/hybrid-interop/src/bridges.sema`](https://github.com/sftwrk/sema/blob/main/examples/hybrid-interop/src/bridges.sema#L5-L13); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "corpus_id": "hybrid-interop"
     },
     {
@@ -1646,7 +1646,7 @@
       "baseline_body_sha256": "fd887bb2bace8f8764b81abd8a224197246ea6b215293d929f18a676861e610f",
       "body_sha256": "6ca0b8ac1743b1e15f26009821f4200d8dad6b13272b20422b69594bee24110b",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/hybrid-interop/src/pipeline.sema`](https://github.com/Xpitfire/sema/blob/main/examples/hybrid-interop/src/pipeline.sema#L13-L14); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/hybrid-interop/src/pipeline.sema`](https://github.com/sftwrk/sema/blob/main/examples/hybrid-interop/src/pipeline.sema#L13-L14); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "classification": "named-real-context-fragment",
       "source_context": "examples/hybrid-interop/src/pipeline.sema",
       "context": {
@@ -1675,7 +1675,7 @@
       },
       "backend_note": "Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "fixture_ids": [],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/hybrid-interop/src/pipeline.sema`](https://github.com/Xpitfire/sema/blob/main/examples/hybrid-interop/src/pipeline.sema#L13-L14); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/hybrid-interop/src/pipeline.sema`](https://github.com/sftwrk/sema/blob/main/examples/hybrid-interop/src/pipeline.sema#L13-L14); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "corpus_id": "hybrid-interop"
     },
     {
@@ -1706,7 +1706,7 @@
       "baseline_body_sha256": "aad432a40dbf42aaef18a42a62dc5ff516d5a38e8631d8b643779b300c3f7894",
       "body_sha256": "aad432a40dbf42aaef18a42a62dc5ff516d5a38e8631d8b643779b300c3f7894",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`guides-reflection-template`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`guides-reflection-template`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs.",
       "classification": "named-real-context-fragment",
       "fixture_id": "guides-reflection-template",
       "context_path": "src/main.sema",
@@ -1720,7 +1720,7 @@
       "fixture_ids": [
         "guides-reflection-template"
       ],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`guides-reflection-template`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs."
+      "reason": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`guides-reflection-template`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs."
     },
     {
       "path": "docs-site/src/content/docs/guides/reflection.md",
@@ -1728,7 +1728,7 @@
       "baseline_body_sha256": "8f24a5d88407cbb52edc8fff40251bbf97cf477679b171991fa26b6afa26c02d",
       "body_sha256": "675a36778bb46a9ced0e42385cef0bedcf35a6758da4d858facfe65f596fb5bb",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`language-generated-scorer`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Required: a real-model-enabled CLI and compatible GGUF/tokenizer assets installed at the manifest paths; generation is not mocked SEMA_DOCS_GGUF and SEMA_DOCS_TOKENIZER supply the admitted assets at the exact required_assets destinations. Missing assets are blocked, never deterministic fallback.",
+      "label": "**Complete executable project \u2014 [`language-generated-scorer`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Required: a real-model-enabled CLI and compatible GGUF/tokenizer assets installed at the manifest paths; generation is not mocked SEMA_DOCS_GGUF and SEMA_DOCS_TOKENIZER supply the admitted assets at the exact required_assets destinations. Missing assets are blocked, never deterministic fallback.",
       "classification": "complete-executable",
       "fixture_id": "language-generated-scorer",
       "fixture_reference": {
@@ -1745,7 +1745,7 @@
       "fixture_ids": [
         "language-generated-scorer"
       ],
-      "reason": "**Complete executable project \u2014 [`language-generated-scorer`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Required: a real-model-enabled CLI and compatible GGUF/tokenizer assets installed at the manifest paths; generation is not mocked SEMA_DOCS_GGUF and SEMA_DOCS_TOKENIZER supply the admitted assets at the exact required_assets destinations. Missing assets are blocked, never deterministic fallback."
+      "reason": "**Complete executable project \u2014 [`language-generated-scorer`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Required: a real-model-enabled CLI and compatible GGUF/tokenizer assets installed at the manifest paths; generation is not mocked SEMA_DOCS_GGUF and SEMA_DOCS_TOKENIZER supply the admitted assets at the exact required_assets destinations. Missing assets are blocked, never deterministic fallback."
     },
     {
       "path": "docs-site/src/content/docs/guides/reflection.md",
@@ -1753,13 +1753,13 @@
       "baseline_body_sha256": "d85860c4cce66cf8b6e311e33add576247da485c2f7e913fc5f42797343e8c7a",
       "body_sha256": "7a521bee08eef00063086864e67e7dd76e6d4c2c0e8b9dfc734f2fcd708ebcf5",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`guides-reflection-3`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
+      "label": "**Complete executable project \u2014 [`guides-reflection-3`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
       "classification": "complete-executable",
       "fixture_id": "guides-reflection-3",
       "fixture_ids": [
         "guides-reflection-3"
       ],
-      "reason": "**Complete executable project \u2014 [`guides-reflection-3`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
+      "reason": "**Complete executable project \u2014 [`guides-reflection-3`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
     },
     {
       "path": "docs-site/src/content/docs/guides/reflection.md",
@@ -1778,13 +1778,13 @@
       "baseline_body_sha256": "9aacf9ed71d56f3ce8a8f5ffc044819e386ba1ac54585a07837691db9f1f981d",
       "body_sha256": "29d8906c6f336b4f0497b5577818d818a46423697694e925d57089777f8a627d",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`guides-solve-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
+      "label": "**Complete executable project \u2014 [`guides-solve-1`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
       "classification": "complete-executable",
       "fixture_id": "guides-solve-1",
       "fixture_ids": [
         "guides-solve-1"
       ],
-      "reason": "**Complete executable project \u2014 [`guides-solve-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
+      "reason": "**Complete executable project \u2014 [`guides-solve-1`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
     },
     {
       "path": "docs-site/src/content/docs/guides/solve.md",
@@ -1792,13 +1792,13 @@
       "baseline_body_sha256": "54a0c47aa2a36360e35b92a5ae29d8b184efe4fb233344bd924fb63759ec47a9",
       "body_sha256": "04d8206889dc6265507ca828a5f53f4f6e2a28af63f6e640491e2b47da2d7030",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`guides-solve-2`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
+      "label": "**Complete executable project \u2014 [`guides-solve-2`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
       "classification": "complete-executable",
       "fixture_id": "guides-solve-2",
       "fixture_ids": [
         "guides-solve-2"
       ],
-      "reason": "**Complete executable project \u2014 [`guides-solve-2`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
+      "reason": "**Complete executable project \u2014 [`guides-solve-2`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
     },
     {
       "path": "docs-site/src/content/docs/guides/solve.md",
@@ -1806,7 +1806,7 @@
       "baseline_body_sha256": "8a33a9b39baa93a20cecd8a4f0d791fe9f5273f9454f4140b610a7540bdb829f",
       "body_sha256": "0d32127e50170880d9980770bef264c8faf55310e4a2757bf6f7a3023f84db46",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/crisis-logistics/src/domain.sema`](https://github.com/Xpitfire/sema/blob/main/examples/crisis-logistics/src/domain.sema#L58-L66); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/crisis-logistics/src/domain.sema`](https://github.com/sftwrk/sema/blob/main/examples/crisis-logistics/src/domain.sema#L58-L66); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "classification": "named-real-context-fragment",
       "source_context": "examples/crisis-logistics/src/domain.sema",
       "context": {
@@ -1835,7 +1835,7 @@
       },
       "backend_note": "Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "fixture_ids": [],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/crisis-logistics/src/domain.sema`](https://github.com/Xpitfire/sema/blob/main/examples/crisis-logistics/src/domain.sema#L58-L66); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/crisis-logistics/src/domain.sema`](https://github.com/sftwrk/sema/blob/main/examples/crisis-logistics/src/domain.sema#L58-L66); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "corpus_id": "crisis-logistics"
     },
     {
@@ -1844,13 +1844,13 @@
       "baseline_body_sha256": "c40ff932ba94c6190ec7af0c4738a9c660763f03a2f152cfc6d028fcc35916de",
       "body_sha256": "b7537f2cffe04155f083ab6391757b6693181a53d07fa93ef5920f91a3003c8b",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`guides-solve-4`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
+      "label": "**Complete executable project \u2014 [`guides-solve-4`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
       "classification": "complete-executable",
       "fixture_id": "guides-solve-4",
       "fixture_ids": [
         "guides-solve-4"
       ],
-      "reason": "**Complete executable project \u2014 [`guides-solve-4`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
+      "reason": "**Complete executable project \u2014 [`guides-solve-4`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
     },
     {
       "path": "docs-site/src/content/docs/guides/solve.md",
@@ -1869,13 +1869,13 @@
       "baseline_body_sha256": "f429fdd642ce47daf517647e8b92780fd6d88c8f62bdbe9dbdf5079fd20ac190",
       "body_sha256": "77dc36602caf9279e6f8e051963d3b13a022d8ea6df36f0549f69455b642e3e7",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`guides-streams-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
+      "label": "**Complete executable project \u2014 [`guides-streams-1`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
       "classification": "complete-executable",
       "fixture_id": "guides-streams-1",
       "fixture_ids": [
         "guides-streams-1"
       ],
-      "reason": "**Complete executable project \u2014 [`guides-streams-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
+      "reason": "**Complete executable project \u2014 [`guides-streams-1`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
     },
     {
       "path": "docs-site/src/content/docs/guides/streams.md",
@@ -1894,13 +1894,13 @@
       "baseline_body_sha256": "bcbc003c292484f1e5521bf7f1e4cae83658e379c063606e8cbcbe8063a9d796",
       "body_sha256": "acc4cf0c8d3f9f2946288a4f75be480e1e1554f9496d6a56cd34084f2eec7d5f",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`guides-streams-3`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.",
+      "label": "**Complete executable project \u2014 [`guides-streams-3`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.",
       "classification": "complete-executable",
       "fixture_id": "guides-streams-3",
       "fixture_ids": [
         "guides-streams-3"
       ],
-      "reason": "**Complete executable project \u2014 [`guides-streams-3`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference."
+      "reason": "**Complete executable project \u2014 [`guides-streams-3`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference."
     },
     {
       "path": "docs-site/src/content/docs/guides/streams.md",
@@ -1908,13 +1908,13 @@
       "baseline_body_sha256": "84a43141c354cbdc1cd1016aaccab48f0199d07703e7486431bc8bd493d06eab",
       "body_sha256": "6665d9159d343dba8781947913e9db7c475eced8dc07a2edc9c792a11e933dca",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`guides-streams-4`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.",
+      "label": "**Complete executable project \u2014 [`guides-streams-4`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.",
       "classification": "complete-executable",
       "fixture_id": "guides-streams-4",
       "fixture_ids": [
         "guides-streams-4"
       ],
-      "reason": "**Complete executable project \u2014 [`guides-streams-4`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference."
+      "reason": "**Complete executable project \u2014 [`guides-streams-4`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference."
     },
     {
       "path": "docs-site/src/content/docs/guides/streams.md",
@@ -1944,13 +1944,13 @@
       "baseline_body_sha256": "bfa8a2462c5dc8bd507b71c2930bd978122e69684f55c26629366c25907632a3",
       "body_sha256": "119874daa36af59f45fe01808080adb762c88feb636d053d28357927362a20d5",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`guides-tools-and-mcp-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.",
+      "label": "**Complete executable project \u2014 [`guides-tools-and-mcp-1`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.",
       "classification": "complete-executable",
       "fixture_id": "guides-tools-and-mcp-1",
       "fixture_ids": [
         "guides-tools-and-mcp-1"
       ],
-      "reason": "**Complete executable project \u2014 [`guides-tools-and-mcp-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference."
+      "reason": "**Complete executable project \u2014 [`guides-tools-and-mcp-1`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference."
     },
     {
       "path": "docs-site/src/content/docs/guides/tools-and-mcp.md",
@@ -1958,13 +1958,13 @@
       "baseline_body_sha256": "e689267f4d87de741bb6eb8119432277513404117cb5e64061b3b97f02592dc4",
       "body_sha256": "b77a20147d67e7da57dd3ca7713ab1ca8dec248b40579231326d79646c30053a",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`guides-tools-and-mcp-2`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
+      "label": "**Complete executable project \u2014 [`guides-tools-and-mcp-2`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
       "classification": "complete-executable",
       "fixture_id": "guides-tools-and-mcp-2",
       "fixture_ids": [
         "guides-tools-and-mcp-2"
       ],
-      "reason": "**Complete executable project \u2014 [`guides-tools-and-mcp-2`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
+      "reason": "**Complete executable project \u2014 [`guides-tools-and-mcp-2`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
     },
     {
       "path": "docs-site/src/content/docs/guides/tools-and-mcp.md",
@@ -3826,7 +3826,7 @@
       "baseline_body_sha256": "339a8177808c8c11fd1e49e366930dcc2070c9ead86d1a5b9df1b4491d5afe5b",
       "body_sha256": "231147cbb75be93e45d0646f06c81799d25f58349c04ef0a0e9e4634cd33c3a8",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/semantic-library/src/operators.sema`](https://github.com/Xpitfire/sema/blob/main/examples/semantic-library/src/operators.sema#L17-L18); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements. The consumer-fixture profile uses explicit provenance edits; these model operators require the separately admitted model profile and judges.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/semantic-library/src/operators.sema`](https://github.com/sftwrk/sema/blob/main/examples/semantic-library/src/operators.sema#L17-L18); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements. The consumer-fixture profile uses explicit provenance edits; these model operators require the separately admitted model profile and judges.",
       "classification": "named-real-context-fragment",
       "source_context": "examples/semantic-library/src/operators.sema",
       "context": {
@@ -3856,7 +3856,7 @@
       },
       "backend_note": "Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements. The consumer-fixture profile uses explicit provenance edits; these model operators require the separately admitted model profile and judges.",
       "fixture_ids": [],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/semantic-library/src/operators.sema`](https://github.com/Xpitfire/sema/blob/main/examples/semantic-library/src/operators.sema#L17-L18); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements. The consumer-fixture profile uses explicit provenance edits; these model operators require the separately admitted model profile and judges.",
+      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/semantic-library/src/operators.sema`](https://github.com/sftwrk/sema/blob/main/examples/semantic-library/src/operators.sema#L17-L18); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements. The consumer-fixture profile uses explicit provenance edits; these model operators require the separately admitted model profile and judges.",
       "corpus_id": "semantic-library"
     },
     {
@@ -3865,13 +3865,13 @@
       "baseline_body_sha256": "6e576f7fb6c31f0746c897ee1b5ea8d01d9a0f2190306a8d42aee995197169a1",
       "body_sha256": "6e41c0c3c854951b370a1320aaa6f552f199dacc3523763a682b0fb8d1253553",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`neurosymbolic-contracts-4`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
+      "label": "**Complete executable project \u2014 [`neurosymbolic-contracts-4`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
       "classification": "complete-executable",
       "fixture_id": "neurosymbolic-contracts-4",
       "fixture_ids": [
         "neurosymbolic-contracts-4"
       ],
-      "reason": "**Complete executable project \u2014 [`neurosymbolic-contracts-4`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
+      "reason": "**Complete executable project \u2014 [`neurosymbolic-contracts-4`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
     },
     {
       "path": "docs-site/src/content/docs/neurosymbolic/schemas.md",
@@ -3879,7 +3879,7 @@
       "baseline_body_sha256": "909e4a64a5939cd33e3f1d393ddf24ab378628e870a6a1431374205b486b8356",
       "body_sha256": "6454a95189ff9878eb3c79f42de43a6e0c148c8a9715cbcebfb3ae879c38dfd9",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/ingest.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/ingest.sema#L14-L20); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/ingest.sema`](https://github.com/sftwrk/sema/blob/main/examples/finops-ledger/src/ingest.sema#L14-L20); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "classification": "named-real-context-fragment",
       "source_context": "examples/finops-ledger/src/ingest.sema",
       "context": {
@@ -3909,7 +3909,7 @@
       },
       "backend_note": "Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "fixture_ids": [],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/ingest.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/ingest.sema#L14-L20); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/finops-ledger/src/ingest.sema`](https://github.com/sftwrk/sema/blob/main/examples/finops-ledger/src/ingest.sema#L14-L20); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "corpus_id": "finops-ledger"
     },
     {
@@ -3940,7 +3940,7 @@
       "baseline_body_sha256": "542b4b931481b279754d1f7b571689bedb5dd28f265c3e603175731bcf9dd106",
       "body_sha256": "d0474f7ece06ee8ca3e737a622537bc10606891fe49f511c962c9fbb442241bb",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`neurosymbolic-semantic-verbs`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs. Its model operations explicitly use deterministic fixture mode; this is not real model inference.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`neurosymbolic-semantic-verbs`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs. Its model operations explicitly use deterministic fixture mode; this is not real model inference.",
       "classification": "named-real-context-fragment",
       "fixture_id": "neurosymbolic-semantic-verbs",
       "context_path": "src/main.sema",
@@ -3954,7 +3954,7 @@
       "fixture_ids": [
         "neurosymbolic-semantic-verbs"
       ],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`neurosymbolic-semantic-verbs`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs. Its model operations explicitly use deterministic fixture mode; this is not real model inference."
+      "reason": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`neurosymbolic-semantic-verbs`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs. Its model operations explicitly use deterministic fixture mode; this is not real model inference."
     },
     {
       "path": "docs-site/src/content/docs/neurosymbolic/semantic-operations.md",
@@ -3962,13 +3962,13 @@
       "baseline_body_sha256": "80b2a74915b2059a4e15df3350678f2eb9f6ba3a51f209b5cd7c206b2f66e01c",
       "body_sha256": "7242bbe1714a90ecb749611caf05cd9b67919150c0aa2b2822618d67aedda7a1",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`neurosymbolic-semantic-operations-3`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
+      "label": "**Complete executable project \u2014 [`neurosymbolic-semantic-operations-3`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
       "classification": "complete-executable",
       "fixture_id": "neurosymbolic-semantic-operations-3",
       "fixture_ids": [
         "neurosymbolic-semantic-operations-3"
       ],
-      "reason": "**Complete executable project \u2014 [`neurosymbolic-semantic-operations-3`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
+      "reason": "**Complete executable project \u2014 [`neurosymbolic-semantic-operations-3`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
     },
     {
       "path": "docs-site/src/content/docs/neurosymbolic/semantic-operations.md",
@@ -3976,13 +3976,13 @@
       "baseline_body_sha256": "2d65c680178a95da7ebedb1dba3ad77d8c8636c7b3341827f1e2a084b5e96ade",
       "body_sha256": "c795439fc7c11952e24834b39a35a3caced93b90284be98fce3aab93b6502078",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`neurosymbolic-semantic-operations-4`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
+      "label": "**Complete executable project \u2014 [`neurosymbolic-semantic-operations-4`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
       "classification": "complete-executable",
       "fixture_id": "neurosymbolic-semantic-operations-4",
       "fixture_ids": [
         "neurosymbolic-semantic-operations-4"
       ],
-      "reason": "**Complete executable project \u2014 [`neurosymbolic-semantic-operations-4`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
+      "reason": "**Complete executable project \u2014 [`neurosymbolic-semantic-operations-4`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
     },
     {
       "path": "docs-site/src/content/docs/neurosymbolic/semantic-operations.md",
@@ -4012,7 +4012,7 @@
       "baseline_body_sha256": "23407dd4cb1ad80154dd86e1a1b0f4d036c1b0a7264a5b4d2e6444d52e57709e",
       "body_sha256": "23407dd4cb1ad80154dd86e1a1b0f4d036c1b0a7264a5b4d2e6444d52e57709e",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`neurosymbolic-semantic-values-article`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`neurosymbolic-semantic-values-article`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs.",
       "classification": "named-real-context-fragment",
       "fixture_id": "neurosymbolic-semantic-values-article",
       "context_path": "src/main.sema",
@@ -4026,7 +4026,7 @@
       "fixture_ids": [
         "neurosymbolic-semantic-values-article"
       ],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`neurosymbolic-semantic-values-article`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs."
+      "reason": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`neurosymbolic-semantic-values-article`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs."
     },
     {
       "path": "docs-site/src/content/docs/neurosymbolic/semantic-values.md",
@@ -4045,7 +4045,7 @@
       "baseline_body_sha256": "f76a681163e136d22b93e59da2463e8c39c866c6e3374fce4d7ee5e5458a1050",
       "body_sha256": "f76a681163e136d22b93e59da2463e8c39c866c6e3374fce4d7ee5e5458a1050",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/trial-safety/src/domain.sema`](https://github.com/Xpitfire/sema/blob/main/examples/trial-safety/src/domain.sema#L74-L74); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/trial-safety/src/domain.sema`](https://github.com/sftwrk/sema/blob/main/examples/trial-safety/src/domain.sema#L74-L74); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "classification": "named-real-context-fragment",
       "source_context": "examples/trial-safety/src/domain.sema",
       "context": {
@@ -4074,7 +4074,7 @@
       },
       "backend_note": "Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "fixture_ids": [],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/trial-safety/src/domain.sema`](https://github.com/Xpitfire/sema/blob/main/examples/trial-safety/src/domain.sema#L74-L74); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/trial-safety/src/domain.sema`](https://github.com/sftwrk/sema/blob/main/examples/trial-safety/src/domain.sema#L74-L74); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "corpus_id": "trial-safety"
     },
     {
@@ -4083,7 +4083,7 @@
       "baseline_body_sha256": "febba8669980f7968a5fb306664f602d605c69f61225ef9ad76496da7a69e6d3",
       "body_sha256": "febba8669980f7968a5fb306664f602d605c69f61225ef9ad76496da7a69e6d3",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`neurosymbolic-locale-profile`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs. Its model operations explicitly use deterministic fixture mode; this is not real model inference.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`neurosymbolic-locale-profile`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs. Its model operations explicitly use deterministic fixture mode; this is not real model inference.",
       "classification": "named-real-context-fragment",
       "fixture_id": "neurosymbolic-locale-profile",
       "context_path": "src/main.sema",
@@ -4097,7 +4097,7 @@
       "fixture_ids": [
         "neurosymbolic-locale-profile"
       ],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`neurosymbolic-locale-profile`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs. Its model operations explicitly use deterministic fixture mode; this is not real model inference."
+      "reason": "**Named real-context fragment \u2014 not standalone.** Compose with the complete [`neurosymbolic-locale-profile`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs. Its model operations explicitly use deterministic fixture mode; this is not real model inference."
     },
     {
       "path": "docs-site/src/content/docs/neurosymbolic/similarity.md",
@@ -4149,7 +4149,7 @@
       "baseline_body_sha256": "c6c97f6515f4d98c9c45564eef94d9d56a599e0f62d0e1670a144e5274f77fa7",
       "body_sha256": "2d740b2a6e2b05668edc9445ae7250bea25ce9be2b53ca6bb5365c4274732d14",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/trial-safety/src/intake.sema`](https://github.com/Xpitfire/sema/blob/main/examples/trial-safety/src/intake.sema#L32-L38); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/trial-safety/src/intake.sema`](https://github.com/sftwrk/sema/blob/main/examples/trial-safety/src/intake.sema#L32-L38); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "classification": "named-real-context-fragment",
       "source_context": "examples/trial-safety/src/intake.sema",
       "context": {
@@ -4179,7 +4179,7 @@
       },
       "backend_note": "Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "fixture_ids": [],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/trial-safety/src/intake.sema`](https://github.com/Xpitfire/sema/blob/main/examples/trial-safety/src/intake.sema#L32-L38); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/trial-safety/src/intake.sema`](https://github.com/sftwrk/sema/blob/main/examples/trial-safety/src/intake.sema#L32-L38); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "corpus_id": "trial-safety"
     },
     {
@@ -4188,13 +4188,13 @@
       "baseline_body_sha256": "d064120ab42339e08c4cc0537da6fb76451b2f16b59eeb2a2504d3cd3e489ea7",
       "body_sha256": "da274078c58d125ee7425bbc10cc05d8d0e035f0700be197ee6d9cc4caf44bcb",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`neurosymbolic-simulate-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.",
+      "label": "**Complete executable project \u2014 [`neurosymbolic-simulate-1`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.",
       "classification": "complete-executable",
       "fixture_id": "neurosymbolic-simulate-1",
       "fixture_ids": [
         "neurosymbolic-simulate-1"
       ],
-      "reason": "**Complete executable project \u2014 [`neurosymbolic-simulate-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference."
+      "reason": "**Complete executable project \u2014 [`neurosymbolic-simulate-1`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference."
     },
     {
       "path": "docs-site/src/content/docs/neurosymbolic/simulate.md",
@@ -4202,13 +4202,13 @@
       "baseline_body_sha256": "683fec8ebc51d825d0e36cf5a1b87605a3c2a054c14ead9c17058b6b81b1f208",
       "body_sha256": "5a676a5f66391313210210f64d9f1f716900dab094269bdf37e246f64606d394",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`neurosymbolic-simulate-2`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.",
+      "label": "**Complete executable project \u2014 [`neurosymbolic-simulate-2`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference.",
       "classification": "complete-executable",
       "fixture_id": "neurosymbolic-simulate-2",
       "fixture_ids": [
         "neurosymbolic-simulate-2"
       ],
-      "reason": "**Complete executable project \u2014 [`neurosymbolic-simulate-2`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference."
+      "reason": "**Complete executable project \u2014 [`neurosymbolic-simulate-2`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture. Explicit `[engine] deterministic = true` is test mode, not real model inference."
     },
     {
       "path": "docs-site/src/content/docs/neurosymbolic/simulate.md",
@@ -4216,7 +4216,7 @@
       "baseline_body_sha256": "78fa9a5256a0c0101b8314228f462603fb16be1374c2bb99d51f8e9c7e701f38",
       "body_sha256": "efd44abe1ba4f584e882e2bbb5cb37d6d5f47ba05a943d7cee2922b09430daaf",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/trial-safety/src/intake.sema`](https://github.com/Xpitfire/sema/blob/main/examples/trial-safety/src/intake.sema#L18-L22); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/trial-safety/src/intake.sema`](https://github.com/sftwrk/sema/blob/main/examples/trial-safety/src/intake.sema#L18-L22); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "classification": "named-real-context-fragment",
       "source_context": "examples/trial-safety/src/intake.sema",
       "context": {
@@ -4246,7 +4246,7 @@
       },
       "backend_note": "Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "fixture_ids": [],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/trial-safety/src/intake.sema`](https://github.com/Xpitfire/sema/blob/main/examples/trial-safety/src/intake.sema#L18-L22); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
+      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/trial-safety/src/intake.sema`](https://github.com/sftwrk/sema/blob/main/examples/trial-safety/src/intake.sema#L18-L22); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.",
       "corpus_id": "trial-safety"
     },
     {
@@ -4255,7 +4255,7 @@
       "baseline_body_sha256": "8dc5d009654f4d43eacb67fe3445d126b5612a4b112d97bce6abd14a75668153",
       "body_sha256": "a17e2b7d1a02ec1526250236142b7a8342b981196ba3a93cfa29601cd47fc422",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/semantic-library/src/operators.sema`](https://github.com/Xpitfire/sema/blob/main/examples/semantic-library/src/operators.sema#L13-L13); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements. The consumer-fixture profile uses explicit provenance edits; these model operators require the separately admitted model profile and judges.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/semantic-library/src/operators.sema`](https://github.com/sftwrk/sema/blob/main/examples/semantic-library/src/operators.sema#L13-L13); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements. The consumer-fixture profile uses explicit provenance edits; these model operators require the separately admitted model profile and judges.",
       "classification": "named-real-context-fragment",
       "source_context": "examples/semantic-library/src/operators.sema",
       "context": {
@@ -4285,7 +4285,7 @@
       },
       "backend_note": "Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements. The consumer-fixture profile uses explicit provenance edits; these model operators require the separately admitted model profile and judges.",
       "fixture_ids": [],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/semantic-library/src/operators.sema`](https://github.com/Xpitfire/sema/blob/main/examples/semantic-library/src/operators.sema#L13-L13); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements. The consumer-fixture profile uses explicit provenance edits; these model operators require the separately admitted model profile and judges.",
+      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/semantic-library/src/operators.sema`](https://github.com/sftwrk/sema/blob/main/examples/semantic-library/src/operators.sema#L13-L13); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements. The consumer-fixture profile uses explicit provenance edits; these model operators require the separately admitted model profile and judges.",
       "corpus_id": "semantic-library"
     },
     {
@@ -4305,7 +4305,7 @@
       "baseline_body_sha256": "e6aa787eef61fcb3ac606022738137c0ed694fcb7b95bb117717ea6f3990c772",
       "body_sha256": "e4a166628df0386b0aedb158e7890407993f47d016821e05dad45f50fa64629c",
       "language": "sema",
-      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/semantic-library/src/operators.sema`](https://github.com/Xpitfire/sema/blob/main/examples/semantic-library/src/operators.sema#L8-L18); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements. The consumer-fixture profile uses explicit provenance edits; these model operators require the separately admitted model profile and judges.",
+      "label": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/semantic-library/src/operators.sema`](https://github.com/sftwrk/sema/blob/main/examples/semantic-library/src/operators.sema#L8-L18); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements. The consumer-fixture profile uses explicit provenance edits; these model operators require the separately admitted model profile and judges.",
       "classification": "named-real-context-fragment",
       "source_context": "examples/semantic-library/src/operators.sema",
       "context": {
@@ -4335,7 +4335,7 @@
       },
       "backend_note": "Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements. The consumer-fixture profile uses explicit provenance edits; these model operators require the separately admitted model profile and judges.",
       "fixture_ids": [],
-      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/semantic-library/src/operators.sema`](https://github.com/Xpitfire/sema/blob/main/examples/semantic-library/src/operators.sema#L8-L18); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements. The consumer-fixture profile uses explicit provenance edits; these model operators require the separately admitted model profile and judges.",
+      "reason": "**Named real-context fragment \u2014 not standalone.** Exact excerpt from [`examples/semantic-library/src/operators.sema`](https://github.com/sftwrk/sema/blob/main/examples/semantic-library/src/operators.sema#L8-L18); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements. The consumer-fixture profile uses explicit provenance edits; these model operators require the separately admitted model profile and judges.",
       "corpus_id": "semantic-library"
     },
     {
@@ -4377,13 +4377,13 @@
       "baseline_body_sha256": "f7e9a24612dd60e836ae6bacfde3d3e47d75b54850137e2934c87769a87d211e",
       "body_sha256": "3a7374cab7a939edbc07286c2a43725aa8a26c7bac4dc2802a841c6de653ac19",
       "language": "sema",
-      "label": "**Complete executable project \u2014 [`neurosymbolic-verification-2`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
+      "label": "**Complete executable project \u2014 [`neurosymbolic-verification-2`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.",
       "classification": "complete-executable",
       "fixture_id": "neurosymbolic-verification-2",
       "fixture_ids": [
         "neurosymbolic-verification-2"
       ],
-      "reason": "**Complete executable project \u2014 [`neurosymbolic-verification-2`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
+      "reason": "**Complete executable project \u2014 [`neurosymbolic-verification-2`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture."
     },
     {
       "path": "docs-site/src/content/docs/neurosymbolic/verification.md",

@@ -26,7 +26,7 @@ retained, and the compiler enforces it.
 A `collector` block declares typed aggregation channels; a `def` taps values into
 them with `|>`:
 
-**Complete executable project — [`governance-collectors-1`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
+**Complete executable project — [`governance-collectors-1`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json).** Source below is `src/main.sema`; configuration, supporting input files and expected assertions are in the fixture.
 
 ```sema
 collector TrainMetrics:
@@ -53,7 +53,7 @@ attach labels, tags, run ids, source spans, or grouping keys, but it **must not
 transform the value**. Because taps are expression-level, they need no special
 assignment form; the verified `finops-ledger` reconciler taps a score inline:
 
-**Named real-context fragment — not standalone.** Exact excerpt from [`examples/finops-ledger/src/reconcile.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/reconcile.sema#L33-L36); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/finops-ledger/src/reconcile.sema`](https://github.com/sftwrk/sema/blob/main/examples/finops-ledger/src/reconcile.sema#L33-L36); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
 
 ```sema
         score = candidate_score(bank, entry) |> ReconciliationMetrics.candidate_score(
@@ -65,7 +65,7 @@ assignment form; the verified `finops-ledger` reconciler taps a score inline:
 is equivalent, for dataflow, to assigning `candidate_score(...)` directly. The same
 example taps whole decisions and candidates on their way through:
 
-**Named real-context fragment — not standalone.** Exact excerpt from [`examples/finops-ledger/src/reconcile.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/reconcile.sema#L61-L61); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/finops-ledger/src/reconcile.sema`](https://github.com/sftwrk/sema/blob/main/examples/finops-ledger/src/reconcile.sema#L61-L61); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
 
 ```sema
         return decision |> ReconciliationMetrics.decision(bank_line_id=bank.id)

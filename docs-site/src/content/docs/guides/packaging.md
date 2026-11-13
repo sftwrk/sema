@@ -61,7 +61,7 @@ overrides a package module of the same name**.
 The `std` package ships embedded in the compiler — its source lives in
 `crates/sema-runtime/assets/stdlib/sema/*.sema` — and is available to every project with no installation:
 
-**Named real-context fragment — not standalone.** Compose with the complete [`guides-packaging-stdlib-imports`](https://github.com/Xpitfire/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs.
+**Named real-context fragment — not standalone.** Compose with the complete [`guides-packaging-stdlib-imports`](https://github.com/sftwrk/sema/blob/main/docs-site/snippets/fixtures.json) source, configuration and inputs.
 
 ```sema
 from std.belief import Belief
@@ -118,7 +118,7 @@ For real applications, configuration is *typed program data*, not a bag of strin
 Sema has `args` (a typed CLI), `config` (a validated config tree with ordered
 sources), and a lexical dependency container. `finops-ledger` wires all three:
 
-**Named real-context fragment — not standalone.** Exact excerpt from [`examples/finops-ledger/src/config.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/config.sema#L5-L26); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/finops-ledger/src/config.sema`](https://github.com/sftwrk/sema/blob/main/examples/finops-ledger/src/config.sema#L5-L26); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
 
 ```sema
 args LedgerCli:
@@ -154,7 +154,7 @@ config LedgerConfig:
 
 The container binds components (the only lifetime is `singleton`) and injects them:
 
-**Named real-context fragment — not standalone.** Exact excerpt from [`examples/finops-ledger/src/config.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/config.sema#L44-L59); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/finops-ledger/src/config.sema`](https://github.com/sftwrk/sema/blob/main/examples/finops-ledger/src/config.sema#L44-L59); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
 
 ```sema
 pub component LedgerRuntime:
@@ -180,7 +180,7 @@ discovery. The named `finops-ledger` context includes `discover_statement_files`
 `run_inputs`, ledger data and the configuration sources; these excerpts are not
 independent applications:
 
-**Named real-context fragment — not standalone.** Exact excerpt from [`examples/finops-ledger/src/main.sema`](https://github.com/Xpitfire/sema/blob/main/examples/finops-ledger/src/main.sema#L27-L31); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
+**Named real-context fragment — not standalone.** Exact excerpt from [`examples/finops-ledger/src/main.sema`](https://github.com/sftwrk/sema/blob/main/examples/finops-ledger/src/main.sema#L27-L31); use the containing project, not this block alone. Use the canonical admitted fixture profile; there is no automatic real-backend fallback. Fresh tree/VM corpus evidence and external prerequisites remain separate requirements.
 
 ```sema
 @LedgerApp

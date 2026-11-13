@@ -180,7 +180,7 @@ def generate(
         "SPDXID": "SPDXRef-DOCUMENT",
         "name": f"sema-release-{tag}",
         "documentNamespace": (
-            f"https://github.com/Xpitfire/sema/releases/tag/{quote(tag, safe='')}/sbom/{commit}"
+            f"https://github.com/sftwrk/sema/releases/tag/{quote(tag, safe='')}/sbom/{commit}"
         ),
         "creationInfo": {"created": created, "creators": ["Tool: sema-release-sbom/1"]},
         "documentDescribes": [release_id],
@@ -199,7 +199,7 @@ def generate(
                     {
                         "referenceCategory": "OTHER",
                         "referenceType": "vcs",
-                        "referenceLocator": f"git+https://github.com/Xpitfire/sema.git@{commit}",
+                        "referenceLocator": f"git+https://github.com/sftwrk/sema.git@{commit}",
                     }
                 ],
             },

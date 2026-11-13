@@ -43,7 +43,7 @@ commit c615fadadff2 (deployed 2026-08-10) on cortex-worker-1.
       commit upstream or re-pin to a served commit and re-verify parity.
 - [ ] Dentate oracle in CI: `workflow_gate.py oracles()` now clones the pinned
       Dentate (2084188) and binds DENTATE_M6_ROOT, verified from a fresh clone
-      on a developer-authenticated host. github.com/Xpitfire/dentate is private
+      on a developer-authenticated host. github.com/sftwrk/dentate is private
       and the release workflow supplies no cross-repository read credential
       (GITHUB_TOKEN is SEMA-scoped), so hosted CI cannot fetch it yet. Needs an
       explicit least-privilege read credential (owner decision).
@@ -109,7 +109,7 @@ commit c615fadadff2 (deployed 2026-08-10) on cortex-worker-1.
 ### Completed
 
 - [x] Preserve the literal requested scope; no reduced simulator is authorized.
-- [x] Establish private `Xpitfire/sema-flymatter` under `flymatter/`, archive seven
+- [x] Establish private `sftwrk/sema-flymatter` under `flymatter/`, archive seven
       primary papers with hashes, inventory data and record physical/input blockers.
 - [x] Integrate the supplied pinned coding harness, native SEMA/scientific/hardware
       skills, actual Git gates and private artifact distribution; local harness
@@ -572,8 +572,8 @@ existing sema-docs app on cortex-worker-1, not the unrelated default manifest.
 
 ## Post-split repair (2026-07-26)
 
-The two showcases became their own repositories (`Xpitfire/sema-biological-computer`,
-`Xpitfire/sema-magna-ev-digital-twin`, wired back as submodules under `examples/`).
+The two showcases became their own repositories (`sftwrk/sema-biological-computer`,
+`sftwrk/sema-magna-ev-digital-twin`, wired back as submodules under `examples/`).
 Running each viewer from a fresh checkout surfaced four defects, all now fixed.
 
 ### Completed
