@@ -2,7 +2,7 @@
 title: "complex-tensors"
 description: "The complex-tensors worked example."
 sidebar:
-  order: 15
+  order: 16
 ---
 
 > The complex-tensors worked example.

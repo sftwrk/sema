@@ -2,7 +2,7 @@
 title: "prime-sequence"
 description: "The prime-sequence worked example."
 sidebar:
-  order: 26
+  order: 27
 ---
 
 > The prime-sequence worked example.

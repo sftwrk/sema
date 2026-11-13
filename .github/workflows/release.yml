@@ -79,6 +79,10 @@ jobs:
         shell: bash
         run: |
           if [ "$DIST_PUBLISHING" = true ]; then
+            if [[ ! "$DIST_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-preview\.(0|[1-9][0-9]*)$ ]]; then
+              echo "unsigned publication is restricted to vX.Y.Z-preview.N tags" >&2
+              exit 1
+            fi
             dist host --steps=create --tag="$DIST_TAG" --output-format=json \
               --no-local-paths > plan-dist-manifest.json
           else
@@ -396,6 +400,8 @@ jobs:
       artifact-metadata: write
     runs-on: "ubuntu-22.04"
     timeout-minutes: 30
+    env:
+      DIST_TAG: ${{ needs.plan.outputs.tag }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
@@ -416,6 +422,11 @@ jobs:
       - name: Validate and stage immutable release artifacts
         shell: bash
         run: |
+          if [[ ! "$DIST_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-preview\.(0|[1-9][0-9]*)$ ]]; then
+            echo "unsigned publication is restricted to vX.Y.Z-preview.N tags" >&2
+            exit 1
+          fi
+
           "${{ steps.release-python.outputs.python-path }}" \
             scripts/validate_non_rust_licenses.py \
             --surface github-cargo-dist \
@@ -484,6 +495,7 @@ jobs:
           cp "$PROVENANCE_BUNDLE" artifacts/sema-build-provenance.sigstore.json
           cp "$SBOM_BUNDLE" artifacts/sema-release-sbom.sigstore.json
       - name: Create GitHub Release
+        id: host
         env:
           PRERELEASE_FLAG: "${{ fromJson(needs.plan.outputs.val).announcement_is_prerelease && '--prerelease' || '' }}"
           ANNOUNCEMENT_TITLE: "${{ fromJson(needs.plan.outputs.val).announcement_title }}"
@@ -491,6 +503,11 @@ jobs:
           RELEASE_COMMIT: "${{ github.sha }}"
           RELEASE_TAG: "${{ needs.plan.outputs.tag }}"
         run: |
+          if [[ ! "$DIST_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-preview\.(0|[1-9][0-9]*)$ ]]; then
+            echo "unsigned publication is restricted to vX.Y.Z-preview.N tags" >&2
+            exit 1
+          fi
+
           "${{ steps.release-python.outputs.python-path }}" \
             scripts/validate_non_rust_licenses.py \
             --surface github-cargo-dist \

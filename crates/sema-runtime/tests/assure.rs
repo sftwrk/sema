@@ -85,6 +85,71 @@ fn generates_bounded_dictionary_inputs_and_membership_preconditions() {
 }
 
 #[test]
+fn generates_dictionary_inputs_for_properties() {
+    let root = project(
+        "def identity(values: dict[str, int]) -> dict[str, int] !{}:\n    ensure result == values\n    return values\n\ndef main() -> None !{}:\n    pass\n",
+    );
+    let report = sema_runtime::run_assure(&root, "silver").unwrap();
+    assert!(report.pass, "inadequacies: {:?}", report.inadequacies);
+    assert_eq!(report.properties, vec![("identity".into(), 64, None)]);
+}
+
+#[test]
+fn dictionary_generation_respects_finite_key_capacity_and_exact_length() {
+    let root = project(
+        "struct Flags:\n    values: dict[bool, int]\n    invariant len(values) == 2\n\ndef count(flags: Flags) -> int !{}:\n    ensure result == 2\n    return len(flags.values)\n\ndef main() -> None !{}:\n    pass\n",
+    );
+    let report = sema_runtime::run_assure(&root, "silver").unwrap();
+    assert!(report.pass, "inadequacies: {:?}", report.inadequacies);
+    assert_eq!(report.properties, vec![("count".into(), 64, None)]);
+}
+
+#[test]
+fn membership_preconditions_shape_bounded_collection_inputs() {
+    let root = project(
+        "def lookup(values: dict[str, int], key: str) -> int !{}:\n    require key in values\n    require len(values) == 1\n    ensure result == values[key]\n    return values[key]\n\ndef first(values: list[str], member: str) -> str !{}:\n    require member in values\n    require len(values) == 1\n    ensure result == member\n    return values[0]\n\ndef main() -> None !{}:\n    pass\n",
+    );
+    let report = sema_runtime::run_assure(&root, "silver").unwrap();
+    assert!(report.pass, "inadequacies: {:?}", report.inadequacies);
+    assert_eq!(
+        report.properties,
+        vec![("lookup".into(), 64, None), ("first".into(), 64, None)]
+    );
+}
+
+#[test]
+fn multiple_memberships_preserve_each_required_value() {
+    let root = project(
+        "def both(values: list[str], first: str, second: str) -> bool !{}:\n    require first in values\n    require second in values\n    require len(values) == 2\n    ensure result\n    return first in values and second in values\n\ndef both_keys(values: dict[str, int], first: str, second: str) -> bool !{}:\n    require first in values\n    require second in values\n    require len(values) == 2\n    ensure result\n    return first in values and second in values\n\ndef main() -> None !{}:\n    pass\n",
+    );
+    let report = sema_runtime::run_assure(&root, "silver").unwrap();
+    assert!(report.pass, "inadequacies: {:?}", report.inadequacies);
+    assert_eq!(
+        report.properties,
+        vec![("both".into(), 64, None), ("both_keys".into(), 64, None)]
+    );
+}
+
+#[test]
+fn unsupported_property_domains_cannot_silently_skip_assurance() {
+    let root = project(
+        "def identity(value: None) -> None !{}:\n    ensure true\n    return value\n\ndef main() -> None !{}:\n    pass\n",
+    );
+    let report = sema_runtime::run_assure(&root, "silver").unwrap();
+    let inadequacy = report
+        .inadequacies
+        .iter()
+        .find(|(function, _)| function == "identity")
+        .expect("inadequate evidence present");
+    assert!(
+        inadequacy.1.contains("cannot generate inputs"),
+        "{inadequacy:?}"
+    );
+    assert_eq!(report.status, "amber");
+    assert!(!report.pass);
+}
+
+#[test]
 fn unsupported_dictionary_key_domains_remain_amber() {
     let root = project(
         "def identity(values: dict[list[int], int]) -> dict[list[int], int] !{}:\n    ensure true\n    return values\n\ndef main() -> None !{}:\n    pass\n",

@@ -2,7 +2,7 @@
 title: "robotics-cell"
 description: "A robotics work-cell controller with protocols, supervision, and self-healing."
 sidebar:
-  order: 30
+  order: 31
 ---
 
 > A robotics work-cell controller with protocols, supervision, and self-healing.
@@ -571,6 +571,7 @@ def cell_recovery_invariants_hold(summary: CellRunSummary) -> bool !{}:
             return true
 
 def failed_order_replays_fixed() -> bool !{}:
+    ensure not result
     # Gate closed until a real replay harness exists — the patch stays
     # rejected and the cell recovers via safe_stop.
     return false

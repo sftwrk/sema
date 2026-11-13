@@ -3983,7 +3983,7 @@ bindings adapt the host stdlib instead); overloading `^` for power (it stays
 bitwise-xor; `**` is power, matching the equation block's `^`-is-power only
 inside equations).
 
-### 5.33 The real model backend (candle, GPU)
+### 5.33 The real model backend (candle, portable CPU + opt-in Metal)
 
 The tier-0 runtime ships a built-in deterministic engine (RUNTIME §2.2) that
 runs only under an explicit opt-in (`[engine] deterministic = true` in
@@ -3992,32 +3992,36 @@ in tests; without that opt-in and with no provider or real model, model-backed
 ops fail loud with a typed error (`ModelUnavailable`, §5.43) rather than silently
 mocking. §5.33 adds the *real* backend it stands
 in for: `sema-model`, a pure-Rust local-inference engine built on **candle**
-(no Python) that loads a quantized **GGUF** language model and runs it on the
-**GPU** — Apple **Metal** when present (this repo is developed on an M3 Max),
-CPU otherwise, chosen at load time.
+(no Python) that loads a quantized **GGUF** language model. The `real-model`
+feature uses the portable CPU backend; on macOS, `real-model-metal` explicitly
+enables Apple **Metal** with CPU fallback.
 
 ```
 # Real generation from the CLI (needs the candle backend linked):
 cargo build --release -p sema-cli --features real-model
+# macOS Metal variant:
+cargo build --release -p sema-cli --features real-model-metal
 sema infer --gguf models/model.Q4_K_M.gguf \
            --tokenizer models/tokenizer.json \
            --prompt "Name three primary colors." --max 40
-# -> "Three primary colors are red, blue, and green. ..."   (on metal-gpu)
+# -> "Three primary colors are red, blue, and green. ..."
 ```
 
 Design points:
 
 - **Opt-in, zero default cost.** candle is a heavy dependency, so it is behind
   the `real-model` cargo feature. A default `sema` build links no ML stack and
-  stays fast/portable; only `--features real-model` pulls candle + Metal. The
-  language surface (`simulate`, `~=`, `semantic.*`) is unchanged either way —
-  the engine is swappable behind the same operations, exactly the RUNTIME §2.2
-  discipline the tensor backend follows (§5.32).
-- **GGUF + device auto-select.** `LocalModel::load(gguf, tokenizer)` reads a
-  llama-architecture GGUF via candle's quantized loader and creates a Metal
-  device (`Device::new_metal`) with CPU fallback; `generate(prompt, max, temp,
-  seed)` runs a greedy/temperature decode loop with a seeded sampler, so runs
-  are reproducible.
+  stays fast/portable. `real-model` selects portable CPU execution;
+  `real-model-metal` is the explicit macOS GPU build. The language surface
+  (`simulate`, `~=`, `semantic.*`) is unchanged either way — the engine is
+  swappable behind the same operations, exactly the RUNTIME §2.2 discipline
+  the tensor backend follows (§5.32).
+- **GGUF + explicit accelerator opt-in.** `LocalModel::load(gguf, tokenizer)`
+  reads a llama-architecture GGUF via candle's quantized loader. The portable
+  build creates `Device::Cpu`; the macOS Metal feature tries
+  `Device::new_metal` and falls back to CPU. `generate(prompt, max, temp, seed)`
+  runs a greedy/temperature decode loop with a seeded sampler, so runs are
+  reproducible.
 - **Honest boundary.** The built-in deterministic engine is the explicit
   hermetic opt-in (`[engine] deterministic = true` / `SEMA_DETERMINISTIC=1`),
   never a silent fallback for a configured real backend; the real backend is
@@ -4025,7 +4029,7 @@ Design points:
   interpreter* (so `sema run --model …` uses it for `simulate`/`semantic` ops
   rather than the deterministic engine) is the next integration step — the
   generation core and CLI entry (`sema infer`) are in place and verified end to
-  end on GPU.
+  end on macOS GPU under the explicit `real-model-metal` feature.
 
 *Rejected alternatives:* a Python/PyTorch bridge (drags a runtime + GIL into a
 Rust language; candle keeps it pure-Rust and single-binary); linking candle by
@@ -4428,8 +4432,9 @@ leak (they're closed explicitly or at exit).
 
 §5.38's capability→model registry becomes real here: with the `real-model`
 feature linked and `sema.toml` pointing a capability at real files, the runtime
-drives that capability with a **real local GGUF model on the GPU** — through a
-single seam, `agent_generate`, that the agent loop (§5.41) and long-stream
+drives that capability with a **real local GGUF model** on portable CPU, or on
+macOS Metal under `real-model-metal`, through a single seam, `agent_generate`,
+that the agent loop (§5.41) and long-stream
 compaction (§5.37) both call.
 
 ```toml
@@ -5702,11 +5707,11 @@ structurally valid `Summary` (constrained decoding — deterministic) with a gro
 | D42 | Native mathematical formalism via ONE construct: `equation` blocks where math notation is the syntax (decl form + inline statement form), Unicode + ASCII spellings token-equivalent, pure by construction (`!{}` row, no generative/effectful calls), `^`=power inside blocks only; quantifiers over finite domains, big operators, forward-autodiff `∇`/Jacobian/Hessian, numeric `∫`/`lim`/`Fix`, `argmin`/`argmax` with `s.t.` constraints, sets/logic/linear-algebra/probability kernels lowered to native Rust; iterative-solver results typed `Approx[T]` with provenance; atlas operators without v0 kernels = typed `math.NotImplemented` at compile time (§5.28, FUNDAMENTAL_MATHEMATICAL_OPERATORS.md) | Papers-to-programs without rewriting is a real adoption wedge for the robotics/dynamics forcing function; one block keyword scales to the whole operator atlas where keyword-per-operator cannot; purity makes equations the deterministic column (fuse/parallelize/differentiate freely, verify cheaply); honest approximation typing prevents laundering solver output as exact math | Keyword-per-operator vocabulary explosion; runtime-parsed LaTeX strings; CAS-by-default symbolic semantics (Q19); implicit multiplication; global `^` repurposing |
 | D43 | Ergonomics cluster (§5.29): `lambda p: e` alongside `=>`; one `*args` (tuple) + one `**kwargs` (dict) per signature, typed and in the public signature; `...expr` spread into list/set literals and call positionals (syntactic, not a value); generic `[T]` params on def/struct/enum/impl, **erased at runtime** | The Pythonic-surface bet requires idiomatic variadics/lambdas/spread on day one for LLM emission; generics add signature expressiveness + tooling without a second guarantee regime (contracts + effect rows remain the guarantee story), so erasure is the honest v0.1 choice | Block-lambda syntax; positional-only/keyword-only markers; reified/monomorphized generics (defer to AOT backend); `**`-unpacking at call sites |
 | D44 | Semantic operations first-party (§5.30, SymbolicAI lineage): the `~` sigil family — `~[query]` subscript, `~=`/`~!=`, `~<`/`~>`/`~<=`/`~>=`, `~in`, `~+`/`~-`, `~and`/`~or`/`~xor`/`~not` — all deriving `model.invoke`; a `semantic` namespace of primitive verbs (filter/rank/map/extract/summarize/translate/classify/query/combine/correct/unique/similar/select); a **coercion protocol** (`embed`/`sem_text` methods let a type pick its own representation, so `image_a ~= image_b` is vector cosine); a scoped `with pipeline(pre=[..], post=[..])` running preprocess → infer → postprocess → validate with a bounded self-repair loop reusing the §5.22 ladder; strict view default, semantic view marked. Sigil hygiene: bitwise NOT respelled `bitnot`, strict `xor` added, so logic gates stay complete at strict/bitwise/semantic tiers | SymbolicAI's core innovation is Sema's reason to exist but cost a Symbol wrapper + `.sem`/`.syn` modes + ~60 processor classes + never closed the validation loop; marking the *operation* keeps model calls legible; the coercion protocol is the honest form of SymbolicAI's implicit auto-casting (the type decides, the operator adapts, a step may itself call a model); reclaiming `~` for semantics forces (and clarifies) a complete three-tier logic story | Magic `Symbol`/mode flag; silently semanticizing strict operators; ~60 processor classes; validation-as-exception without feedback (the SymbolicAI gap); overloading `~` for both bitwise-NOT and semantics |
-| D47 | Real model backend (§5.33): `sema-model` crate — pure-Rust local GGUF inference on candle, GPU via Apple Metal (CPU fallback), no Python; `sema infer` CLI subcommand; behind the `real-model` cargo feature so default builds link no ML stack; the built-in deterministic engine is the explicit hermetic opt-in (`[engine] deterministic = true` / `SEMA_DETERMINISTIC=1`, RUNTIME §2.2) and never a silent fallback for a configured real backend, the real engine is what you point at a downloaded model | The deterministic engine needs a real counterpart to be credible; candle keeps it pure-Rust/single-binary (no PyTorch/GIL); feature-gating preserves fast portable default builds; verified end-to-end on an M3 Max (TinyLlama-1.1B loads on metal-gpu, generates coherent text) | Python/PyTorch bridge; linking candle by default (compile cost + portability loss); a bespoke inference kernel instead of GGUF+candle |
+| D47 | Real model backend (§5.33): `sema-model` crate — pure-Rust local GGUF inference on candle, portable CPU under `real-model`, opt-in Apple Metal (CPU fallback) under `real-model-metal`, no Python; `sema infer` CLI subcommand; default builds link no ML stack; the built-in deterministic engine is the explicit hermetic opt-in (`[engine] deterministic = true` / `SEMA_DETERMINISTIC=1`, RUNTIME §2.2) and never a silent fallback for a configured real backend, the real engine is what you point at a downloaded model | The deterministic engine needs a real counterpart to be credible; candle keeps it pure-Rust/single-binary (no PyTorch/GIL); feature-gating preserves fast portable default builds; verified end-to-end on an M3 Max (TinyLlama-1.1B loads on metal-gpu, generates coherent text) | Python/PyTorch bridge; linking candle by default (compile cost + portability loss); a bespoke inference kernel instead of GGUF+candle |
 | D48 | Explicit stdlib imports (§5.35): library modules (`math`, `io`, `http`) require an `import`; effect capabilities (`fs`, `net`, …) stay ambient because the `!{...}` row already declares them; `log` stays an ambient diagnostic like `print`; missing import is a NameError with a hint, not a silent stub; `import x as y` aliases the module | Two orthogonal axes — API surface (import) vs authorization (effect row); explicit deps are legible and let an optimized impl be swapped in behind the name; erroring (vs permissive stub) surfaces real dependency bugs | Importing effect verbs too (redundant with effect rows); requiring `import log`; permissive fallback for a missing import |
 | D59 | The `sema` package manager (§5.45): `sema add/remove/list` uses pinned uv 0.9.17 + CPython 3.12.12 + fixed PyPI, accepts exact direct `name==version` only, requires complete hashes and wheels, and failure-atomically commits the project-local venv/lock/tool metadata/manifest/config; remove rebuilds the whole remaining lock and list validates it without pip. Three local Python distribution candidates pass sdist-rebuild/install smokes but are neither reserved nor published | Ecosystem access requires reproducibility and provenance, not a permissive pip wrapper; one staged full-state transaction prevents resolver, environment, and config drift | Pip fallback; URLs/VCS/ranges/floating versions/source builds; ambient resolver configuration; partial uninstall; claiming universal compatibility or an unpublished channel |
 | D60 | Native Sema packages (§5.46): one `sema add <local-path>` transaction bounded-copies a symlink-free `sema-pkg.toml` + `src/*.sema` package into private `.sema/packages/` state and atomically couples directory + manifest; remove does the same. VCS/URL, hosted registry, mixed native/PyPI, and multi-native transactions reject until their provenance/atomicity contracts exist | Sema needs first-class native packages without treating an unverified transport as package identity; reuse the existing import resolution | Python-only manager; unpinned `git+`; path escapes/symlinks; multi-source partial commits; vendoring into `src/`; a bespoke module scheme |
-| D61 | Native embeddings via candle BERT (§5.43): `[models] embed` = an HF repo id + real-model feature → `~=`/similarity/`embed()` run on a real candle BERT model on the GPU, zero Python; runtime resolves only bounded pre-fetched cache artifacts into private snapshots and fails typed when configured artifacts are absent/invalid; an unconfigured capability keeps the built-in hash embedder; one `embed_seam` | The most-used capability (semantic ops) deserves a real model; proves the seam for a second, architecturally-different model without granting runtime download/cache-write authority; verified real semantics (related 0.62 vs unrelated 0.0) | Hash-only embeddings; runtime downloads; a bespoke embed path; making it default (gated) |
+| D61 | Native embeddings via candle BERT (§5.43): `[models] embed` = an HF repo id + `real-model` feature → `~=`/similarity/`embed()` run on a real candle BERT model on portable CPU, or on macOS Metal under `real-model-metal`, zero Python; runtime resolves only bounded pre-fetched cache artifacts into private snapshots and fails typed when configured artifacts are absent/invalid; an unconfigured capability keeps the built-in hash embedder; one `embed_seam` | The most-used capability (semantic ops) deserves a real model; proves the seam for a second, architecturally-different model without granting runtime download/cache-write authority; verified real semantics (related 0.62 vs unrelated 0.0) | Hash-only embeddings; runtime downloads; a bespoke embed path; making it default (gated) |
 | D62 | Documentation via reflection (§5.47): **docstrings** (triple-quoted string as the first statement of a module/def/struct/enum, dedented like cleandoc, raw so LaTeX survives) + `sema doc` reflecting the AST (signatures/params/returns/effects/fields/variants) → Markdown; prose carries Markdown/LaTeX/admonitions/examples; `--skills` emits skill frontmatter so docs load as model context, `--html` renders with KaTeX | Docs must not drift (reflect them); a docstring costs no per-line marker and headings/paragraphs are plain Markdown; unlike a comment it's a real runtime-reflectable value (the debugger's self-repair substrate); Pythonic | `##` per-line comments (token-heavy, no heading/paragraph split — user rejected); `#!#` fenced comment block (still per-line `#`, not reflectable); a doc DSL; hand-maintained tables; human-only docs |
 | D63 | `trace` keyword (§5.48): on a caught/uncaught error the runtime captures it + call frames; `trace(e)`/`trace()` reflects the frames' functions (signatures/effects/docstrings) into a `Trace` (`.kind/.message/.frames/.interfaces/.report/.markdown`); uncaught errors auto-print the `.markdown` repair packet | Debugging must be first-class for models, not an afterthought; shares the §5.47 reflector so an error carries interfaces + intent, not just a line; a keyword (like `traceback`) beats a library call; the stack trace a user sees is already the agent's self-repair context | A plain-string stack trace (no interfaces/docs); a library fn; exceptions/unwinding (errors are typed values §5.20); print-only-on-uncaught (programs need it mid-flight to self-heal) |
 | D64 | Debugger: `sema repl` (interactive console — expressions/persistent defs, `:doc` reflection, `:trace`) + `sema dap`/semad (DAP server: breakpoints, step over/in/out, call stack w/ positions, Locals per frame, `evaluate` via the real evaluator) + VS Code `sema` debug type; single-threaded re-entrant pause, zero cost when detached (§5.48) | An IDE debugger + REPL are table stakes; re-entrant on the existing tree-walker avoids making values `Send`; `evaluate` reusing the interpreter means inspected == executed; shares the reflector so a stop carries the same context as `trace` | A separate debug interpreter (would drift from the real one); a threaded adapter (Rc/RefCell values aren't `Send`); a bespoke wire protocol (DAP is what IDEs speak) |

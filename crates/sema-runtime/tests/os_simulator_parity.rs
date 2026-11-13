@@ -1,5 +1,9 @@
 //! Deterministic parity for the bounded Sema shell world model.
-
+//!
+//! Dentate parity requires its pinned private checkout. Developers without that
+//! checkout may explicitly set `SEMA_DENTATE_PARITY_ALLOW_MISSING_UPSTREAM=1`;
+//! release evidence must instead set `DENTATE_M6_ROOT` and, when needed,
+//! `SEMA_DENTATE_PYTHON`.
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
@@ -62,16 +66,54 @@ fn dentate_project() -> PathBuf {
     root
 }
 
+fn dentate_upstream_root() -> PathBuf {
+    std::env::var_os("DENTATE_M6_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../..")
+                .join("dentate")
+        })
+}
+
+fn allow_missing_dentate_upstream() -> bool {
+    std::env::var("SEMA_DENTATE_PARITY_ALLOW_MISSING_UPSTREAM").as_deref() == Ok("1")
+}
+
+fn dentate_upstream_available() -> bool {
+    let root = dentate_upstream_root();
+    if root.join("dentate/os_sim/dataset.py").is_file() {
+        return true;
+    }
+    assert!(
+        allow_missing_dentate_upstream(),
+        "pinned Dentate checkout missing at {} — this parity gate requires executing \
+         the private upstream (set SEMA_DENTATE_PARITY_ALLOW_MISSING_UPSTREAM=1 only \
+         for developer machines without the checkout; that is not release evidence)",
+        root.display()
+    );
+    eprintln!(
+        "SKIP-WITH-CAUSE (explicit override): pinned Dentate checkout missing at {}",
+        root.display()
+    );
+    false
+}
+
 fn dentate_oracle() -> String {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let local_python = manifest.join("../../../.venv/bin/python3");
-    let python = if local_python.is_file() {
-        local_python
-    } else {
-        PathBuf::from("python3")
-    };
+    let python = std::env::var_os("SEMA_DENTATE_PYTHON")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            if local_python.is_file() {
+                local_python
+            } else {
+                PathBuf::from("python3")
+            }
+        });
     let script = manifest.join("../../examples/dentate-os-simulator/reference/oracle.py");
     let output = Command::new(python)
+        .env("DENTATE_M6_ROOT", dentate_upstream_root())
         .arg(script)
         .output()
         .expect("run pinned Dentate M6 oracle");
@@ -162,6 +204,9 @@ fn shell_world_model_matches_python_and_converges_deterministically() {
 
 #[test]
 fn dentate_m6_materializer_matches_pinned_oracle() {
+    if !dentate_upstream_available() {
+        return;
+    }
     let root = dentate_project();
     let started = Instant::now();
     let tree = sema_runtime::run_project_vm(&root, false).unwrap();

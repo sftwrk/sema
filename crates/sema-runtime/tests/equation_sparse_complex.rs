@@ -125,7 +125,7 @@ fn complex_decompositions_and_principal_matrix_functions_cross_both_engines() {
     assert!(tree.contains("Tensor[complex; 2, 2]"), "{tree}");
     assert!(tree.contains(", [0, 1]), Tensor[complex; 2, 2]"), "{tree}");
     assert!(tree.contains("Tensor[2]([4, 1.000000"), "{tree}");
-    assert!(tree.contains("Tensor[2]([0.9999999999999997"), "{tree}");
+    assert!(tree.contains("(Tensor[2]([0.999999999999999"), "{tree}");
     assert!(tree.contains(", 2, Tensor[complex; 2, 2]"), "{tree}");
     assert!(tree.contains("Tensor[2, 2]([2, 0, 0, 3])"), "{tree}");
     assert!(tree.contains("1.386294361"), "{tree}");

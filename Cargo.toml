@@ -60,8 +60,8 @@ aarch64-apple-darwin = "macos-14"
 x86_64-unknown-linux-gnu = "ubuntu-22.04"
 x86_64-pc-windows-msvc = "windows-2025"
 
-# Default artifacts build the fast, portable runtime (no ML stack). A `real-model`
-# variant is produced separately per-OS (candle links platform GPU backends).
+# Default artifacts build the fast runtime without the ML stack. `real-model`
+# is portable CPU; `real-model-metal` is the explicit macOS GPU variant.
 install-path = "CARGO_HOME"
 
 # Immutable resolutions of checkout v6, upload-artifact v7, and

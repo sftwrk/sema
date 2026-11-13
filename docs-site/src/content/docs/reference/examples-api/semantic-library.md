@@ -2,7 +2,7 @@
 title: "semantic-library"
 description: "A semantic library/catalog built on ~=, semantic.rank, and belief tracking."
 sidebar:
-  order: 34
+  order: 35
 ---
 
 > A semantic library/catalog built on ~=, semantic.rank, and belief tracking.

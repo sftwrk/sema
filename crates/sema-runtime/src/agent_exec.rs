@@ -134,11 +134,10 @@ impl Interp {
                         None,
                     )
                     .map_err(|message| {
-                        if let Some(detail) = message.strip_prefix("NeedsReconciliation: ") {
-                            Flow::Error(RtError::new("NeedsReconciliation", detail))
-                        } else {
-                            Flow::Error(RtError::new("CircuitError", message))
-                        }
+                        Flow::Error(RtError::new(
+                            crate::circuit::leaf_error_kind(&message),
+                            message,
+                        ))
                     })?,
             ),
             None => None,

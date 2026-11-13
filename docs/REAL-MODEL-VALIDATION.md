@@ -15,14 +15,14 @@ development mode.
 
 ## Conditional local gate
 
-Build the public CLI with the optional backend and run the gate against an
-already cached model:
+Build the public CLI with the explicit macOS Metal backend and run the gate
+against an already cached model:
 
 ```bash
 RUSTC=/opt/homebrew/bin/rustc \
 RUSTDOC=/opt/homebrew/bin/rustdoc \
 CARGO_TARGET_DIR=/tmp/sema-real-model-release \
-  /opt/homebrew/bin/cargo build --release -p sema-cli --features real-model --offline
+  /opt/homebrew/bin/cargo build --release -p sema-cli --features real-model-metal --offline
 
 SEMA_REAL_MODEL_BINARY=/tmp/sema-real-model-release/release/sema \
   scripts/test-real-model-e2e.sh

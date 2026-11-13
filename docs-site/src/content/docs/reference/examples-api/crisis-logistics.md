@@ -2,7 +2,7 @@
 title: "crisis-logistics"
 description: "Constraint-solving under pressure: solve, policy, and budgeted planning for relief routing."
 sidebar:
-  order: 16
+  order: 17
 ---
 
 > Constraint-solving under pressure: solve, policy, and budgeted planning for relief routing.

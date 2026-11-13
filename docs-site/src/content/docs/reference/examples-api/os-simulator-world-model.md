@@ -2,7 +2,7 @@
 title: "os-simulator-world-model"
 description: "The os-simulator-world-model worked example."
 sidebar:
-  order: 24
+  order: 25
 ---
 
 > The os-simulator-world-model worked example.

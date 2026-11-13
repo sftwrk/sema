@@ -3054,7 +3054,7 @@ bindings adapt the host stdlib instead); overloading `^` for power (it stays
 bitwise-xor; `**` is power, matching the equation block's `^`-is-power only
 inside equations).
 
-## 5.33 The real model backend (candle, GPU)
+## 5.33 The real model backend (candle, portable CPU + opt-in Metal)
 
 The tier-0 runtime ships a built-in deterministic engine (RUNTIME §2.2) that
 runs only under an explicit opt-in (`[engine] deterministic = true` in
@@ -3063,32 +3063,36 @@ in tests; without that opt-in and with no provider or real model, model-backed
 ops fail loud with a typed error (`ModelUnavailable`, §5.43) rather than silently
 mocking. §5.33 adds the *real* backend it stands
 in for: `sema-model`, a pure-Rust local-inference engine built on **candle**
-(no Python) that loads a quantized **GGUF** language model and runs it on the
-**GPU** — Apple **Metal** when present (this repo is developed on an M3 Max),
-CPU otherwise, chosen at load time.
+(no Python) that loads a quantized **GGUF** language model. The `real-model`
+feature uses the portable CPU backend; on macOS, `real-model-metal` explicitly
+enables Apple **Metal** with CPU fallback.
 
 ```
 # Real generation from the CLI (needs the candle backend linked):
 cargo build --release -p sema-cli --features real-model
+# macOS Metal variant:
+cargo build --release -p sema-cli --features real-model-metal
 sema infer --gguf models/model.Q4_K_M.gguf \
            --tokenizer models/tokenizer.json \
            --prompt "Name three primary colors." --max 40
-# -> "Three primary colors are red, blue, and green. ..."   (on metal-gpu)
+# -> "Three primary colors are red, blue, and green. ..."
 ```
 
 Design points:
 
 - **Opt-in, zero default cost.** candle is a heavy dependency, so it is behind
   the `real-model` cargo feature. A default `sema` build links no ML stack and
-  stays fast/portable; only `--features real-model` pulls candle + Metal. The
-  language surface (`simulate`, `~=`, `semantic.*`) is unchanged either way —
-  the engine is swappable behind the same operations, exactly the RUNTIME §2.2
-  discipline the tensor backend follows (§5.32).
-- **GGUF + device auto-select.** `LocalModel::load(gguf, tokenizer)` reads a
-  llama-architecture GGUF via candle's quantized loader and creates a Metal
-  device (`Device::new_metal`) with CPU fallback; `generate(prompt, max, temp,
-  seed)` runs a greedy/temperature decode loop with a seeded sampler, so runs
-  are reproducible.
+  stays fast/portable. `real-model` selects portable CPU execution;
+  `real-model-metal` is the explicit macOS GPU build. The language surface
+  (`simulate`, `~=`, `semantic.*`) is unchanged either way — the engine is
+  swappable behind the same operations, exactly the RUNTIME §2.2 discipline
+  the tensor backend follows (§5.32).
+- **GGUF + explicit accelerator opt-in.** `LocalModel::load(gguf, tokenizer)`
+  reads a llama-architecture GGUF via candle's quantized loader. The portable
+  build creates `Device::Cpu`; the macOS Metal feature tries
+  `Device::new_metal` and falls back to CPU. `generate(prompt, max, temp, seed)`
+  runs a greedy/temperature decode loop with a seeded sampler, so runs are
+  reproducible.
 - **Honest boundary.** The built-in deterministic engine is the explicit
   hermetic opt-in (`[engine] deterministic = true` / `SEMA_DETERMINISTIC=1`),
   never a silent fallback for a configured real backend; the real backend is
@@ -3096,7 +3100,7 @@ Design points:
   interpreter* (so `sema run --model …` uses it for `simulate`/`semantic` ops
   rather than the deterministic engine) is the next integration step — the
   generation core and CLI entry (`sema infer`) are in place and verified end to
-  end on GPU.
+  end on macOS GPU under the explicit `real-model-metal` feature.
 
 *Rejected alternatives:* a Python/PyTorch bridge (drags a runtime + GIL into a
 Rust language; candle keeps it pure-Rust and single-binary); linking candle by
@@ -3499,8 +3503,9 @@ leak (they're closed explicitly or at exit).
 
 §5.38's capability→model registry becomes real here: with the `real-model`
 feature linked and `sema.toml` pointing a capability at real files, the runtime
-drives that capability with a **real local GGUF model on the GPU** — through a
-single seam, `agent_generate`, that the agent loop (§5.41) and long-stream
+drives that capability with a **real local GGUF model** on portable CPU, or on
+macOS Metal under `real-model-metal`, through a single seam, `agent_generate`,
+that the agent loop (§5.41) and long-stream
 compaction (§5.37) both call.
 
 ```toml

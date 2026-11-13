@@ -92,6 +92,14 @@ pub(crate) enum LeafStart {
     Execute(String),
 }
 
+pub(crate) fn leaf_error_kind(message: &str) -> &'static str {
+    if message.starts_with("NeedsReconciliation:") {
+        "NeedsReconciliation"
+    } else {
+        "CircuitError"
+    }
+}
+
 pub(crate) enum SignalPoll {
     Pending,
     Ready {
@@ -128,9 +136,7 @@ impl CircuitFrame {
         if resuming {
             let state = fs::read_to_string(dir.join("state.json"))
                 .map_err(|_| format!("circuit run `{run_id}` does not exist"))?;
-            if state.contains("\"status\":\"cancelled\"")
-                || state.contains("\"status\":\"complete\"")
-                || state.contains("\"status\":\"failed\"")
+            if state.contains("\"status\":\"cancelled\"") || state.contains("\"status\":\"failed\"")
             {
                 return Err(format!(
                     "circuit run `{run_id}` is terminal and cannot resume"

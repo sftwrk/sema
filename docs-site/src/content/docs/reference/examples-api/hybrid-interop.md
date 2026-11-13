@@ -2,7 +2,7 @@
 title: "hybrid-interop"
 description: "Sema ↔ Python interop: reuse the Python ecosystem, classes and all."
 sidebar:
-  order: 22
+  order: 23
 ---
 
 > Sema ↔ Python interop: reuse the Python ecosystem, classes and all.

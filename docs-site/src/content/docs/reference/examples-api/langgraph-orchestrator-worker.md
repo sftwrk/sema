@@ -2,7 +2,7 @@
 title: "langgraph-orchestrator-worker"
 description: "The langgraph-orchestrator-worker worked example."
 sidebar:
-  order: 23
+  order: 24
 ---
 
 > The langgraph-orchestrator-worker worked example.

@@ -80,6 +80,16 @@ impl StaticType {
         }
         match (left, right) {
             (Self::Any, _) | (_, Self::Any) => Self::Any,
+            (Self::Option(item), Self::None) | (Self::None, Self::Option(item)) => {
+                Self::Option(item)
+            }
+            (Self::Option(left), Self::Option(right)) => {
+                Self::Option(Box::new(Self::join(*left, *right)))
+            }
+            (Self::Option(item), other) | (other, Self::Option(item)) => {
+                Self::Option(Box::new(Self::join(*item, other)))
+            }
+            (Self::None, other) | (other, Self::None) => Self::Option(Box::new(other)),
             (Self::Int, Self::Rational) | (Self::Rational, Self::Int) => Self::Rational,
             (Self::Int | Self::Rational, Self::Float)
             | (Self::Float, Self::Int | Self::Rational) => Self::Float,

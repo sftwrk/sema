@@ -3,6 +3,7 @@ from finops_ledger.ingest import parse_statement_file
 from finops_ledger.policies import redact_account_number, replace_digits_after_prefix
 from finops_ledger.reconcile import candidate_score, decide_match, exact_amount_match, propose_candidates
 from finops_ledger.reporting import needs_activity_review, sanitize_draft
+from finops_ledger.main import main
 from finops_ledger.supervision import degraded_summary_is_safe, failed_batch_replays_fixed, run_reconciliation_batch
 from finops_ledger.totals import escalation_threshold, fee_estimate, mean_amount_floor, net_position
 
@@ -105,6 +106,9 @@ test "candidate proposal and decisions cover empty and singleton frontiers":
             ensure entry_id == "entry-match"
         case None:
             ensure false
+
+test "application entrypoint enforces certified control preflight":
+    main()
 
 test "typed snapshot rejection returns an explicit degraded batch summary":
     summary = run_reconciliation_batch("inbound/assurance-statement.csv", "state/invalid-ledger.json")

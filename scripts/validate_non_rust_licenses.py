@@ -543,6 +543,7 @@ def validate_advisory_exceptions(errors: list[str]) -> None:
             errors.append(f"duplicate OSV advisory exception: {item['id']}")
         osv_configured[item["id"]] = (str(item["ignoreUntil"]), item["reason"])
     reviewed = {}
+    reviewed_cargo = {}
     reviewed_osv = {}
     for line in ADVISORY_EXCEPTIONS.read_text().splitlines():
         if not line or line.startswith("#"):
@@ -551,11 +552,13 @@ def validate_advisory_exceptions(errors: list[str]) -> None:
         if advisory_id in reviewed:
             errors.append(f"duplicate reviewed advisory exception: {advisory_id}")
         reviewed[advisory_id] = reason
+        if advisory_id.startswith("RUSTSEC-"):
+            reviewed_cargo[advisory_id] = reason
         reviewed_osv[advisory_id] = (review_by, reason)
         if today > datetime.strptime(review_by, "%Y-%m-%d").date():
             errors.append(f"expired advisory exception {advisory_id} (review_by={review_by})")
-    if configured != reviewed:
-        errors.append("deny.toml advisory ignores do not exactly match advisory-exceptions.tsv")
+    if configured != reviewed_cargo:
+        errors.append("deny.toml Rust advisory ignores do not exactly match advisory-exceptions.tsv")
     if osv_configured != reviewed_osv:
         errors.append("OSV advisory ignores do not exactly match advisory-exceptions.tsv")
     print(f"non-rust-license-gate: UTC review date {today}")

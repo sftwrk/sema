@@ -2,7 +2,7 @@
 title: "polymorphism"
 description: "Traits, enums, and generics — Sema polymorphism without classes or inheritance."
 sidebar:
-  order: 25
+  order: 26
 ---
 
 > Traits, enums, and generics — Sema polymorphism without classes or inheritance.

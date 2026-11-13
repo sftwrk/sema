@@ -183,7 +183,7 @@ pub(crate) fn index(tensor: &TensorVal, indices: &[i64]) -> Result<Value, Tensor
     let elements = checked_numel(&shape).map_err(TensorTransformError::Resource)?;
     if elements > MAX_TENSOR_INDEX_COPY_ELEMENTS {
         return Err(TensorTransformError::Resource(format!(
-            "tensor index copies {elements} elements, exceeding the {MAX_TENSOR_INDEX_COPY_ELEMENTS}-element limit"
+            "tensor index would copy {elements} elements, exceeding the {MAX_TENSOR_INDEX_COPY_ELEMENTS}-element limit"
         )));
     }
     if shape.is_empty() {

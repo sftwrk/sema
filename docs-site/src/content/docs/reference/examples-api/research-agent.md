@@ -2,7 +2,7 @@
 title: "research-agent"
 description: "A bounded research agent: loop … until, budgets, monitors, and tool calling."
 sidebar:
-  order: 29
+  order: 30
 ---
 
 > A bounded research agent: loop … until, budgets, monitors, and tool calling.

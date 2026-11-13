@@ -1998,7 +1998,7 @@ pub const NATIVE_SIGNATURES: &[NativeSignature] = &[
     tensor_transform(
         "einsum",
         Arity { min: 2, max: Some(3) },
-        &[("specification", ArgDomain::StrictText), ("left", ArgDomain::Any), ("right", ArgDomain::Any)],
+        &[("specification", ArgDomain::StrictText), ("operand", ArgDomain::Any), ("other_operand", ArgDomain::Any)],
         KeywordPolicy::Rejected,
         "explicit-output ASCII-label Einstein notation over one or two same-dtype f64 or complex tensors",
         ReturnKind::Tensor,

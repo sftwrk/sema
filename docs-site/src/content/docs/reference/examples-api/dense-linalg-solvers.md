@@ -2,7 +2,7 @@
 title: "dense-linalg-solvers"
 description: "The dense-linalg-solvers worked example."
 sidebar:
-  order: 17
+  order: 18
 ---
 
 > The dense-linalg-solvers worked example.

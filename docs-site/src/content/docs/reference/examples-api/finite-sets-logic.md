@@ -2,7 +2,7 @@
 title: "finite-sets-logic"
 description: "The finite-sets-logic worked example."
 sidebar:
-  order: 19
+  order: 20
 ---
 
 > The finite-sets-logic worked example.

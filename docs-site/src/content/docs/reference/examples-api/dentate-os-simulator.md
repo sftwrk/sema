@@ -2,7 +2,7 @@
 title: "dentate-os-simulator"
 description: "The dentate-os-simulator worked example."
 sidebar:
-  order: 18
+  order: 19
 ---
 
 > The dentate-os-simulator worked example.

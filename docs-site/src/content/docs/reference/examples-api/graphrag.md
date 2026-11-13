@@ -2,7 +2,7 @@
 title: "graphrag"
 description: "Graph-structured retrieval-augmented generation with semantic operations over a knowledge graph."
 sidebar:
-  order: 21
+  order: 22
 ---
 
 > Graph-structured retrieval-augmented generation with semantic operations over a knowledge graph.

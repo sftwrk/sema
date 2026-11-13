@@ -33,10 +33,10 @@ anyhow = "1"
 metal = { version = "0.27", optional = true }
 
 [features]
-# Apple Metal GPU backend (this machine: M3 Max, Metal 4). Falls back to CPU
-# at runtime if a Metal device can't be created.
+# Opt-in Apple Metal GPU backend. Portable workspace builds stay CPU-only;
+# macOS model builds can enable this and still fall back to CPU at runtime.
 metal = ["dep:metal", "candle-core/metal", "candle-transformers/metal"]
-default = ["metal"]
+default = []
 
 [package.metadata.dist]
 # This utility validates the optional local-model backend; it is not part of the

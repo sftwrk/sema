@@ -995,32 +995,6 @@ fn check_block(
     }
 }
 
-fn tensor_list_item_conflicts(element: &Base, rank: usize, expected: &Base) -> bool {
-    if rank == 1 {
-        return element.conflicts_with(expected);
-    }
-    match expected {
-        Base::List => false,
-        Base::ListOf(item) => tensor_list_item_conflicts(element, rank - 1, item),
-        _ => true,
-    }
-}
-
-fn annotation_conflicts(actual: &Base, expected: &Base) -> bool {
-    match (actual, expected) {
-        (Base::Union(actual), expected) => actual
-            .iter()
-            .any(|actual| annotation_conflicts(actual, expected)),
-        (Base::Tensor { rank, .. }, Base::List) => rank == &Some(0),
-        (Base::Tensor { element, rank }, Base::ListOf(item)) => match rank {
-            None => false,
-            Some(0) => true,
-            Some(rank) => tensor_list_item_conflicts(element, *rank, item),
-        },
-        _ => actual.conflicts_with(expected),
-    }
-}
-
 fn check_stmt(
     statement: &Stmt,
     reg: &Registry,
@@ -1201,11 +1175,11 @@ fn check_stmt(
             match head {
                 ExpectHead::Bind { name, value } => {
                     check_expr(value, reg, env, out);
-                    let success_type = match infer_expr(value, reg, env) {
-                        Base::Result(value, _) => *value,
-                        value => value,
+                    let binding = match infer_expr(value, reg, env) {
+                        Base::Result(ok, _) => *ok,
+                        other => other,
                     };
-                    success.set(name.clone(), success_type);
+                    success.set(name.clone(), binding);
                 }
                 ExpectHead::Expr(value) => check_expr(value, reg, env, out),
             }
@@ -1757,7 +1731,12 @@ fn infer_call(func: &Expr, args: &CallArgs, reg: &Registry, env: &TypeEnv) -> Ba
                     _ => Base::ListOf(Box::new(output)),
                 };
             }
-            "signal" => return Base::Signal(Box::new(Base::Any)),
+            "signal" => {
+                if let Some(signature) = reg.fns.get(name) {
+                    return infer_function_return(signature, args, reg, env);
+                }
+                return Base::Signal(Box::new(Base::Any));
+            }
             "QQ" | "Rational" | "rational" => return Base::Rational,
             "FiniteSet" | "set" => {
                 return Base::SetOf(Box::new(
@@ -2029,16 +2008,6 @@ fn collection_rank(ty: &Base) -> Option<usize> {
     }
 }
 
-fn tensor_arithmetic_type(left: &Base, right: &Base) -> Option<Base> {
-    let scalar = |ty: &Base| matches!(ty, Base::Int | Base::Rational | Base::Float);
-    match (left, right) {
-        (tensor @ Base::Tensor { .. }, scalar_ty) if scalar(scalar_ty) => Some(tensor.clone()),
-        (scalar_ty, tensor @ Base::Tensor { .. }) if scalar(scalar_ty) => Some(tensor.clone()),
-        (Base::Tensor { .. }, Base::Tensor { .. }) => Some(Base::join(left.clone(), right.clone())),
-        _ => None,
-    }
-}
-
 fn repeated_sequence_type(left: &Base, right: &Base) -> Option<Base> {
     match (left, right) {
         (
@@ -2132,6 +2101,70 @@ fn binary_type(op: BinOp, left: Base, right: Base, reg: &Registry) -> Base {
         BinOp::Add | BinOp::Sub | BinOp::FloorDiv | BinOp::Mod | BinOp::Pow => {
             tensor_arithmetic_type(&left, &right).unwrap_or_else(|| Base::join(left, right))
         }
+    }
+}
+
+fn tensor_arithmetic_type(left: &Base, right: &Base) -> Option<Base> {
+    match (left, right) {
+        (
+            Base::Tensor {
+                element: left_element,
+                rank: left_rank,
+            },
+            Base::Tensor {
+                element: right_element,
+                rank: right_rank,
+            },
+        ) => Some(Base::Tensor {
+            element: Box::new(Base::join(
+                left_element.as_ref().clone(),
+                right_element.as_ref().clone(),
+            )),
+            rank: (left_rank == right_rank).then_some(*left_rank).flatten(),
+        }),
+        (Base::Tensor { element, rank }, scalar @ (Base::Int | Base::Rational | Base::Float))
+        | (scalar @ (Base::Int | Base::Rational | Base::Float), Base::Tensor { element, rank }) => {
+            Some(Base::Tensor {
+                element: Box::new(Base::join(element.as_ref().clone(), scalar.clone())),
+                rank: *rank,
+            })
+        }
+        _ => None,
+    }
+}
+
+fn annotation_conflicts(actual: &Base, expected: &Base) -> bool {
+    match (actual, expected) {
+        (Base::Union(actual), expected) => actual
+            .iter()
+            .any(|actual| annotation_conflicts(actual, expected)),
+        (actual, Base::Union(expected)) => expected
+            .iter()
+            .all(|expected| annotation_conflicts(actual, expected)),
+        (Base::None, Base::Option(_)) => false,
+        (Base::Option(actual), Base::Option(expected)) => annotation_conflicts(actual, expected),
+        (actual, Base::Option(expected)) => annotation_conflicts(actual, expected),
+        (Base::Tensor { element, rank }, Base::List | Base::ListOf(_)) => {
+            tensor_list_annotation_conflicts(element, *rank, expected)
+        }
+        _ => actual.conflicts_with(expected),
+    }
+}
+
+fn tensor_list_annotation_conflicts(element: &Base, rank: Option<usize>, expected: &Base) -> bool {
+    let Some(rank) = rank else {
+        return false;
+    };
+    if rank == 0 {
+        return true;
+    }
+    match expected {
+        Base::List => false,
+        Base::ListOf(expected) if rank == 1 => annotation_conflicts(element, expected),
+        Base::ListOf(expected) => {
+            tensor_list_annotation_conflicts(element, Some(rank - 1), expected)
+        }
+        _ => true,
     }
 }
 
@@ -2946,9 +2979,17 @@ fn check_call(func: &Expr, args: &CallArgs, env: &TypeEnv, reg: &Registry, out: 
         for (index, argument) in args.args.iter().take(2).enumerate() {
             let actual = infer_expr(argument, reg, env);
             let accepted = if args.args.len() == 1 {
-                !actual.conflicts_with(&Base::Float)
+                !literal_outside_domain(crate::native_registry::ArgDomain::Number, &actual)
             } else {
-                matches!(&actual, Base::Int | Base::Any)
+                matches!(
+                    &actual,
+                    Base::Int
+                        | Base::Any
+                        | Base::Named(_)
+                        | Base::Trait(_)
+                        | Base::TraitList(_)
+                        | Base::TypeVar { .. }
+                )
             };
             if !accepted {
                 out.push((

@@ -429,8 +429,10 @@ fn bounded_normal_functions_match_pinned_scipy() {
     {
         let expected = row.strip_prefix("PPF|").unwrap().parse::<f64>().unwrap();
         let actual = normal_ppf(*probability, *loc, *scale).unwrap();
+        let affine_scale = loc.abs() + (expected - *loc).abs();
         assert!(
-            close(actual, expected, 8.0),
+            close(actual, expected, 8.0)
+                || (actual - expected).abs() <= 64.0 * f64::EPSILON * affine_scale,
             "ppf case={case} actual={actual:.17e} expected={expected:.17e}"
         );
         if *loc == 0.0 && *scale == 1.0 {

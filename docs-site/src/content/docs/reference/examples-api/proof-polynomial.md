@@ -2,7 +2,7 @@
 title: "proof-polynomial"
 description: "The proof-polynomial worked example."
 sidebar:
-  order: 27
+  order: 28
 ---
 
 > The proof-polynomial worked example.
