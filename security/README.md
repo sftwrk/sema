@@ -69,10 +69,11 @@ to every lock, and rejects duplicate, altered, or expired exceptions.
 
 Use the exercised Cargo 1.98.0 toolchain for the three current Rust graphs.
 The full gate authenticates the seventeen vendored source trees before
-excluding their archival lockfiles. The three exact `.gitmodules` paths
-(`examples/biological-computer`, `examples/magna-ev-digital-twin`, `flymatter`)
-are excluded only when the declaration matches and the index records each as
-an unconflicted mode-160000 gitlink. This does not stage or modify submodules.
+excluding their archival lockfiles. The four exact `.gitmodules` paths
+(`.harness`, `examples/biological-computer`, `examples/magna-ev-digital-twin`,
+`flymatter`) are excluded only when the declaration matches and the index
+records each as an unconflicted mode-160000 gitlink. This does not stage or
+modify submodules.
 `tools/intelligence/package-lock.json` is owned local tooling and is covered;
 it is not a Cargo release payload or an authorized npm publication.
 
@@ -278,7 +279,7 @@ path back to its original path and SHA. This does not claim analysis of
 embedded JavaScript in Astro/Vue/Svelte/HTML templates, generated Rust macro
 expansions, native dependencies, or other languages.
 
-The only submodule boundaries are the exact three declared unconflicted
+The only submodule boundaries are the exact four declared unconflicted
 mode-160000 gitlinks, with their revisions retained. Vendored Rust source is
 excluded only after the real existing Rust vendor validator succeeds. Known
 untracked dependency/cache/generated directories are enumerated in the

@@ -79,7 +79,7 @@ verify_submodule_boundaries() {
 import configparser
 import subprocess
 from pathlib import Path
-expected = {"examples/biological-computer", "examples/magna-ev-digital-twin", "flymatter"}
+expected = {".harness", "examples/biological-computer", "examples/magna-ev-digital-twin", "flymatter"}
 config = configparser.ConfigParser()
 config.read(".gitmodules")
 declared = {config[section]["path"] for section in config.sections()}
@@ -104,7 +104,7 @@ discover_locks() {
     \( -path './.git' -o -path './.astro' -o -path './.sema' -o -path './node_modules' \
     -o -path './target' -o -path './vendor' -o -path '*/node_modules' -o -path '*/target' \
     -o -path './examples/biological-computer' -o -path './examples/magna-ev-digital-twin' \
-    -o -path './flymatter' \) -prune -o -type f \
+    -o -path './flymatter' -o -path './.harness' \) -prune -o -type f \
     \( -name Cargo.lock -o -name package-lock.json -o -name uv.lock \) -print \
     | while IFS= read -r path; do printf '%s\n' "${path#./}"; done | LC_ALL=C sort
 }
