@@ -8,6 +8,8 @@ BINARY="${SEMA_REAL_MODEL_BINARY:-target/release/sema}"
 GGUF="${SEMA_REAL_MODEL_GGUF:-models/tinyllama-1.1b-chat.Q4_K_M.gguf}"
 TOKENIZER="${SEMA_REAL_MODEL_TOKENIZER:-models/tinyllama-tokenizer.json}"
 MANIFEST="${SEMA_REAL_MODEL_MANIFEST:-packaging/models/manifest-v1.json}"
+# Python runs only from a venv: PYTHON, else the checkout's .venv.
+PYTHON="${PYTHON:-.venv/bin/python}"
 
 for path in "$BINARY" "$GGUF" "$TOKENIZER" "$MANIFEST"; do
   if [ ! -f "$path" ]; then
@@ -17,6 +19,10 @@ for path in "$BINARY" "$GGUF" "$TOKENIZER" "$MANIFEST"; do
 done
 if [ ! -x "$BINARY" ]; then
   echo "[real-model-e2e] binary is not executable: $BINARY" >&2
+  exit 2
+fi
+if [ ! -x "$PYTHON" ]; then
+  echo "[real-model-e2e] no venv Python at $PYTHON; create .venv (python3 -m venv .venv) or set PYTHON" >&2
   exit 2
 fi
 
@@ -46,7 +52,7 @@ stage_artifact() {
 
 stage_bundle() {
   local project="$1"
-  python3 scripts/install_models.py \
+  "$PYTHON" scripts/install_models.py \
     --manifest "$MANIFEST" \
     --root "$project" \
     --offline \
@@ -58,10 +64,10 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/sema-real-model-e2e.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 MODEL_SOURCE_DIR="$WORK/release-media"
 mkdir "$MODEL_SOURCE_DIR"
-GGUF_TARGET="$(PYTHONPATH=scripts python3 -c \
+GGUF_TARGET="$(PYTHONPATH=scripts "$PYTHON" -c \
   'import install_models as m,sys; d=m.load_manifest(sys.argv[1]); print(next(a["target"] for a in d["artifacts"] if a["config_key"]=="generate"))' \
   "$MANIFEST")"
-TOKENIZER_TARGET="$(PYTHONPATH=scripts python3 -c \
+TOKENIZER_TARGET="$(PYTHONPATH=scripts "$PYTHON" -c \
   'import install_models as m,sys; d=m.load_manifest(sys.argv[1]); print(next(a["target"] for a in d["artifacts"] if a["config_key"]=="tokenizer"))' \
   "$MANIFEST")"
 GGUF_ABS="$(cd "$(dirname "$GGUF")" && pwd)/$(basename "$GGUF")"

@@ -348,5 +348,23 @@ class BootstrapCleanupTests(unittest.TestCase):
             self.assertEqual(list(output.iterdir()), [])
 
 
+class ExecutableProducerTests(unittest.TestCase):
+    def test_manifest_matches_the_executable_bits_a_snapshot_copies(self) -> None:
+        # bootstrap_snapshot copies each file's executable bit; a mismatch with
+        # EXECUTABLE_PRODUCERS would fail every real snapshot validation.
+        listing = subprocess.run(
+            ["git", "-C", str(lanelib.EXECUTION_ROOT), "ls-files", "-z", "--", "benchmarks/runtime-tracing"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        executable = {
+            name
+            for name in listing.split("\0")
+            if name and os.access(lanelib.EXECUTION_ROOT / name, os.X_OK)
+        }
+        self.assertEqual(executable, lanelib.EXECUTABLE_PRODUCERS)
+
+
 if __name__ == "__main__":
     unittest.main()

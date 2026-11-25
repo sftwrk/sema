@@ -32,6 +32,16 @@ jobs:
       with:
         python-version: 3.12.12
         architecture: x64
+    - name: Create job venv
+      shell: bash
+      run: |
+        python -m venv "$RUNNER_TEMP/venv"
+        case "$RUNNER_OS" in
+          Windows) venv_python="$RUNNER_TEMP/venv/Scripts/python.exe" ;;
+          *) venv_python="$RUNNER_TEMP/venv/bin/python" ;;
+        esac
+        "$venv_python" --version
+        echo "SEMA_WORKFLOW_PYTHON=$venv_python" >> "$GITHUB_ENV"
     - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
       with:
         version: 0.9.17
@@ -41,11 +51,12 @@ jobs:
       shell: bash
       run: 'rustup toolchain install 1.98.0 --profile minimal --component rustfmt --no-self-update
 
-        rustup which --toolchain 1.98.0 cargo | python -c ''import pathlib,sys,os; p=pathlib.Path(sys.stdin.read().strip()).parent;
+        rustup which --toolchain 1.98.0 cargo | "$SEMA_WORKFLOW_PYTHON" -c ''import pathlib,sys,os; p=pathlib.Path(sys.stdin.read().strip()).parent;
         open(os.environ["GITHUB_PATH"],"a").write(str(p)+"\n")'''
     - name: Canonical security
       shell: bash
-      run: python scripts/workflow_gate.py security --source "$GITHUB_WORKSPACE/qualification/source" --work "$GITHUB_WORKSPACE/qualification"
+      run: >-
+        "$SEMA_WORKFLOW_PYTHON" scripts/workflow_gate.py security --source "$GITHUB_WORKSPACE/qualification/source" --work "$GITHUB_WORKSPACE/qualification"
     - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       if: always()
       with:
@@ -72,6 +83,16 @@ jobs:
       with:
         python-version: 3.12.12
         architecture: x64
+    - name: Create job venv
+      shell: bash
+      run: |
+        python -m venv "$RUNNER_TEMP/venv"
+        case "$RUNNER_OS" in
+          Windows) venv_python="$RUNNER_TEMP/venv/Scripts/python.exe" ;;
+          *) venv_python="$RUNNER_TEMP/venv/bin/python" ;;
+        esac
+        "$venv_python" --version
+        echo "SEMA_WORKFLOW_PYTHON=$venv_python" >> "$GITHUB_ENV"
     - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
       with:
         version: 0.9.17
@@ -84,7 +105,7 @@ jobs:
       shell: bash
       run: 'rustup toolchain install 1.98.0 --profile minimal --component rustfmt --no-self-update
 
-        rustup which --toolchain 1.98.0 cargo | python -c ''import pathlib,sys,os; p=pathlib.Path(sys.stdin.read().strip()).parent;
+        rustup which --toolchain 1.98.0 cargo | "$SEMA_WORKFLOW_PYTHON" -c ''import pathlib,sys,os; p=pathlib.Path(sys.stdin.read().strip()).parent;
         open(os.environ["GITHUB_PATH"],"a").write(str(p)+"\n")'''
     - name: Provision checksum-pinned Lean 4.10.0
       shell: bash
@@ -103,7 +124,8 @@ jobs:
         echo "$root/bin" >> "$GITHUB_PATH"'
     - name: Canonical verify
       shell: bash
-      run: python scripts/workflow_gate.py verify --source "$GITHUB_WORKSPACE/qualification/source" --work "$GITHUB_WORKSPACE/qualification"
+      run: >-
+        "$SEMA_WORKFLOW_PYTHON" scripts/workflow_gate.py verify --source "$GITHUB_WORKSPACE/qualification/source" --work "$GITHUB_WORKSPACE/qualification"
         --tool "python-3.14.7=$QUARKS_RUNTIME"
       env:
         QUARKS_RUNTIME: ${{ steps.quarks-python.outputs.python-path }}
@@ -153,6 +175,16 @@ jobs:
       with:
         python-version: 3.12.12
         architecture: x64
+    - name: Create job venv
+      shell: bash
+      run: |
+        python -m venv "$RUNNER_TEMP/venv"
+        case "$RUNNER_OS" in
+          Windows) venv_python="$RUNNER_TEMP/venv/Scripts/python.exe" ;;
+          *) venv_python="$RUNNER_TEMP/venv/bin/python" ;;
+        esac
+        "$venv_python" --version
+        echo "SEMA_WORKFLOW_PYTHON=$venv_python" >> "$GITHUB_ENV"
     - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
       with:
         node-version: 24.21.0
@@ -161,12 +193,14 @@ jobs:
       run: npm install --prefix "$GITHUB_WORKSPACE/qualification/npm-tool" --no-audit --no-fund --package-lock=false npm@11.13.0
     - name: Fetch actual verify producer artifacts
       shell: bash
-      run: python scripts/workflow_artifacts.py --work "$GITHUB_WORKSPACE/qualification" --family sema-release-gate-cli --family qualification-verify
+      run: >-
+        "$SEMA_WORKFLOW_PYTHON" scripts/workflow_artifacts.py --work "$GITHUB_WORKSPACE/qualification" --family sema-release-gate-cli --family qualification-verify
       env:
         GH_TOKEN: ${{ github.token }}
     - name: Canonical tooling
       shell: bash
-      run: python scripts/workflow_gate.py tooling --source "$GITHUB_WORKSPACE/qualification/source" --work "$GITHUB_WORKSPACE/qualification"
+      run: >-
+        "$SEMA_WORKFLOW_PYTHON" scripts/workflow_gate.py tooling --source "$GITHUB_WORKSPACE/qualification/source" --work "$GITHUB_WORKSPACE/qualification"
         --tool "npm=$GITHUB_WORKSPACE/qualification/npm-tool/node_modules/npm/bin/npm-cli.js"
     - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       with:
@@ -194,21 +228,33 @@ jobs:
       with:
         python-version: 3.12.12
         architecture: x64
+    - name: Create job venv
+      shell: bash
+      run: |
+        python -m venv "$RUNNER_TEMP/venv"
+        case "$RUNNER_OS" in
+          Windows) venv_python="$RUNNER_TEMP/venv/Scripts/python.exe" ;;
+          *) venv_python="$RUNNER_TEMP/venv/bin/python" ;;
+        esac
+        "$venv_python" --version
+        echo "SEMA_WORKFLOW_PYTHON=$venv_python" >> "$GITHUB_ENV"
     - name: Provision private pinned Rust
       shell: bash
       run: 'rustup toolchain install 1.98.0 --profile minimal --component rustfmt --no-self-update
 
-        rustup which --toolchain 1.98.0 cargo | python -c ''import pathlib,sys,os; p=pathlib.Path(sys.stdin.read().strip()).parent;
+        rustup which --toolchain 1.98.0 cargo | "$SEMA_WORKFLOW_PYTHON" -c ''import pathlib,sys,os; p=pathlib.Path(sys.stdin.read().strip()).parent;
         open(os.environ["GITHUB_PATH"],"a").write(str(p)+"\n")'''
     - name: Record actual GitHub executor provenance
       shell: bash
-      run: python -c 'import json,os,pathlib; assert os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted", "explicit administrator
+      run: >-
+        "$SEMA_WORKFLOW_PYTHON" -c 'import json,os,pathlib; assert os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted", "explicit administrator
         provenance is required for a nonstandard executor"; arch={"ARM64":"arm64","X64":"x86_64"}[os.environ["RUNNER_ARCH"]];
         p=pathlib.Path(os.environ["GITHUB_WORKSPACE"])/"qualification/executor.json"; p.write_text(json.dumps({"kind":"github-actions","id":os.environ["GITHUB_RUN_ID"]+":"+os.environ["GITHUB_JOB"],"environment":"native-vm","physical_architecture":arch,"basis":"GitHub-hosted
         standard native-ISA runner contract; https://docs.github.com/en/actions/reference/runners/github-hosted-runners"}))'
     - name: Canonical windows-installers
       shell: bash
-      run: python scripts/workflow_gate.py windows-installers --source "$GITHUB_WORKSPACE/qualification/source" --work "$GITHUB_WORKSPACE/qualification"
+      run: >-
+        "$SEMA_WORKFLOW_PYTHON" scripts/workflow_gate.py windows-installers --source "$GITHUB_WORKSPACE/qualification/source" --work "$GITHUB_WORKSPACE/qualification"
         --executor-provenance "$GITHUB_WORKSPACE/qualification/executor.json"
     - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       if: always()

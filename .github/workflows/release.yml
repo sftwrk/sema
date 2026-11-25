@@ -56,11 +56,21 @@ jobs:
       with:
         python-version: 3.12.12
         architecture: x64
+    - name: Create job venv
+      shell: bash
+      run: |
+        python -m venv "$RUNNER_TEMP/venv"
+        case "$RUNNER_OS" in
+          Windows) venv_python="$RUNNER_TEMP/venv/Scripts/python.exe" ;;
+          *) venv_python="$RUNNER_TEMP/venv/bin/python" ;;
+        esac
+        "$venv_python" --version
+        echo "SEMA_WORKFLOW_PYTHON=$venv_python" >> "$GITHUB_ENV"
     - name: Provision private pinned Rust
       shell: bash
       run: 'rustup toolchain install 1.98.0 --profile minimal --component rustfmt --no-self-update
 
-        rustup which --toolchain 1.98.0 cargo | python -c ''import pathlib,sys,os; p=pathlib.Path(sys.stdin.read().strip()).parent;
+        rustup which --toolchain 1.98.0 cargo | "$SEMA_WORKFLOW_PYTHON" -c ''import pathlib,sys,os; p=pathlib.Path(sys.stdin.read().strip()).parent;
         open(os.environ["GITHUB_PATH"],"a").write(str(p)+"\n")'''
     - name: Provision checksum-pinned cargo-dist
       shell: bash
@@ -70,7 +80,7 @@ jobs:
         SEMA_DIST_TEMP_ROOT: ${{ runner.temp }}
     - name: Canonical plan
       shell: bash
-      run: "intent_args=()\nif [ \"$PUBLISH_INTENT\" = true ]; then\n  intent_args+=(--publish-intent)\nfi\npython scripts/workflow_gate.py\
+      run: "intent_args=()\nif [ \"$PUBLISH_INTENT\" = true ]; then\n  intent_args+=(--publish-intent)\nfi\n\"$SEMA_WORKFLOW_PYTHON\" scripts/workflow_gate.py\
         \ plan --source \"$GITHUB_WORKSPACE/qualification/source\" --work \"$GITHUB_WORKSPACE/qualification\" --tag \"$DIST_TAG\"\
         \ \"${intent_args[@]}\""
       id: plan
@@ -113,11 +123,21 @@ jobs:
       with:
         python-version: 3.12.12
         architecture: ${{ contains(matrix.targets, 'aarch64-apple-darwin') && 'arm64' || 'x64' }}
+    - name: Create job venv
+      shell: bash
+      run: |
+        python -m venv "$RUNNER_TEMP/venv"
+        case "$RUNNER_OS" in
+          Windows) venv_python="$RUNNER_TEMP/venv/Scripts/python.exe" ;;
+          *) venv_python="$RUNNER_TEMP/venv/bin/python" ;;
+        esac
+        "$venv_python" --version
+        echo "SEMA_WORKFLOW_PYTHON=$venv_python" >> "$GITHUB_ENV"
     - name: Provision private pinned Rust
       shell: bash
       run: 'rustup toolchain install 1.98.0 --profile minimal --component rustfmt --no-self-update
 
-        rustup which --toolchain 1.98.0 cargo | python -c ''import pathlib,sys,os; p=pathlib.Path(sys.stdin.read().strip()).parent;
+        rustup which --toolchain 1.98.0 cargo | "$SEMA_WORKFLOW_PYTHON" -c ''import pathlib,sys,os; p=pathlib.Path(sys.stdin.read().strip()).parent;
         open(os.environ["GITHUB_PATH"],"a").write(str(p)+"\n")'''
     - name: Provision checksum-pinned cargo-dist
       shell: bash
@@ -127,7 +147,8 @@ jobs:
         SEMA_DIST_TEMP_ROOT: ${{ runner.temp }}
     - name: Fetch actual plan producer
       shell: bash
-      run: python scripts/workflow_artifacts.py --work "$GITHUB_WORKSPACE/qualification" --group plan
+      run: >-
+        "$SEMA_WORKFLOW_PYTHON" scripts/workflow_artifacts.py --work "$GITHUB_WORKSPACE/qualification" --group plan
       env:
         GH_TOKEN: ${{ github.token }}
     - name: Install candidate-plan native prerequisites
@@ -135,13 +156,15 @@ jobs:
       run: ${{ matrix.packages_install }}
     - name: Record actual GitHub executor provenance
       shell: bash
-      run: python -c 'import json,os,pathlib; assert os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted", "explicit administrator
+      run: >-
+        "$SEMA_WORKFLOW_PYTHON" -c 'import json,os,pathlib; assert os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted", "explicit administrator
         provenance is required for a nonstandard executor"; arch={"ARM64":"arm64","X64":"x86_64"}[os.environ["RUNNER_ARCH"]];
         p=pathlib.Path(os.environ["GITHUB_WORKSPACE"])/"qualification/executor.json"; p.write_text(json.dumps({"kind":"github-actions","id":os.environ["GITHUB_RUN_ID"]+":"+os.environ["GITHUB_JOB"],"environment":"native-vm","physical_architecture":arch,"basis":"GitHub-hosted
         standard native-ISA runner contract; https://docs.github.com/en/actions/reference/runners/github-hosted-runners"}))'
     - name: Canonical native-artifacts
       shell: bash
-      run: python scripts/workflow_gate.py native-artifacts --source "$GITHUB_WORKSPACE/qualification/source" --work "$GITHUB_WORKSPACE/qualification"
+      run: >-
+        "$SEMA_WORKFLOW_PYTHON" scripts/workflow_gate.py native-artifacts --source "$GITHUB_WORKSPACE/qualification/source" --work "$GITHUB_WORKSPACE/qualification"
         --target "$NATIVE_TARGET" --tag "$DIST_TAG" --executor-provenance "$GITHUB_WORKSPACE/qualification/executor.json"
       env:
         NATIVE_TARGET: ${{ join(matrix.targets, '') }}
@@ -188,14 +211,26 @@ jobs:
       with:
         python-version: 3.12.12
         architecture: x64
+    - name: Create job venv
+      shell: bash
+      run: |
+        python -m venv "$RUNNER_TEMP/venv"
+        case "$RUNNER_OS" in
+          Windows) venv_python="$RUNNER_TEMP/venv/Scripts/python.exe" ;;
+          *) venv_python="$RUNNER_TEMP/venv/bin/python" ;;
+        esac
+        "$venv_python" --version
+        echo "SEMA_WORKFLOW_PYTHON=$venv_python" >> "$GITHUB_ENV"
     - name: Fetch actual native matrix producers
       shell: bash
-      run: python scripts/workflow_artifacts.py --work "$GITHUB_WORKSPACE/qualification" --group scientific --scientific-input
+      run: >-
+        "$SEMA_WORKFLOW_PYTHON" scripts/workflow_artifacts.py --work "$GITHUB_WORKSPACE/qualification" --group scientific --scientific-input
       env:
         GH_TOKEN: ${{ github.token }}
     - name: Canonical scientific-merge
       shell: bash
-      run: python scripts/workflow_gate.py scientific-merge --source "$GITHUB_WORKSPACE/qualification/source" --work "$GITHUB_WORKSPACE/qualification"
+      run: >-
+        "$SEMA_WORKFLOW_PYTHON" scripts/workflow_gate.py scientific-merge --source "$GITHUB_WORKSPACE/qualification/source" --work "$GITHUB_WORKSPACE/qualification"
     - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
       with:
         name: artifacts-scientific-machine-evidence-${{ github.run_attempt }}
@@ -227,11 +262,21 @@ jobs:
       with:
         python-version: 3.12.12
         architecture: x64
+    - name: Create job venv
+      shell: bash
+      run: |
+        python -m venv "$RUNNER_TEMP/venv"
+        case "$RUNNER_OS" in
+          Windows) venv_python="$RUNNER_TEMP/venv/Scripts/python.exe" ;;
+          *) venv_python="$RUNNER_TEMP/venv/bin/python" ;;
+        esac
+        "$venv_python" --version
+        echo "SEMA_WORKFLOW_PYTHON=$venv_python" >> "$GITHUB_ENV"
     - name: Provision private pinned Rust
       shell: bash
       run: 'rustup toolchain install 1.98.0 --profile minimal --component rustfmt --no-self-update
 
-        rustup which --toolchain 1.98.0 cargo | python -c ''import pathlib,sys,os; p=pathlib.Path(sys.stdin.read().strip()).parent;
+        rustup which --toolchain 1.98.0 cargo | "$SEMA_WORKFLOW_PYTHON" -c ''import pathlib,sys,os; p=pathlib.Path(sys.stdin.read().strip()).parent;
         open(os.environ["GITHUB_PATH"],"a").write(str(p)+"\n")'''
     - name: Provision checksum-pinned cargo-dist
       shell: bash
@@ -241,12 +286,14 @@ jobs:
         SEMA_DIST_TEMP_ROOT: ${{ runner.temp }}
     - name: Fetch actual native and plan producers
       shell: bash
-      run: python scripts/workflow_artifacts.py --work "$GITHUB_WORKSPACE/qualification" --group plan --group native
+      run: >-
+        "$SEMA_WORKFLOW_PYTHON" scripts/workflow_artifacts.py --work "$GITHUB_WORKSPACE/qualification" --group plan --group native
       env:
         GH_TOKEN: ${{ github.token }}
     - name: Canonical global-artifacts
       shell: bash
-      run: python scripts/workflow_gate.py global-artifacts --source "$GITHUB_WORKSPACE/qualification/source" --work "$GITHUB_WORKSPACE/qualification"
+      run: >-
+        "$SEMA_WORKFLOW_PYTHON" scripts/workflow_gate.py global-artifacts --source "$GITHUB_WORKSPACE/qualification/source" --work "$GITHUB_WORKSPACE/qualification"
         --tag "$DIST_TAG"
       env:
         DIST_TAG: ${{ needs.plan.outputs.tag }}
@@ -282,14 +329,26 @@ jobs:
       with:
         python-version: 3.12.12
         architecture: x64
+    - name: Create job venv
+      shell: bash
+      run: |
+        python -m venv "$RUNNER_TEMP/venv"
+        case "$RUNNER_OS" in
+          Windows) venv_python="$RUNNER_TEMP/venv/Scripts/python.exe" ;;
+          *) venv_python="$RUNNER_TEMP/venv/bin/python" ;;
+        esac
+        "$venv_python" --version
+        echo "SEMA_WORKFLOW_PYTHON=$venv_python" >> "$GITHUB_ENV"
     - name: Fetch actual complete distribution producers
       shell: bash
-      run: python scripts/workflow_artifacts.py --work "$GITHUB_WORKSPACE/qualification" --group dist
+      run: >-
+        "$SEMA_WORKFLOW_PYTHON" scripts/workflow_artifacts.py --work "$GITHUB_WORKSPACE/qualification" --group dist
       env:
         GH_TOKEN: ${{ github.token }}
     - name: Canonical prehost-assembly
       shell: bash
-      run: python scripts/workflow_gate.py prehost-assembly --source "$GITHUB_WORKSPACE/qualification/source" --work "$GITHUB_WORKSPACE/qualification"
+      run: >-
+        "$SEMA_WORKFLOW_PYTHON" scripts/workflow_gate.py prehost-assembly --source "$GITHUB_WORKSPACE/qualification/source" --work "$GITHUB_WORKSPACE/qualification"
         --tag "$DIST_TAG"
       env:
         DIST_TAG: ${{ needs.plan.outputs.tag }}
@@ -329,9 +388,20 @@ jobs:
       with:
         python-version: 3.12.12
         architecture: x64
+    - name: Create job venv
+      shell: bash
+      run: |
+        python -m venv "$RUNNER_TEMP/venv"
+        case "$RUNNER_OS" in
+          Windows) venv_python="$RUNNER_TEMP/venv/Scripts/python.exe" ;;
+          *) venv_python="$RUNNER_TEMP/venv/bin/python" ;;
+        esac
+        "$venv_python" --version
+        echo "SEMA_WORKFLOW_PYTHON=$venv_python" >> "$GITHUB_ENV"
     - name: Fetch actual qualification prerequisite producers
       shell: bash
-      run: python scripts/workflow_artifacts.py --work "$GITHUB_WORKSPACE/qualification" --group receipts --group dist
+      run: >-
+        "$SEMA_WORKFLOW_PYTHON" scripts/workflow_artifacts.py --work "$GITHUB_WORKSPACE/qualification" --group receipts --group dist
         --group scientific --group verify --family prehost-release --family qualified-docs --family software-qualification-report
       env:
         GH_TOKEN: ${{ github.token }}
@@ -352,7 +422,8 @@ jobs:
       if: ${{ inputs.lane_subjects_artifact != '' }}
     - name: Canonical full
       shell: bash
-      run: python scripts/workflow_gate.py full --source "$GITHUB_WORKSPACE/qualification/source" --work "$GITHUB_WORKSPACE/qualification"
+      run: >-
+        "$SEMA_WORKFLOW_PYTHON" scripts/workflow_gate.py full --source "$GITHUB_WORKSPACE/qualification/source" --work "$GITHUB_WORKSPACE/qualification"
         --receipt-dir "$GITHUB_WORKSPACE/qualification/evidence" --tag "$DIST_TAG"
         --verification-tools "$GITHUB_WORKSPACE/qualification/verification-tools.json"
         --lane-subjects "$GITHUB_WORKSPACE/qualification/lane-subjects.json"
@@ -384,18 +455,31 @@ jobs:
       with:
         python-version: 3.12.12
         architecture: x64
+    - name: Create job venv
+      shell: bash
+      run: |
+        python -m venv "$RUNNER_TEMP/venv"
+        case "$RUNNER_OS" in
+          Windows) venv_python="$RUNNER_TEMP/venv/Scripts/python.exe" ;;
+          *) venv_python="$RUNNER_TEMP/venv/bin/python" ;;
+        esac
+        "$venv_python" --version
+        echo "SEMA_WORKFLOW_PYTHON=$venv_python" >> "$GITHUB_ENV"
     - name: Fetch exact successful publication prerequisites
       shell: bash
-      run: python scripts/workflow_artifacts.py --work "$GITHUB_WORKSPACE/qualification" --group full
+      run: >-
+        "$SEMA_WORKFLOW_PYTHON" scripts/workflow_artifacts.py --work "$GITHUB_WORKSPACE/qualification" --group full
       env:
         GH_TOKEN: ${{ github.token }}
     - name: Canonical prehost-assembly
       shell: bash
-      run: python scripts/workflow_gate.py prehost-assembly --source "$GITHUB_WORKSPACE/qualification/source" --work "$GITHUB_WORKSPACE/qualification"
+      run: >-
+        "$SEMA_WORKFLOW_PYTHON" scripts/workflow_gate.py prehost-assembly --source "$GITHUB_WORKSPACE/qualification/source" --work "$GITHUB_WORKSPACE/qualification"
         --tag "$RELEASE_TAG" --reuse "$GITHUB_WORKSPACE/qualification/evidence/prehost-assembly/receipt.json"
     - name: Inspect exact existing release
       shell: bash
-      run: python scripts/publish_release.py --source "$GITHUB_WORKSPACE/qualification/source" --artifacts "$GITHUB_WORKSPACE/qualification/artifacts"
+      run: >-
+        "$SEMA_WORKFLOW_PYTHON" scripts/publish_release.py --source "$GITHUB_WORKSPACE/qualification/source" --artifacts "$GITHUB_WORKSPACE/qualification/artifacts"
         --tag "$RELEASE_TAG" --commit "$RELEASE_COMMIT" --qualification-receipt "$GITHUB_WORKSPACE/qualification/evidence/full/receipt.json"
         --prehost-receipt "$GITHUB_WORKSPACE/qualification/evidence/prehost-assembly/receipt.json"
       id: existing
@@ -423,7 +507,8 @@ jobs:
         SBOM_BUNDLE: ${{ steps.attest-sbom.outputs.bundle-path }}
     - name: Publish exact immutable release
       shell: bash
-      run: python scripts/publish_release.py --source "$GITHUB_WORKSPACE/qualification/source" --artifacts "$GITHUB_WORKSPACE/qualification/artifacts"
+      run: >-
+        "$SEMA_WORKFLOW_PYTHON" scripts/publish_release.py --source "$GITHUB_WORKSPACE/qualification/source" --artifacts "$GITHUB_WORKSPACE/qualification/artifacts"
         --tag "$RELEASE_TAG" --commit "$RELEASE_COMMIT" --publish --qualification-receipt "$GITHUB_WORKSPACE/qualification/evidence/full/receipt.json"
         --prehost-receipt "$GITHUB_WORKSPACE/qualification/evidence/prehost-assembly/receipt.json"
       if: steps.existing.outputs.already_published != 'true'
@@ -460,9 +545,20 @@ jobs:
       with:
         python-version: 3.12.12
         architecture: x64
+    - name: Create job venv
+      shell: bash
+      run: |
+        python -m venv "$RUNNER_TEMP/venv"
+        case "$RUNNER_OS" in
+          Windows) venv_python="$RUNNER_TEMP/venv/Scripts/python.exe" ;;
+          *) venv_python="$RUNNER_TEMP/venv/bin/python" ;;
+        esac
+        "$venv_python" --version
+        echo "SEMA_WORKFLOW_PYTHON=$venv_python" >> "$GITHUB_ENV"
     - name: Fetch actual implementation producer
       shell: bash
-      run: python scripts/workflow_artifacts.py --work "$GITHUB_WORKSPACE/qualification" --group verify
+      run: >-
+        "$SEMA_WORKFLOW_PYTHON" scripts/workflow_artifacts.py --work "$GITHUB_WORKSPACE/qualification" --group verify
       env:
         GH_TOKEN: ${{ github.token }}
     - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
@@ -483,7 +579,7 @@ jobs:
     - name: Canonical final-software-qualification
       shell: bash
       run: "lane_args=()\nif [ -n \"$SOFTWARE_LANE_ARTIFACT\" ]; then\n  lane_args+=(--lane-evidence-dir \"$GITHUB_WORKSPACE/qualification/lane-evidence\"\
-        )\nfi\npython scripts/workflow_gate.py final-software-qualification --source \"$GITHUB_WORKSPACE/qualification/source\"\
+        )\nfi\n\"$SEMA_WORKFLOW_PYTHON\" scripts/workflow_gate.py final-software-qualification --source \"$GITHUB_WORKSPACE/qualification/source\"\
         \ --work \"$GITHUB_WORKSPACE/qualification\" --verification-tools \"$GITHUB_WORKSPACE/qualification/verification-tools.json\"\
         \ --lane-subjects \"$GITHUB_WORKSPACE/qualification/lane-subjects.json\"\
         \ --binary-build-receipt \"$GITHUB_WORKSPACE/qualification/evidence/verify/cli-build.json\"\

@@ -191,6 +191,7 @@ These nine correctness cases do not replace scientific performance's fixed
 ## 3. The model bundle
 
 ```bash
+python3 -m venv .venv                # once: the helper's Python runs in .venv (or set PYTHON)
 scripts/get-models.sh                # install the immutable native text subset
 scripts/get-models.sh --offline      # re-hash an already installed generation
 ```
@@ -263,7 +264,7 @@ or uses an allow-missing oracle switch.
 The command interface is:
 
 ```text
-python scripts/workflow_gate.py PHASE --source WORK/source --work WORK
+"$SEMA_WORKFLOW_PYTHON" scripts/workflow_gate.py PHASE --source WORK/source --work WORK
     [--tool NAME=ABSOLUTE_EXECUTABLE] [--tag EXISTING_TAG]
     [--target TARGET] [--language LANGUAGE]
     [--executor-provenance FILE]

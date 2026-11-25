@@ -28,9 +28,11 @@ SEMA_REAL_MODEL_BINARY=/tmp/sema-real-model-release/release/sema \
   scripts/test-real-model-e2e.sh
 ```
 
-The script performs no network access. It records the CLI version and binary
-architecture, SHA-256 and size of both artifacts, GGUF format version, selected
-device, and per-run wall time. It then requires:
+The script performs no network access. Its Python runs from the checkout's
+`.venv` (or `PYTHON`); create it once with `python3 -m venv .venv`. It
+records the CLI version and binary architecture, SHA-256 and size of both
+artifacts, GGUF format version, selected device, and per-run wall time. It then
+requires:
 
 - two byte-identical greedy `sema infer` runs with the same prompt and seed;
 - installation of the exact checked manifest into a temporary project and the

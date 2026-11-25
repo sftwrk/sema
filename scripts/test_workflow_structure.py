@@ -76,5 +76,11 @@ class WorkflowBoundaryTests(unittest.TestCase):
             steps[:] = [step for step in steps if 'scripts/workflow_artifacts.py' not in step.get('run', '')]
         self.rejected(omit)
 
+    def test_phases_run_from_the_job_venv(self):
+        def host(workflows):
+            step = next(s for s in workflows['release-gate.yml']['jobs']['security']['steps'] if 'scripts/workflow_gate.py' in s.get('run', ''))
+            step['run'] = step['run'].replace('"$SEMA_WORKFLOW_PYTHON" ', 'python ')
+        self.rejected(host)
+
 if __name__ == '__main__':
     unittest.main()

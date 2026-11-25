@@ -22,10 +22,11 @@ def publishing_intent(event, ref, requested=False):
     return event == 'workflow_dispatch' and requested is True and ref.startswith('refs/tags/') and len(ref) > len('refs/tags/')
 
 def phase_steps(job):
+    # A phase runs from the job venv's interpreter, never the runner's host Python.
     phases = []
     for step in job.get('steps', []):
         command = step.get('run', '')
-        phases.extend(re.findall(r'\bpython scripts/workflow_gate\.py ([a-z-]+)\b', command))
+        phases.extend(re.findall(r'(?<!\S)"\$SEMA_WORKFLOW_PYTHON" scripts/workflow_gate\.py ([a-z-]+)\b', command))
     return phases
 
 def validate(workflows):

@@ -38,9 +38,20 @@ jobs:
       with:
         python-version: 3.12.12
         architecture: x64
+    - name: Create job venv
+      shell: bash
+      run: |
+        python -m venv "$RUNNER_TEMP/venv"
+        case "$RUNNER_OS" in
+          Windows) venv_python="$RUNNER_TEMP/venv/Scripts/python.exe" ;;
+          *) venv_python="$RUNNER_TEMP/venv/bin/python" ;;
+        esac
+        "$venv_python" --version
+        echo "SEMA_WORKFLOW_PYTHON=$venv_python" >> "$GITHUB_ENV"
     - name: Canonical security-analysis
       shell: bash
-      run: python scripts/workflow_gate.py security-analysis --source "$GITHUB_WORKSPACE/qualification/source" --work "$GITHUB_WORKSPACE/qualification"
+      run: >-
+        "$SEMA_WORKFLOW_PYTHON" scripts/workflow_gate.py security-analysis --source "$GITHUB_WORKSPACE/qualification/source" --work "$GITHUB_WORKSPACE/qualification"
         --language "$ANALYSIS_LANGUAGE" --allow-tool-download
       env:
         ANALYSIS_LANGUAGE: ${{ matrix.language }}
