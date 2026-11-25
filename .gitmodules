@@ -7,3 +7,7 @@
 [submodule "flymatter"]
 	path = flymatter
 	url = https://github.com/sftwrk/sema-flymatter.git
+[submodule ".harness"]
+	path = .harness
+	url = https://github.com/sftwrk/minimal-coding-harness
+	branch = main

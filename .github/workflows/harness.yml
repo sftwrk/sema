@@ -1,0 +1,97 @@
+# harness:generated — materialized into consuming projects as
+# .github/workflows/harness.yml by .agents/scripts/install.mjs. Edit this template in
+# the harness repo; local copies are overwritten by
+# `make -f .harness/Makefile harness-update`.
+name: Harness
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  # A newer run replaces an older one only within a pull request. Each push
+  # run gets its own group: the secret scan covers just the commits of its
+  # own event, so a cancelled or superseded push run would leave them unscanned.
+  group: harness-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The .harness submodule is typically a PRIVATE repo the default Actions
+      # token cannot read, and `submodules: recursive` in checkout dies inside
+      # the action with "Repository not found" (it also drags in unrelated
+      # sibling submodules this job never needs). Initialize ONLY .harness,
+      # over ssh when the consumer provides HARNESS_SUBMODULE_SSH_KEY (the
+      # private half of a READ-ONLY deploy key on the harness repo); a public
+      # harness repo still initializes fine without any secret.
+      - name: Check out the harness submodule
+        env:
+          HARNESS_SUBMODULE_SSH_KEY: ${{ secrets.HARNESS_SUBMODULE_SSH_KEY }}
+        run: |
+          if [ -n "$HARNESS_SUBMODULE_SSH_KEY" ]; then
+            mkdir -p ~/.ssh
+            printf '%s\n' "$HARNESS_SUBMODULE_SSH_KEY" > ~/.ssh/harness_submodule_key
+            chmod 600 ~/.ssh/harness_submodule_key
+            ssh-keyscan github.com >> ~/.ssh/known_hosts 2>/dev/null || true
+            export GIT_SSH_COMMAND='ssh -i ~/.ssh/harness_submodule_key -o IdentitiesOnly=yes'
+            # --global, NOT --local: the submodule clone is a CHILD git process
+            # creating a new repo, so the superproject's local config never
+            # reaches it (observed live: the clone still went https and died on
+            # "could not read Username"). The runner is ephemeral; the global
+            # config is unset right after the init either way.
+            git config --global url."git@github.com:".insteadOf "https://github.com/"
+          fi
+          git submodule update --init .harness || {
+            echo "::error::.harness could not be checked out. If it is private, add the repo secret HARNESS_SUBMODULE_SSH_KEY (private half of a read-only deploy key on the harness repo)."
+            exit 1
+          }
+          # Unset the rewrite BEFORE the nested init. The vendored skill
+          # libraries are PUBLIC submodules of the harness, and a deploy key
+          # is scoped to one repo - leaving the rewrite in place would send
+          # those public clones over ssh with a key that cannot read them.
+          # Plain https needs no credentials here.
+          git config --global --unset-all url."git@github.com:".insteadOf 2>/dev/null || true
+          git -C .harness submodule update --init .agents/vendor/mattpocock-skills .agents/vendor/impeccable || {
+            echo "::error::the vendored skill libraries could not be checked out from inside .harness."
+            exit 1
+          }
+          # Trim impeccable to its client-neutral build; a full tree also
+          # works, so this is best-effort.
+          git -C .harness/.agents/vendor/impeccable sparse-checkout set .agents/skills/impeccable || true
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .harness/.nvmrc
+      - run: npm ci --prefix .harness
+      - run: make -f .harness/Makefile harness-check-imported
+
+  gitleaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # The release binary, not gitleaks-action (license key required for
+      # organization-owned repositories). Scans the commits this event adds,
+      # or all of HEAD's history when there is no usable base. Bump the pin in
+      # the harness repo, never in this generated copy.
+      - name: gitleaks
+        env:
+          VERSION: 8.30.1
+          SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          curl -sSfL --retry 3 -o /tmp/gitleaks.tgz "https://github.com/gitleaks/gitleaks/releases/download/v$VERSION/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "$SHA256  /tmp/gitleaks.tgz" | sha256sum -c -
+          tar -xzf /tmp/gitleaks.tgz -C /tmp gitleaks
+          git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null && range="$BASE_SHA..$HEAD_SHA" || range="$HEAD_SHA"
+          # gitleaks exits 0 on a range git rejects, so reject it here first.
+          git rev-list -n 1 "$range" > /dev/null
+          /tmp/gitleaks git --redact --no-banner -v --log-opts="$range"
