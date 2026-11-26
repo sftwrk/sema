@@ -44,6 +44,7 @@ experiments/interop/node/sema.node
 
 # harness:begin
 .codegraph/
+.playwright-mcp/
 .claude/settings.local.json
 .claude/scheduled_tasks.lock
 auth.json
