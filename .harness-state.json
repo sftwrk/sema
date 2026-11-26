@@ -1,9 +1,19 @@
 {
   "harness": ".harness",
-  "commit": "1058be55da11c5068643199c9570748fae93505d",
+  "commit": "120922f660be47ded3aceb09ca321df80d4bc58f",
   "profile": "core",
   "modules": [],
-  "mcp": {},
+  "mcp": {
+    "playwright": {
+      "command": ".harness/node_modules/.bin/playwright-mcp",
+      "args": [
+        "--browser",
+        "chromium",
+        "--headless",
+        "--isolated"
+      ]
+    }
+  },
   "artifacts": [
     {
       "path": ".github/workflows/harness.yml",
