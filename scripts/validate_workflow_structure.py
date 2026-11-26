@@ -13,6 +13,12 @@ import yaml
 PIN = re.compile(r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$')
 ATTEST = 'actions/attest@c32b4b8b198b65d0bd9d63490e847ff7b53989d4'
 LANGUAGES = {'rust', 'javascript-typescript', 'python', 'actions'}
+# The minimal-coding-harness workflow is generated, not a qualification adapter. Its checkout
+# initializes only the private .harness submodule, over a read-only deploy key whose ssh URL
+# rewrite it sets and unsets on the ephemeral runner. That checkout and that one rewrite are its
+# only exemptions; pins, credentials, permissions and every other mutation rule still apply.
+HARNESS_WORKFLOW = 'harness.yml'
+HARNESS_SSH_REWRITE = re.compile(r'git config --global (?:--unset-all )?url\."git@github\.com:"\.insteadOf(?=\s)')
 
 def require(condition, message):
     if not condition:
@@ -41,11 +47,14 @@ def validate(workflows):
                     require(action.startswith('./') or PIN.fullmatch(action), name + ': unpinned action')
                     if action.startswith('actions/checkout@'):
                         require(step.get('with', {}).get('persist-credentials') is False, name + ': credentials persisted')
-                        require(step['with'].get('submodules') == 'recursive', name + ': required gitlinks not recursive')
+                        if name != HARNESS_WORKFLOW:
+                            require(step['with'].get('submodules') == 'recursive', name + ': required gitlinks not recursive')
                     if action.startswith('actions/download-artifact@'):
                         selection = step.get('with', {})
                         require('github.run_attempt' not in str(selection) and 'pattern' not in selection, name + ': consumer attempt/wildcard is not a producing artifact identity')
                 command = step.get('run', '')
+                if name == HARNESS_WORKFLOW:
+                    command = HARNESS_SSH_REWRITE.sub('', command)
                 # Match whole shell command names: a pinned download followed by
                 # `| sha256sum --check` is verification, not `| sh` execution.
                 require(not re.search(r'(?:curl[^|]*\|\s*(?:sh|bash)\b|irm[^|]*\|\s*iex\b|git config --global|npm install --global|rustup default|dist host)', command), name + ': external/global mutation inside qualification adapter')

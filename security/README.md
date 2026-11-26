@@ -280,7 +280,11 @@ embedded JavaScript in Astro/Vue/Svelte/HTML templates, generated Rust macro
 expansions, native dependencies, or other languages.
 
 The only submodule boundaries are the exact four declared unconflicted
-mode-160000 gitlinks, with their revisions retained. Vendored Rust source is
+mode-160000 gitlinks, with their revisions retained. The generated
+`.github/workflows/harness.yml` is the one workflow whose checkout is not
+recursive: it initializes only the private `.harness` over a read-only deploy
+key and sets and unsets that key's ssh URL rewrite. The workflow validator
+exempts that file by exact name from those two rules only. Vendored Rust source is
 excluded only after the real existing Rust vendor validator succeeds. Known
 untracked dependency/cache/generated directories are enumerated in the
 runner and receipt; any tracked source beneath such a generated boundary is
