@@ -98,6 +98,20 @@
       "2026-10-11",
       "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
     ],
+    "sha256:2f1c2fdccad869b7eac91ad367e648697024382d63f8e640f768627769f517fa": [
+      "genai-prices",
+      "0.0.73",
+      "https://pypi.org/simple",
+      "sha256:d17e2c39d64a645ff94199e7af0ce08e38bbc0a589d9ff3bbd6f36cd2d79c15c",
+      "MIT",
+      "uv-cache:genai_prices-0.0.73-py3-none-any.whl!genai_prices-0.0.73.dist-info/licenses/LICENSE",
+      "sha256:ab47bf0bbd619cd73e16fd7873c7e0798e7aa62bcc9ae2fc79cbcb9799e609f6",
+      "primary-artifact-hash-verified",
+      "agent:LicenseRefresh-2026-10-13",
+      "2026-10-13",
+      "2027-01-10",
+      "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
+    ],
     "sha256:31cb4d74b8be984ff1a609ef4ae87ff0621f850602ff1a8712243c713b645003": [
       "rerun-sdk",
       "0.34.1",
@@ -110,6 +124,20 @@
       "agent:Main",
       "2026-07-13",
       "2026-10-11",
+      "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
+    ],
+    "sha256:36afc9fc5f0c58328053e95be1231bb3e106a22e40bd6b895f24b6ac8cf0d4ce": [
+      "setuptools",
+      "83.0.0",
+      "https://pypi.org/simple",
+      "sha256:fe2770d38c0c09234975ca2d094ede30c5df97a83b755a59546f37f7e23601d7",
+      "MIT",
+      "uv-cache:setuptools-83.0.0-py3-none-any.whl!setuptools-83.0.0.dist-info/licenses/LICENSE",
+      "sha256:86da0f01aeae46348a3c3d465195dc1ceccde79f79e87769a64b8da04b2a4741",
+      "primary-artifact-hash-verified",
+      "agent:ReleaseArtifactReview",
+      "2026-10-12",
+      "2026-11-11",
       "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
     ],
     "sha256:39bbe5c7571d060206b59ff516fae6b3afdd63d916cc0af82a05e727d180d21a": [
@@ -168,6 +196,34 @@
       "2026-10-11",
       "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
     ],
+    "sha256:4155302cdf0b449b4fc8cb82d364f5483ffcc8a2674beeefad6a4883cb9d447e": [
+      "torch",
+      "2.14.1",
+      "https://download.pytorch.org/whl/cpu",
+      "sha256:cbad64d3e203839da9a8bc34c3062778404a7946c85abb6c9d1b385b4d6f42fb",
+      "Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND BSL-1.0 AND MIT",
+      "uv-cache:torch-2.14.1-cp312-cp312-macosx_14_0_arm64.whl!torch-2.14.1.dist-info/licenses/LICENSE",
+      "sha256:bd018feef8825e88181c84eb7e3aa4eafb8f08a20d9fd6ef948569610c4a3e43",
+      "primary-artifact-hash-verified",
+      "agent:ReleaseArtifactReview",
+      "2026-10-12",
+      "2026-11-11",
+      "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
+    ],
+    "sha256:47ea4e9012480de7aeee9b112516dc6e24b4869cbdaa167cedf37645b5e9befd": [
+      "z3-solver",
+      "4.15.4.0",
+      "https://pypi.org/simple",
+      "sha256:77e966b40552e11482ca9fbc46ec2b4e4addf70ac1c4a79210e7df6e5aa71e0e",
+      "MIT",
+      "uv-cache:z3_solver-4.15.4.0-py3-none-macosx_13_0_arm64.whl!z3_solver-4.15.4.0.dist-info/METADATA",
+      "sha256:88499dac1969c20384bece69984eb93d63f62a5c55b350ad3a278ca7de838cf8",
+      "primary-artifact-hash-verified",
+      "agent:ReleaseArtifactReview",
+      "2026-10-12",
+      "2026-11-11",
+      "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
+    ],
     "sha256:516974f4849cf9e6abd60b28dd973d1b0a32cf67105879cf29c85634817ea13d": [
       "markdown-it-py",
       "4.2.0",
@@ -196,6 +252,20 @@
       "2026-10-11",
       "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
     ],
+    "sha256:552233c987a60be90dda30474e2889f0fd2196ed1447ba49b3e0a7bb84e149ab": [
+      "numpy",
+      "2.4.6",
+      "https://pypi.org/simple",
+      "sha256:59fe7d6dd547120d2fe29cbe4a5168b800db4dd9fadb97ecc2c5d85b61fa6f45",
+      "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0",
+      "uv-cache:numpy-2.4.6-cp312-cp312-macosx_14_0_arm64.whl!numpy-2.4.6.dist-info/licenses/LICENSE.txt",
+      "sha256:649a589ab31076e79e9ce62ba24eae9959598124176640dbc95f87bd10f34fcf",
+      "primary-artifact-hash-verified",
+      "agent:ReleaseArtifactReview",
+      "2026-10-12",
+      "2026-11-11",
+      "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
+    ],
     "sha256:5adb56dae5c078805e070050288accf8b98472d318af8bb63e6d31b52433f0b6": [
       "fsspec",
       "2026.4.0",
@@ -208,6 +278,20 @@
       "agent:Main",
       "2026-07-13",
       "2026-10-11",
+      "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
+    ],
+    "sha256:6517e8b3117bc3e5694ef514139902fadf1be7b5d5c58d767cd146c05e69d09e": [
+      "pydantic-graph",
+      "1.107.7",
+      "https://pypi.org/simple",
+      "sha256:4824a90bdf575d9be417f831429238bad09b804073a66d0d7719737f552780a6",
+      "MIT",
+      "uv-cache:pydantic_graph-1.107.7-py3-none-any.whl!pydantic_graph-1.107.7.dist-info/licenses/LICENSE",
+      "sha256:bc0e89738f36944c8106e1947c3d69631f9c33b8f1bcb60ec4f89d677d2dfcf4",
+      "primary-artifact-hash-verified",
+      "agent:LicenseRefresh-2026-10-13",
+      "2026-10-13",
+      "2027-01-10",
       "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
     ],
     "sha256:667a297880ce82be455fa8eda8302c18dccd95e2d5d635c8d380519f21bcbeef": [
@@ -250,6 +334,20 @@
       "agent:Main",
       "2026-07-13",
       "2026-10-11",
+      "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
+    ],
+    "sha256:75908a7d58ee01d6f3f9ce59bb87d7ba0bcd49cc8335bc246cef4fb61d872b67": [
+      "pydantic-ai-slim",
+      "1.107.7",
+      "https://pypi.org/simple",
+      "sha256:b54a2d71dbdf53e3a97146d5797ef3fe911d4d7e60cb7c2eed721ae98810c987",
+      "MIT",
+      "uv-cache:pydantic_ai_slim-1.107.7-py3-none-any.whl!pydantic_ai_slim-1.107.7.dist-info/licenses/LICENSE",
+      "sha256:bc0e89738f36944c8106e1947c3d69631f9c33b8f1bcb60ec4f89d677d2dfcf4",
+      "primary-artifact-hash-verified",
+      "agent:LicenseRefresh-2026-10-13",
+      "2026-10-13",
+      "2027-01-10",
       "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
     ],
     "sha256:7976d6ec911cbb8e4987b3ca840df0a577cb33c2e670fd4f6781c7659f84e4ce": [
@@ -308,6 +406,34 @@
       "2026-10-11",
       "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
     ],
+    "sha256:872d36f2bd9a969a3688c2de5b94420219a84ebf3e68dc676356f64289c37f27": [
+      "networkx",
+      "3.6.1",
+      "https://pypi.org/simple",
+      "sha256:07ec942d93e1dbb9c821597917144ced12d297f473afd9944005ab20379e2d49",
+      "BSD-3-Clause",
+      "uv-cache:networkx-3.6.1-py3-none-any.whl!networkx-3.6.1.dist-info/licenses/LICENSE.txt",
+      "sha256:3cf7c3a179d817b23b8b8568211769fefdf93797d207d984b8b2fa24d0220b33",
+      "primary-artifact-hash-verified",
+      "agent:ReleaseArtifactReview",
+      "2026-10-12",
+      "2026-11-11",
+      "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
+    ],
+    "sha256:89114e3e1047cfa561c44e7ba2719bdcb3bbafffa2c336e866c87daa6d587ce3": [
+      "markupsafe",
+      "3.0.3",
+      "https://pypi.org/simple",
+      "sha256:7e5fb1da9ecf9ac567efbf357c11f347856d996cc30dcd1348572937e2d1973a",
+      "BSD-3-Clause",
+      "uv-cache:markupsafe-3.0.3-cp312-cp312-macosx_11_0_arm64.whl!markupsafe-3.0.3.dist-info/licenses/LICENSE.txt",
+      "sha256:489a8e1108509ed98a37bb983e11e0f7e1d31f0bd8f99a79c8448e7ff37d07ea",
+      "primary-artifact-hash-verified",
+      "agent:ReleaseArtifactReview",
+      "2026-10-12",
+      "2026-11-11",
+      "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
+    ],
     "sha256:89579b3be2f0f243075eb29d95e62da49674423d45be3f63dd22957d739fdc4f": [
       "six",
       "1.17.0",
@@ -320,6 +446,20 @@
       "agent:LicenseDebt",
       "2026-07-12",
       "2026-10-11",
+      "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
+    ],
+    "sha256:8c4d84d3940a25b8c982e2f69eec5b1bc52346f81c5415792adda78ad1568a41": [
+      "scipy",
+      "1.17.1",
+      "https://pypi.org/simple",
+      "sha256:555a4b2f7c5cb644a83fba0416807cb74258648711c136ba2ce7035fb66708b2",
+      "BSD-3-Clause",
+      "uv-cache:scipy-1.17.1-cp312-cp312-macosx_14_0_arm64.whl!scipy-1.17.1.dist-info/LICENSE.txt",
+      "sha256:60a7d05d729ed5c763852a324a1cb4223d665d4ad3f4b8a0c130ae5c60c93e49",
+      "primary-artifact-hash-verified",
+      "agent:ReleaseArtifactReview",
+      "2026-10-12",
+      "2026-11-11",
       "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
     ],
     "sha256:90961768bd50548c0a2c775c3df2e0e824d5eeb43b137a2820d41d9beee9176b": [
@@ -350,6 +490,20 @@
       "2026-10-11",
       "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
     ],
+    "sha256:9536c5698768c3494d31d61b58f15d6092adcf83d3d2d35d4f828f5ef1eec1e9": [
+      "mpmath",
+      "1.3.0",
+      "https://pypi.org/simple",
+      "sha256:25cba82e06a7abc833ba3ce65f6296b1f0302c43d998e3d9bfb0e3fdbc668db4",
+      "BSD-3-Clause",
+      "uv-cache:mpmath-1.3.0-py3-none-any.whl!mpmath-1.3.0.dist-info/LICENSE",
+      "sha256:c26cae81da4508e5e249985777a33821f183223ebb74d7f8cfbf90fe7eef2fb7",
+      "primary-artifact-hash-verified",
+      "agent:ReleaseArtifactReview",
+      "2026-10-12",
+      "2026-11-11",
+      "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
+    ],
     "sha256:95a46950031ae44ece4636c495a61c206c3117be1b575a5d169d213851cab211": [
       "click",
       "8.4.2",
@@ -378,6 +532,62 @@
       "2026-10-11",
       "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
     ],
+    "sha256:aa724bd135d68555ca81f828a1c0116b988c79cb5172e2dcec778c070efc1c95": [
+      "pydantic-settings",
+      "2.15.0",
+      "https://pypi.org/simple",
+      "sha256:2365c2cc1c71800cab79df902555c3b146c166a98d2b11c25aa07100f1520ec5",
+      "MIT",
+      "uv-cache:pydantic_settings-2.15.0-py3-none-any.whl!pydantic_settings-2.15.0.dist-info/licenses/LICENSE",
+      "sha256:eb355a753e020346d33d83bf9769135b89fc610568ac531a01c295bcee7fd998",
+      "primary-artifact-hash-verified",
+      "agent:LicenseRefresh-2026-10-13",
+      "2026-10-13",
+      "2027-01-10",
+      "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
+    ],
+    "sha256:bea8ddc743b0983d9ec3eef18a4b8f86b09009a777c1c79528808fc7ad0aab3f": [
+      "numpy",
+      "2.4.6",
+      "https://pypi.org/simple",
+      "sha256:3b36fa4d16d80c3bd4f4618ea70afb5c4e9244900787788321bf95f3367196ce",
+      "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0",
+      "uv-cache:numpy-2.4.6-cp312-cp312-macosx_14_0_arm64.whl!numpy-2.4.6.dist-info/licenses/LICENSE.txt",
+      "sha256:649a589ab31076e79e9ce62ba24eae9959598124176640dbc95f87bd10f34fcf",
+      "primary-artifact-hash-verified",
+      "agent:ReleaseArtifactReview",
+      "2026-10-12",
+      "2026-11-11",
+      "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
+    ],
+    "sha256:bf22b418aa0bd199805b784f2ab60a6667d17842f1163912d49124b9cf4b6361": [
+      "jinja2",
+      "3.1.6",
+      "https://pypi.org/simple",
+      "sha256:f9e90e4bfe9fa84af6c25f3d9dd8557bae6dae571da48c525eea86631a66d70c",
+      "BSD-3-Clause",
+      "uv-cache:jinja2-3.1.6-py3-none-any.whl!jinja2-3.1.6.dist-info/licenses/LICENSE.txt",
+      "sha256:3b49dcee4105eb37bac10faf1be260408fe85d252b8e9df2e0979fc1e094437b",
+      "primary-artifact-hash-verified",
+      "agent:ReleaseArtifactReview",
+      "2026-10-12",
+      "2026-11-11",
+      "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
+    ],
+    "sha256:c70d5968766ccaa348f82b6c2dbc33cc03c54e26209029a47dded9853c52b304": [
+      "fsspec",
+      "2026.6.0",
+      "https://pypi.org/simple",
+      "sha256:54d0d5c45d4bf9b0b24af2a8fa4fdb29e951890629ab4a53d8fb640ceb1bd886",
+      "BSD-3-Clause",
+      "uv-cache:fsspec-2026.6.0-py3-none-any.whl!fsspec-2026.6.0.dist-info/licenses/LICENSE",
+      "sha256:2dc35496ce53a7307915c008a844aad53e772b49b34cdd00445067691407ec94",
+      "primary-artifact-hash-verified",
+      "agent:ReleaseArtifactReview",
+      "2026-10-12",
+      "2026-11-11",
+      "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
+    ],
     "sha256:c9ee8d9159a163b00db0b86b8831d168f56b9648f9dcdd3c9fb97423ecf66583": [
       "psutil",
       "7.2.2",
@@ -390,6 +600,20 @@
       "agent:Main",
       "2026-07-13",
       "2026-10-11",
+      "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
+    ],
+    "sha256:ca914719578f60a62e4bcb3727508645886904dccf1998a6cc3bb0709f9bf464": [
+      "filelock",
+      "3.29.7",
+      "https://pypi.org/simple",
+      "sha256:44394c21e6a48bd46151129620c3aec91e616ab194078e96ae48f0c56e900c49",
+      "MIT",
+      "uv-cache:filelock-3.29.7-py3-none-any.whl!filelock-3.29.7.dist-info/licenses/LICENSE",
+      "sha256:608c89d5060ae9921adccf3236695bc654a9946e12323ef6c021dfa04e294d48",
+      "primary-artifact-hash-verified",
+      "agent:ReleaseArtifactReview",
+      "2026-10-12",
+      "2026-11-11",
       "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
     ],
     "sha256:cca7235590c72d0bcd90322361d88f5658c26af3fd6dcdfe10f0dcd8a325cb05": [
@@ -448,6 +672,20 @@
       "2026-10-11",
       "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
     ],
+    "sha256:d336cb9947624b8c4e3e3dd16094bd4c16a47c74ad79dbdf0797fe7093dcccbe": [
+      "accelerate",
+      "1.15.0",
+      "https://pypi.org/simple",
+      "sha256:193faf1744812ccd224141c7a51a1e3467c99906c22378566a3ca1d05f3abe64",
+      "Apache-2.0",
+      "uv-cache:accelerate-1.15.0-py3-none-any.whl!accelerate-1.15.0.dist-info/licenses/LICENSE",
+      "sha256:c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "primary-artifact-url-locked",
+      "agent:LicenseRefresh-2026-10-13",
+      "2026-10-13",
+      "2027-01-10",
+      "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
+    ],
     "sha256:d3c1ba38fa3febe310ad196315d20c98f33038ae904f506e7de74d2dab37134e": [
       "pyyaml",
       "6.0.3",
@@ -462,6 +700,20 @@
       "2026-10-11",
       "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
     ],
+    "sha256:d4f000982bd6f6daf5581bb95541ca58ac22bb3dcfd7944766381ffbaa31c266": [
+      "sympy",
+      "1.14.0",
+      "https://pypi.org/simple",
+      "sha256:92e501d682fce5361ded4837ad4b434f9dd890914d5928c20739c50860e3b182",
+      "BSD-3-Clause",
+      "uv-cache:sympy-1.14.0-py3-none-any.whl!sympy-1.14.0.dist-info/licenses/LICENSE",
+      "sha256:07a5e9819f727b4986ad2829c7a29a6320d42575f720eb24d71b7fef573a0286",
+      "primary-artifact-hash-verified",
+      "agent:ReleaseArtifactReview",
+      "2026-10-12",
+      "2026-11-11",
+      "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
+    ],
     "sha256:d59aa427906c991b36cdcd1f449ec6179e2e33280524a69efb15d1e19965c5ce": [
       "rich",
       "15.0.0",
@@ -474,6 +726,20 @@
       "agent:LicenseDebt",
       "2026-07-12",
       "2026-10-11",
+      "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
+    ],
+    "sha256:d5f01b460c5727ad7ef58ca7dbf20e63b3ce61a53537f8db5c9cdd1cb2d7b1a1": [
+      "typing-extensions",
+      "4.16.0",
+      "https://pypi.org/simple",
+      "sha256:125bbaf622dcec8c5554cc4ca6df44fc0cede70d0e7caea3f62ead6c6623c4b1",
+      "PSF-2.0",
+      "uv-cache:typing_extensions-4.16.0-py3-none-any.whl!typing_extensions-4.16.0.dist-info/licenses/LICENSE",
+      "sha256:3b2f81fe21d181c499c59a256c8e1968455d6689d269aa85373bfb6af41da3bf",
+      "primary-artifact-hash-verified",
+      "agent:ReleaseArtifactReview",
+      "2026-10-12",
+      "2026-11-11",
       "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
     ],
     "sha256:d6accbc7f70c21a02d14043fdec1afa4cd2a89f8384cf0a1ca508580433916ff": [
@@ -502,6 +768,20 @@
       "agent:LicenseDebt",
       "2026-07-12",
       "2026-10-11",
+      "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
+    ],
+    "sha256:ebaeca8efcfbbb3cbbf4bddebf20e8a5ae60863ffebc095eb3dee3f68fa43067": [
+      "yarl",
+      "1.25.1",
+      "https://pypi.org/simple",
+      "sha256:13ae1e11dd5412a810535e3fee22cd93d6b7f72d8e5f112dade10f5ffc0c45c7",
+      "Apache-2.0",
+      "uv-cache:yarl-1.25.1-cp312-cp312-macosx_11_0_arm64.whl!yarl-1.25.1.dist-info/licenses/LICENSE",
+      "sha256:cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "primary-artifact-url-locked",
+      "agent:LicenseRefresh-2026-10-13",
+      "2026-10-13",
+      "2027-01-10",
       "dist-info primary license artifact; RECORD-hash and METADATA name/version verified"
     ],
     "sha256:ed11d446aadc75134336bfd742b9493c4031a010de3b5ab4563daaab39b2fb31": [
