@@ -93,13 +93,9 @@ NON_MEASUREMENT_HARNESS_FILES = {
 MEASUREMENT_HARNESS_FILES = tuple(
     name for name in HARNESS_IDENTITY_FILES if name not in NON_MEASUREMENT_HARNESS_FILES
 )
+# The runners start every Python producer through "${PYTHON}", so only the
+# runners themselves are executable.
 EXECUTABLE_PRODUCERS = {
-    "benchmarks/runtime-tracing/benchmark.py",
-    "benchmarks/runtime-tracing/consolidate.py",
-    "benchmarks/runtime-tracing/lane_dap.py",
-    "benchmarks/runtime-tracing/lane_debug_web.py",
-    "benchmarks/runtime-tracing/lane_replay.py",
-    "benchmarks/runtime-tracing/lane_runtime.py",
     "benchmarks/runtime-tracing/run-all.sh",
     "benchmarks/runtime-tracing/run-all-v3.sh",
 }

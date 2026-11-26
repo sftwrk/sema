@@ -41,3 +41,10 @@ experiments/interop/node/sema.node
 
 # review-tool scratch
 .rvtmp/
+
+# harness:begin
+.codegraph/
+.claude/settings.local.json
+.claude/scheduled_tasks.lock
+auth.json
+# harness:end

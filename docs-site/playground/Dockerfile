@@ -9,6 +9,9 @@ COPY stdlib ./stdlib
 RUN cargo build --locked --release -p sema-cli
 
 FROM python:3.13-slim
+# Python runs only from a venv; the stdlib-only server installs nothing into it.
+RUN python3 -m venv /opt/venv
+ENV VIRTUAL_ENV=/opt/venv PATH=/opt/venv/bin:$PATH
 RUN useradd --create-home --uid 10001 runner
 COPY --from=build /src/target/release/sema /usr/local/bin/sema
 COPY docs-site/playground/server.py /app/server.py

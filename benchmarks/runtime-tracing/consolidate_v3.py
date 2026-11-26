@@ -17,7 +17,7 @@ import validate_policy_v3
 
 SCHEMA = "sema.runtime-tracing-consolidated/v3"
 REVIEWED_V3_MEASUREMENT_HARNESS_SHA256 = (
-    "e97bf5bf1c4a4c696a2dd872a24e407743b60f2ce516a7bb4bba5054e9140ace"
+    "6f0edfd67e3ecc99d278b2a4020dd4127431144007e7dae28a9995428bbd9fb6"
 )
 MAX_RECORD_BYTES = 4 * 1024 * 1024
 MAX_LEGACY_BYTES = 64 * 1024 * 1024

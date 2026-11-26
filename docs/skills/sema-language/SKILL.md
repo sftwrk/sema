@@ -1,6 +1,6 @@
 ---
 name: sema-language
-description: "Use when reading, writing, reviewing, or running Sema code (.sema files) or working on the Sema compiler/toolchain in the SEMA checkout. Sema is Cortex's AI-native, neurosymbolic programming language (Rust reference implementation, Python-shaped syntax). Covers the toolchain (sema check/run/assure/doc/circuit/debug/repl + cargo for the compiler), the core + neurosymbolic constructs, durable circuits and the run debugger, the no-silent-mock model contract, the equation/scientific surface, the mandatory edit→check→assure workflow, and the no-silent-no-ops ethos. Trigger phrases: sema, .sema file, sema check, sema assure, sema circuit, sema debug, simulate def, semantic.*, policy, loop until, with meter, equation, deterministic engine, neurosymbolic, write this in Sema, the language, LANGUAGE.md."
+description: Use when reading, writing, reviewing, or running Sema code (.sema files) or working on the Sema compiler/toolchain in the SEMA checkout. Sema is Cortex's AI-native, neurosymbolic programming language (Rust reference implementation, Python-shaped syntax).
 ---
 
 # Sema Language
@@ -16,6 +16,16 @@ Treat this skill as the operational guide. The **normative reference** is
 decision log is at its end). Runtime design is `docs/RUNTIME.md`; the scientific
 release matrix is `docs/SCIENTIFIC-COMPUTING.md`; debugging is
 `docs/DEBUGGING.md`; the release contract is `docs/PRODUCTION-READINESS.md`.
+
+## When to use
+
+- Covers: the toolchain (sema check/run/assure/doc/circuit/debug/repl + cargo for
+  the compiler), the core + neurosymbolic constructs, durable circuits and the run
+  debugger, the no-silent-mock model contract, the equation/scientific surface, the
+  mandatory edit→check→assure workflow, and the no-silent-no-ops ethos.
+- Trigger phrases: sema, .sema file, sema check, sema assure, sema circuit, sema
+  debug, simulate def, semantic.*, policy, loop until, with meter, equation,
+  deterministic engine, neurosymbolic, write this in Sema, the language, LANGUAGE.md.
 
 ## Source ownership and working directory
 

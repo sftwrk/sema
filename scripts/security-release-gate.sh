@@ -9,6 +9,10 @@ readonly BIN_DIR="$TOOL_ROOT/bin"
 readonly SURFACE_INVENTORY="security/source-surfaces.sha256"
 readonly LICENSE_POLICY="security/license-policy.toml"
 readonly ATTRIBUTION_INVENTORY="security/third-party-licenses.tsv"
+# Python runs only from a venv. workflow_gate.py's security phase passes its
+# locked framework-oracles interpreter; locally, create the default with
+# `uv sync --locked --no-dev --project .github/framework-oracles`.
+readonly PYTHON="${PYTHON:-.github/framework-oracles/.venv/bin/python}"
 
 readonly -a EXPECTED_LOCKS=(
   .github/framework-oracles/uv.lock
@@ -39,6 +43,11 @@ die() {
   exit 1
 }
 
+require_python() {
+  [ -x "$PYTHON" ] \
+    || die "no venv Python at $PYTHON; set PYTHON or run: uv sync --locked --no-dev --project .github/framework-oracles"
+}
+
 sha256_check() {
   local expected="$1"
   local file="$2"
@@ -66,11 +75,11 @@ sha256_value() {
 }
 
 verify_submodule_boundaries() {
-  python3 - <<'PY'
+  "$PYTHON" - <<'PY'
 import configparser
 import subprocess
 from pathlib import Path
-expected = {"examples/biological-computer", "examples/magna-ev-digital-twin", "flymatter"}
+expected = {".harness", "examples/biological-computer", "examples/magna-ev-digital-twin", "flymatter"}
 config = configparser.ConfigParser()
 config.read(".gitmodules")
 declared = {config[section]["path"] for section in config.sections()}
@@ -95,7 +104,7 @@ discover_locks() {
     \( -path './.git' -o -path './.astro' -o -path './.sema' -o -path './node_modules' \
     -o -path './target' -o -path './vendor' -o -path '*/node_modules' -o -path '*/target' \
     -o -path './examples/biological-computer' -o -path './examples/magna-ev-digital-twin' \
-    -o -path './flymatter' \) -prune -o -type f \
+    -o -path './flymatter' -o -path './.harness' \) -prune -o -type f \
     \( -name Cargo.lock -o -name package-lock.json -o -name uv.lock \) -print \
     | while IFS= read -r path; do printf '%s\n' "${path#./}"; done | LC_ALL=C sort
 }
@@ -104,7 +113,7 @@ verify_lock_inventory() {
   local actual expected path
   # Upstream crate lockfiles are archival provenance, not Sema resolution roots.
   # Validate every vendored byte before excluding that exact source root.
-  python3 scripts/validate_rust_vendor.py || die "Rust vendor provenance changed"
+  "$PYTHON" scripts/validate_rust_vendor.py || die "Rust vendor provenance changed"
   actual="$(mktemp)"
   expected="$(mktemp)"
   printf '%s\n' "${EXPECTED_LOCKS[@]}" | LC_ALL=C sort >"$expected"
@@ -247,7 +256,7 @@ discover_surface_files() {
 }
 
 verify_workflow_structure() {
-  python3 scripts/validate_workflow_structure.py || die "workflow security boundary drift"
+  "$PYTHON" scripts/validate_workflow_structure.py || die "workflow security boundary drift"
 }
 
 verify_surface_inventory() {
@@ -354,7 +363,7 @@ verify_cargo_locks_and_attribution() {
     metadata="$(mktemp)"
     if cargo metadata --locked --all-features --format-version 1 \
       --manifest-path "$manifest" >"$metadata"; then
-      python3 scripts/validate_rust_vendor.py --metadata "$metadata" \
+      "$PYTHON" scripts/validate_rust_vendor.py --metadata "$metadata" \
         >>"$actual" || status=1
     else
       status=1
@@ -382,11 +391,11 @@ verify_cargo_locks_and_attribution() {
 
 verify_non_rust_attribution() {
   local surface="${1:-}"
-  command -v python3 >/dev/null 2>&1 || die "Python 3.11+ is required for license validation"
+  require_python
   if [ -n "$surface" ]; then
-    python3 scripts/validate_non_rust_licenses.py --surface "$surface"
+    "$PYTHON" scripts/validate_non_rust_licenses.py --surface "$surface"
   else
-    python3 scripts/validate_non_rust_licenses.py
+    "$PYTHON" scripts/validate_non_rust_licenses.py
   fi
 }
 
@@ -426,7 +435,7 @@ main() {
   local mode="" surface="" status=0 files file hash
   if [ "$#" -eq 1 ]; then
     case "$1" in
-      --list-locks) discover_locks; return ;;
+      --list-locks) require_python; discover_locks; return ;;
       --list-surfaces) discover_surface_files; return ;;
       --surface-template)
         files="$(discover_surface_files)" || die "source discovery failed"
@@ -453,6 +462,7 @@ main() {
       *) die "usage: $0 [--structure-only] [--surface NAME] | --list-locks | --list-surfaces | --surface-template" ;;
     esac
   done
+  require_python
   verify_lock_inventory
   verify_workflow_structure
   verify_surface_inventory

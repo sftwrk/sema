@@ -29,7 +29,7 @@ EXTENSIONS = {".rs": "rust", ".js": "javascript-typescript", ".jsx": "javascript
 ALIASES = {".mjs": ".js", ".cjs": ".js", ".mts": ".ts", ".cts": ".ts", ".pyi": ".py"}
 GENERATED_NAMES = {".git", "node_modules", "target", ".venv", "__pycache__", ".astro", ".sema", ".rvtmp"}
 GENERATED_PATHS = {"docs-site/dist", "editors/vscode/dist", "grammar/tree-sitter-sema/build"}
-SUBMODULES = {"examples/biological-computer", "examples/magna-ev-digital-twin", "flymatter"}
+SUBMODULES = {".harness", "examples/biological-computer", "examples/magna-ev-digital-twin", "flymatter"}
 INPUTS = ("security/sast/tools.lock.json", "security/sast/local-rules.json",
           "security/sast/dispositions.json", "scripts/run_local_sast.py", ".gitmodules",
           "security/rust-vendor.json", "scripts/validate_rust_vendor.py", "security/sast/evidence.schema.json")
