@@ -60,6 +60,8 @@ jobs:
           # those public clones over ssh with a key that cannot read them.
           # Plain https needs no credentials here.
           git config --global --unset-all url."git@github.com:".insteadOf 2>/dev/null || true
+          # The key has done its job: remove it before npm ci runs install scripts.
+          rm -f ~/.ssh/harness_submodule_key
           git -C .harness submodule update --init .agents/vendor/mattpocock-skills .agents/vendor/impeccable || {
             echo "::error::the vendored skill libraries could not be checked out from inside .harness."
             exit 1
