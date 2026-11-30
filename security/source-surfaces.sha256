@@ -2,7 +2,7 @@
 # install execution, build scripts, remote browser scripts, or privileged
 # workflow downloads. Any set or content change requires security review.
 # Format: SHA-256, two spaces, repository-relative path.
-883162adf65ed56b30a143f14292709e2bac6d10142f124376267e9c6587239a  .github/workflows/harness.yml
+4335879c6832c38826ea2438e3dc373d791ae2b8aef024a6ffe13536882f7314  .github/workflows/harness.yml
 5242e9237d7d0043f87ba08907fb485d70db5c9e903c47442b49b0fde553cccb  .github/workflows/release-gate.yml
 ab4bad95ae6dbb8ccb3eedc130fe2e1b9002163ea395d882b8486d9145c97502  .github/workflows/release.yml
 9df68b6d5c38c89901a3dcffa144d227659dd71c3300477d437b4359dcbf0d7e  .github/workflows/security-analysis.yml
