@@ -14,8 +14,9 @@
       "url": "https://mcp.workos.com/mcp"
     },
     "playwright": {
-      "command": ".harness/node_modules/.bin/playwright-mcp",
+      "command": ".harness/.agents/scripts/mcp-launch.mjs",
       "args": [
+        "playwright-mcp",
         "--browser",
         "chromium",
         "--headless",

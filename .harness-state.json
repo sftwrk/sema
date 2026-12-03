@@ -1,12 +1,16 @@
 {
   "harness": ".harness",
-  "commit": "993cd9b3b545bcee14311f401d7b61106a8bb4e9",
+  "commit": "5fb1ed1148b53cd2417579a92d2a6b05622ae71e",
   "profile": "core",
-  "modules": [],
+  "modules": [
+    "ui-sdk",
+    "modern-web-guidance"
+  ],
   "mcp": {
     "playwright": {
-      "command": ".harness/node_modules/.bin/playwright-mcp",
+      "command": ".harness/.agents/scripts/mcp-launch.mjs",
       "args": [
+        "playwright-mcp",
         "--browser",
         "chromium",
         "--headless",
@@ -133,6 +137,22 @@
     },
     {
       "path": ".agents/skills/writing-for-agents",
+      "kind": "symlink"
+    },
+    {
+      "path": ".claude/skills/ui-sdk",
+      "kind": "symlink"
+    },
+    {
+      "path": ".agents/skills/ui-sdk",
+      "kind": "symlink"
+    },
+    {
+      "path": ".claude/skills/modern-web-guidance",
+      "kind": "symlink"
+    },
+    {
+      "path": ".agents/skills/modern-web-guidance",
       "kind": "symlink"
     },
     {

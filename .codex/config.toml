@@ -11,8 +11,9 @@ args = ["serve", "--mcp", "--path", "."]
 url = "https://mcp.workos.com/mcp"
 
 [mcp_servers.playwright]
-command = ".harness/node_modules/.bin/playwright-mcp"
-args = ["--browser", "chromium", "--headless", "--isolated"]
+startup_timeout_sec = 180
+command = ".harness/.agents/scripts/mcp-launch.mjs"
+args = ["playwright-mcp", "--browser", "chromium", "--headless", "--isolated"]
 
 [tui]
 status_line = ["model-with-reasoning", "current-dir", "git-branch", "pull-request-number", "context-used", "run-state"]
