@@ -45,37 +45,55 @@ Applies to every agent session here and in template-derived repositories.
 - Infrastructure keeps three tiers (platform reference): leaf modules → one
   root stack → thin per-environment roots. Topology is declared data, secrets
   are injected, and generated config carries a drift check.
+- A browser is always at hand: the `playwright` MCP server (Chrome for
+  Testing, headless, no sign-in) for public and local pages. A first start
+  installs it, and its tools follow within minutes; still missing, the
+  person reconnects it (Claude: `/mcp`). Pages behind a sign-in: Claude in
+  Chrome, in Chrome for Testing with its own profile, not the person's
+  Chrome. When it reports no connection, run `make -f .harness/Makefile
+  harness-chrome` (in the harness itself: `make harness-chrome`), retry,
+  then ask (the person signs in there once).
 - Delegate independent read-heavy work (exploration, research, review) to
   subagents; never run concurrent editing agents. Independently verify their
   claims. The current user request outranks stale hook or TODO work.
 
-## Modes
+## Phases
 
-- Implementation mode (default while changing code): per slice, failing
-  test, smallest change, narrowest check. No reviewer, no review reference,
-  no full suite, no whole-diff re-read, no gate-breaking proof until every
-  slice is green.
-- Review mode (once per handoff, or when asked): everything below, once.
-  The full suite runs once before the reviewer, and once more only after a
-  fix pass. Gate proofs and fix checks use the narrowest test.
-  Blocker/major findings get one short implementation pass, then that full
-  run and the reviewer at most once more; minor findings are reported, not
-  looped on.
+Every change runs five phases in this order. A trivial change runs them
+briefly; none is skipped or reordered.
 
-## Before reporting done (review mode)
+1. Plan: restate the request, inspect, name the slices and the check that
+   proves each, in the conversation. Ask now what only the user can decide.
+2. Implement: per slice, failing test, smallest change, narrowest check.
+   No reviewer, no review reference, no static gates, no full suite, no
+   whole-diff re-read, no gate-breaking proof until every slice is green.
+3. Check: first prove each new gate: break what it guards, watch its
+   narrowest test fail, restore. Then the static gates, once: lint, types,
+   format, drift (the project's check command,
+   `make -f .harness/Makefile harness-check-imported`).
+4. Test: the full suite, once, after the last edit. A command that runs
+   gates and suite together (`make check`) covers both in one run.
+5. Review: everything below, once, the `reviewer` last. Blocker/major
+   findings get one short implement pass (narrowest test per fix), then
+   check, test and the reviewer at most once more; minor findings are
+   reported, not looped on.
+
+After the merge, run `make -f .harness/Makefile harness-housekeeping` (in
+the harness itself: `make harness-housekeeping`): merged worktrees and
+branches go; report what its `report:` lines name, do not act on them.
+
+## Before reporting done (review phase)
 
 - Match proof to claim. Unit, fake, static, or upstream-smoke evidence is not
   integration, end-to-end, or live proof; name the tier and any limitation.
-- Prove each gate loads and exercises the target: a gate that has never been
-  red is not yet evidence. Break what it guards, watch its narrowest test
-  fail, restore; the review-mode full run shows the gate runs that test.
-  Classify every unexpected failure or skip; never subtract a red baseline
-  from completion evidence.
+- A gate that has never been red is not yet evidence: each new one was
+  broken once in the check phase, and the test phase's run shows it runs
+  that test. Classify every unexpected failure or skip; never subtract a
+  red baseline from completion evidence.
 - Report ship-state separately from code-state. "Done" means a user can do the
   thing; a green build on a feature nobody can reach is a green build.
-- Run the relevant checks (`make check`, targeted tests) and report only
-  observed results. If something could not be verified, say exactly what
-  and why.
+- Report only observed results of check and test. If something could not
+  be verified, say exactly what and why.
 - Invoke the `reviewer` subagent once per handoff of a non-trivial plan or
   change, never per slice: spawn it (Claude Task; omp task; Codex
   spawn_agent with task_name reviewer, fork_turns none and a message that
