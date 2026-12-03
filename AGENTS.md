@@ -64,19 +64,22 @@ briefly; none is skipped or reordered.
 
 1. Plan: restate the request, inspect, name the slices and the check that
    proves each, in the conversation. Ask now what only the user can decide.
-2. Implement: per slice, failing test, smallest change, narrowest check.
-   No reviewer, no review reference, no static gates, no full suite, no
-   whole-diff re-read, no gate-breaking proof until every slice is green.
+2. Implement: per slice, failing test, smallest change, narrowest check
+   (the slice's test files, never the test directory). No reviewer, no
+   review reference, no static gates, no full suite, no whole-diff re-read,
+   no gate-breaking proof until every slice is green.
 3. Check: first prove each new gate: break what it guards, watch its
    narrowest test fail, restore. Then the static gates, once: lint, types,
    format, drift (the project's check command,
    `make -f .harness/Makefile harness-check-imported`).
-4. Test: the full suite, once, after the last edit. A command that runs
-   gates and suite together (`make check`) covers both in one run.
+4. Test: the full suite, once, after the last edit: finish every edit
+   first, comments included, since a later one costs the whole run again.
+   A command that runs gates and suite together (`make check`) covers
+   both in one run.
 5. Review: everything below, once, the `reviewer` last. Blocker/major
-   findings get one short implement pass (narrowest test per fix), then
-   check, test and the reviewer at most once more; minor findings are
-   reported, not looped on.
+   findings get one short implement pass (per fix the test files it
+   touches, never the whole suite), then check, test and the reviewer at
+   most once more; minor findings are reported, not looped on.
 
 After the merge, run `make -f .harness/Makefile harness-housekeeping` (in
 the harness itself: `make harness-housekeeping`): merged worktrees and
