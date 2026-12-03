@@ -15,9 +15,7 @@ defaults:
   run:
     working-directory: qualification/source
 env:
-  RUSTUP_HOME: ${{ runner.temp }}/sema-rustup
   RUSTUP_TOOLCHAIN: 1.98.0
-  CARGO_HOME: ${{ runner.temp }}/sema-cargo
   GIT_CONFIG_COUNT: '2'
   GIT_CONFIG_KEY_0: core.longpaths
   GIT_CONFIG_VALUE_0: 'true'
@@ -48,6 +46,10 @@ jobs:
         esac
         "$venv_python" --version
         echo "SEMA_WORKFLOW_PYTHON=$venv_python" >> "$GITHUB_ENV"
+        # The runner context does not exist in workflow-level env, so the
+        # toolchain homes are set here, in every job's first script step.
+        echo "RUSTUP_HOME=$RUNNER_TEMP/sema-rustup" >> "$GITHUB_ENV"
+        echo "CARGO_HOME=$RUNNER_TEMP/sema-cargo" >> "$GITHUB_ENV"
     - name: Canonical security-analysis
       shell: bash
       run: >-

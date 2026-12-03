@@ -3,9 +3,9 @@
 # workflow downloads. Any set or content change requires security review.
 # Format: SHA-256, two spaces, repository-relative path.
 4335879c6832c38826ea2438e3dc373d791ae2b8aef024a6ffe13536882f7314  .github/workflows/harness.yml
-5242e9237d7d0043f87ba08907fb485d70db5c9e903c47442b49b0fde553cccb  .github/workflows/release-gate.yml
-ab4bad95ae6dbb8ccb3eedc130fe2e1b9002163ea395d882b8486d9145c97502  .github/workflows/release.yml
-9df68b6d5c38c89901a3dcffa144d227659dd71c3300477d437b4359dcbf0d7e  .github/workflows/security-analysis.yml
+706b2a40daea87699d35b0651b1b5992eeea6838bb57d4f787d07b334aae6de4  .github/workflows/release-gate.yml
+f4135b3ca1df3939fc8e350e327ee31ccf4bb6735b8e8996222a133b9a31c8a7  .github/workflows/release.yml
+a60e900e92d47990941f31ca94861a577e0b1c38dbcec317f08078e89389e70d  .github/workflows/security-analysis.yml
 0b1fc5289982784a300d615a2cf7c2ce3e2c42edd81fef979d4f876ab9a6cdb3  Cargo.toml
 53b27ecf774dbb016779e5021511cdfd0152097ed757f2a112a45edf9ea956b1  crates/sema-cli/Cargo.toml
 cc188a6cf0e8bc9bddca4560c48edf3b855ee4d3dbdfeb70c7c949754b560dfa  crates/sema-cli/src/pkg.rs

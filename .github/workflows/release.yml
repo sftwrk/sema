@@ -34,9 +34,7 @@ defaults:
   run:
     working-directory: qualification/source
 env:
-  RUSTUP_HOME: ${{ runner.temp }}/sema-rustup
   RUSTUP_TOOLCHAIN: 1.98.0
-  CARGO_HOME: ${{ runner.temp }}/sema-cargo
   GIT_CONFIG_COUNT: '2'
   GIT_CONFIG_KEY_0: core.longpaths
   GIT_CONFIG_VALUE_0: 'true'
@@ -66,6 +64,10 @@ jobs:
         esac
         "$venv_python" --version
         echo "SEMA_WORKFLOW_PYTHON=$venv_python" >> "$GITHUB_ENV"
+        # The runner context does not exist in workflow-level env, so the
+        # toolchain homes are set here, in every job's first script step.
+        echo "RUSTUP_HOME=$RUNNER_TEMP/sema-rustup" >> "$GITHUB_ENV"
+        echo "CARGO_HOME=$RUNNER_TEMP/sema-cargo" >> "$GITHUB_ENV"
     - name: Provision private pinned Rust
       shell: bash
       run: 'rustup toolchain install 1.98.0 --profile minimal --component rustfmt --no-self-update
@@ -133,6 +135,10 @@ jobs:
         esac
         "$venv_python" --version
         echo "SEMA_WORKFLOW_PYTHON=$venv_python" >> "$GITHUB_ENV"
+        # The runner context does not exist in workflow-level env, so the
+        # toolchain homes are set here, in every job's first script step.
+        echo "RUSTUP_HOME=$RUNNER_TEMP/sema-rustup" >> "$GITHUB_ENV"
+        echo "CARGO_HOME=$RUNNER_TEMP/sema-cargo" >> "$GITHUB_ENV"
     - name: Provision private pinned Rust
       shell: bash
       run: 'rustup toolchain install 1.98.0 --profile minimal --component rustfmt --no-self-update
@@ -221,6 +227,10 @@ jobs:
         esac
         "$venv_python" --version
         echo "SEMA_WORKFLOW_PYTHON=$venv_python" >> "$GITHUB_ENV"
+        # The runner context does not exist in workflow-level env, so the
+        # toolchain homes are set here, in every job's first script step.
+        echo "RUSTUP_HOME=$RUNNER_TEMP/sema-rustup" >> "$GITHUB_ENV"
+        echo "CARGO_HOME=$RUNNER_TEMP/sema-cargo" >> "$GITHUB_ENV"
     - name: Fetch actual native matrix producers
       shell: bash
       run: >-
@@ -272,6 +282,10 @@ jobs:
         esac
         "$venv_python" --version
         echo "SEMA_WORKFLOW_PYTHON=$venv_python" >> "$GITHUB_ENV"
+        # The runner context does not exist in workflow-level env, so the
+        # toolchain homes are set here, in every job's first script step.
+        echo "RUSTUP_HOME=$RUNNER_TEMP/sema-rustup" >> "$GITHUB_ENV"
+        echo "CARGO_HOME=$RUNNER_TEMP/sema-cargo" >> "$GITHUB_ENV"
     - name: Provision private pinned Rust
       shell: bash
       run: 'rustup toolchain install 1.98.0 --profile minimal --component rustfmt --no-self-update
@@ -339,6 +353,10 @@ jobs:
         esac
         "$venv_python" --version
         echo "SEMA_WORKFLOW_PYTHON=$venv_python" >> "$GITHUB_ENV"
+        # The runner context does not exist in workflow-level env, so the
+        # toolchain homes are set here, in every job's first script step.
+        echo "RUSTUP_HOME=$RUNNER_TEMP/sema-rustup" >> "$GITHUB_ENV"
+        echo "CARGO_HOME=$RUNNER_TEMP/sema-cargo" >> "$GITHUB_ENV"
     - name: Fetch actual complete distribution producers
       shell: bash
       run: >-
@@ -398,6 +416,10 @@ jobs:
         esac
         "$venv_python" --version
         echo "SEMA_WORKFLOW_PYTHON=$venv_python" >> "$GITHUB_ENV"
+        # The runner context does not exist in workflow-level env, so the
+        # toolchain homes are set here, in every job's first script step.
+        echo "RUSTUP_HOME=$RUNNER_TEMP/sema-rustup" >> "$GITHUB_ENV"
+        echo "CARGO_HOME=$RUNNER_TEMP/sema-cargo" >> "$GITHUB_ENV"
     - name: Fetch actual qualification prerequisite producers
       shell: bash
       run: >-
@@ -465,6 +487,10 @@ jobs:
         esac
         "$venv_python" --version
         echo "SEMA_WORKFLOW_PYTHON=$venv_python" >> "$GITHUB_ENV"
+        # The runner context does not exist in workflow-level env, so the
+        # toolchain homes are set here, in every job's first script step.
+        echo "RUSTUP_HOME=$RUNNER_TEMP/sema-rustup" >> "$GITHUB_ENV"
+        echo "CARGO_HOME=$RUNNER_TEMP/sema-cargo" >> "$GITHUB_ENV"
     - name: Fetch exact successful publication prerequisites
       shell: bash
       run: >-
@@ -555,6 +581,10 @@ jobs:
         esac
         "$venv_python" --version
         echo "SEMA_WORKFLOW_PYTHON=$venv_python" >> "$GITHUB_ENV"
+        # The runner context does not exist in workflow-level env, so the
+        # toolchain homes are set here, in every job's first script step.
+        echo "RUSTUP_HOME=$RUNNER_TEMP/sema-rustup" >> "$GITHUB_ENV"
+        echo "CARGO_HOME=$RUNNER_TEMP/sema-cargo" >> "$GITHUB_ENV"
     - name: Fetch actual implementation producer
       shell: bash
       run: >-

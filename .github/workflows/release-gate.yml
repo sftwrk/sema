@@ -10,9 +10,7 @@ defaults:
   run:
     working-directory: qualification/source
 env:
-  RUSTUP_HOME: ${{ runner.temp }}/sema-rustup
   RUSTUP_TOOLCHAIN: 1.98.0
-  CARGO_HOME: ${{ runner.temp }}/sema-cargo
   GIT_CONFIG_COUNT: '2'
   GIT_CONFIG_KEY_0: core.longpaths
   GIT_CONFIG_VALUE_0: 'true'
@@ -42,6 +40,10 @@ jobs:
         esac
         "$venv_python" --version
         echo "SEMA_WORKFLOW_PYTHON=$venv_python" >> "$GITHUB_ENV"
+        # The runner context does not exist in workflow-level env, so the
+        # toolchain homes are set here, in every job's first script step.
+        echo "RUSTUP_HOME=$RUNNER_TEMP/sema-rustup" >> "$GITHUB_ENV"
+        echo "CARGO_HOME=$RUNNER_TEMP/sema-cargo" >> "$GITHUB_ENV"
     - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
       with:
         version: 0.9.17
@@ -93,6 +95,10 @@ jobs:
         esac
         "$venv_python" --version
         echo "SEMA_WORKFLOW_PYTHON=$venv_python" >> "$GITHUB_ENV"
+        # The runner context does not exist in workflow-level env, so the
+        # toolchain homes are set here, in every job's first script step.
+        echo "RUSTUP_HOME=$RUNNER_TEMP/sema-rustup" >> "$GITHUB_ENV"
+        echo "CARGO_HOME=$RUNNER_TEMP/sema-cargo" >> "$GITHUB_ENV"
     - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
       with:
         version: 0.9.17
@@ -185,6 +191,10 @@ jobs:
         esac
         "$venv_python" --version
         echo "SEMA_WORKFLOW_PYTHON=$venv_python" >> "$GITHUB_ENV"
+        # The runner context does not exist in workflow-level env, so the
+        # toolchain homes are set here, in every job's first script step.
+        echo "RUSTUP_HOME=$RUNNER_TEMP/sema-rustup" >> "$GITHUB_ENV"
+        echo "CARGO_HOME=$RUNNER_TEMP/sema-cargo" >> "$GITHUB_ENV"
     - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
       with:
         node-version: 24.21.0
@@ -238,6 +248,10 @@ jobs:
         esac
         "$venv_python" --version
         echo "SEMA_WORKFLOW_PYTHON=$venv_python" >> "$GITHUB_ENV"
+        # The runner context does not exist in workflow-level env, so the
+        # toolchain homes are set here, in every job's first script step.
+        echo "RUSTUP_HOME=$RUNNER_TEMP/sema-rustup" >> "$GITHUB_ENV"
+        echo "CARGO_HOME=$RUNNER_TEMP/sema-cargo" >> "$GITHUB_ENV"
     - name: Provision private pinned Rust
       shell: bash
       run: 'rustup toolchain install 1.98.0 --profile minimal --component rustfmt --no-self-update
