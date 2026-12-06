@@ -44,7 +44,7 @@ env:
   GIT_CONFIG_VALUE_1: 'false'
 jobs:
   plan:
-    runs-on: ubuntu-22.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-22.04' }}
     timeout-minutes: 30
     steps:
     - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
@@ -196,7 +196,7 @@ jobs:
       matrix: ${{ fromJson(needs.plan.outputs.val).ci.github.artifacts_matrix }}
     container: ${{ matrix.container && matrix.container.image || null }}
   scientific-machine-evidence:
-    runs-on: ubuntu-22.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-22.04' }}
     timeout-minutes: 20
     needs:
     - plan
@@ -247,7 +247,7 @@ jobs:
         if-no-files-found: error
         retention-days: 7
   build-global-artifacts:
-    runs-on: ubuntu-22.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-22.04' }}
     timeout-minutes: 30
     needs:
     - plan
@@ -312,7 +312,7 @@ jobs:
         if-no-files-found: error
         retention-days: 7
   prehost:
-    runs-on: ubuntu-22.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-22.04' }}
     timeout-minutes: 30
     needs:
     - plan
@@ -367,7 +367,7 @@ jobs:
         retention-days: 7
     if: ${{ needs.plan.outputs.tag != '' }}
   qualification:
-    runs-on: ubuntu-22.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-22.04' }}
     timeout-minutes: 30
     needs:
     - plan
@@ -527,7 +527,7 @@ jobs:
   custom-security-analysis:
     uses: ./.github/workflows/security-analysis.yml
   final-software-qualification:
-    runs-on: ubuntu-22.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-22.04' }}
     timeout-minutes: 30
     needs:
     - custom-release-gate

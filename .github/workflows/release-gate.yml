@@ -20,7 +20,7 @@ env:
   GIT_CONFIG_VALUE_1: 'false'
 jobs:
   security:
-    runs-on: ubuntu-22.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-22.04' }}
     timeout-minutes: 30
     steps:
     - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
@@ -65,7 +65,7 @@ jobs:
         if-no-files-found: error
         retention-days: 7
   verify:
-    runs-on: ubuntu-22.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-22.04' }}
     timeout-minutes: 90
     steps:
     - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
@@ -162,7 +162,7 @@ jobs:
         retention-days: 7
     name: Rust/scientific/formal implementation proof (not final software qualification)
   tooling:
-    runs-on: ubuntu-22.04
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-22.04' }}
     timeout-minutes: 30
     needs: verify
     steps:
