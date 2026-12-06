@@ -27,6 +27,11 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
+    - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+      with:
+        persist-credentials: false
+        submodules: recursive
+        path: qualification/source
     - name: Toolchain homes under the runner temp directory
       # runner.temp is not available in workflow-level env (the file was
       # rejected as invalid on every event); set the homes per job instead.
@@ -35,11 +40,6 @@ jobs:
       run: |
         echo "RUSTUP_HOME=$RUNNER_TEMP/sema-rustup" >> "$GITHUB_ENV"
         echo "CARGO_HOME=$RUNNER_TEMP/sema-cargo" >> "$GITHUB_ENV"
-    - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
-      with:
-        persist-credentials: false
-        submodules: recursive
-        path: qualification/source
     - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
       with:
         python-version: 3.12.12
