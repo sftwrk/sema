@@ -4,7 +4,7 @@
 # Format: SHA-256, two spaces, repository-relative path.
 4335879c6832c38826ea2438e3dc373d791ae2b8aef024a6ffe13536882f7314  .github/workflows/harness.yml
 6cb7daa92e38e0b02c80722a37df6b35890895ce8974320818926c0b6a5ce2ae  .github/workflows/release-gate.yml
-065f91851e43c2097ac62b77f793c621b16a08f0f81ed3b48b57f4e171ecd854  .github/workflows/release.yml
+15844b36bc8a03a2e8453e37fc2522446e0504412a5992b9b37f8911f875ef27  .github/workflows/release.yml
 2014c67900509f19bdd7bb3814c6cb008344c6b4a58e350ce28285619dbed75b  .github/workflows/security-analysis.yml
 0b1fc5289982784a300d615a2cf7c2ce3e2c42edd81fef979d4f876ab9a6cdb3  Cargo.toml
 53b27ecf774dbb016779e5021511cdfd0152097ed757f2a112a45edf9ea956b1  crates/sema-cli/Cargo.toml

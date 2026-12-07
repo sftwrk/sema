@@ -49,6 +49,7 @@ jobs:
       with:
         persist-credentials: false
         submodules: recursive
+        token: ${{ secrets.SEMA_SUBMODULES_TOKEN || github.token }}
         path: qualification/source
     - name: Toolchain homes under the runner temp directory
       # runner.temp is not available in workflow-level env (the file was
@@ -112,6 +113,8 @@ jobs:
       publishing: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && startsWith(github.ref, 'refs/tags/') }}
   custom-release-gate:
     uses: ./.github/workflows/release-gate.yml
+    secrets:
+      SEMA_SUBMODULES_TOKEN: ${{ secrets.SEMA_SUBMODULES_TOKEN }}
   build-local-artifacts:
     name: build-local-artifacts (${{ matrix.targets[0] }})
     runs-on: ${{ matrix.runner }}
@@ -124,6 +127,7 @@ jobs:
       with:
         persist-credentials: false
         submodules: recursive
+        token: ${{ secrets.SEMA_SUBMODULES_TOKEN || github.token }}
         path: qualification/source
     - name: Toolchain homes under the runner temp directory
       # runner.temp is not available in workflow-level env (the file was
@@ -220,6 +224,7 @@ jobs:
       with:
         persist-credentials: false
         submodules: recursive
+        token: ${{ secrets.SEMA_SUBMODULES_TOKEN || github.token }}
         path: qualification/source
     - name: Toolchain homes under the runner temp directory
       # runner.temp is not available in workflow-level env (the file was
@@ -279,6 +284,7 @@ jobs:
       with:
         persist-credentials: false
         submodules: recursive
+        token: ${{ secrets.SEMA_SUBMODULES_TOKEN || github.token }}
         path: qualification/source
     - name: Toolchain homes under the runner temp directory
       # runner.temp is not available in workflow-level env (the file was
@@ -354,6 +360,7 @@ jobs:
       with:
         persist-credentials: false
         submodules: recursive
+        token: ${{ secrets.SEMA_SUBMODULES_TOKEN || github.token }}
         path: qualification/source
     - name: Toolchain homes under the runner temp directory
       # runner.temp is not available in workflow-level env (the file was
@@ -421,6 +428,7 @@ jobs:
       with:
         persist-credentials: false
         submodules: recursive
+        token: ${{ secrets.SEMA_SUBMODULES_TOKEN || github.token }}
         path: qualification/source
     - name: Toolchain homes under the runner temp directory
       # runner.temp is not available in workflow-level env (the file was
@@ -496,6 +504,7 @@ jobs:
       with:
         persist-credentials: false
         submodules: recursive
+        token: ${{ secrets.SEMA_SUBMODULES_TOKEN || github.token }}
         path: qualification/source
     - name: Toolchain homes under the runner temp directory
       # runner.temp is not available in workflow-level env (the file was
@@ -580,6 +589,8 @@ jobs:
       RELEASE_COMMIT: ${{ github.sha }}
   custom-security-analysis:
     uses: ./.github/workflows/security-analysis.yml
+    secrets:
+      SEMA_SUBMODULES_TOKEN: ${{ secrets.SEMA_SUBMODULES_TOKEN }}
   final-software-qualification:
     runs-on: ${{ startsWith(github.ref, 'refs/tags/') && 'ubuntu-22.04' || vars.CI_RUNNER || 'ubuntu-22.04' }}
     timeout-minutes: 30
@@ -594,6 +605,7 @@ jobs:
       with:
         persist-credentials: false
         submodules: recursive
+        token: ${{ secrets.SEMA_SUBMODULES_TOKEN || github.token }}
         path: qualification/source
     - name: Toolchain homes under the runner temp directory
       # runner.temp is not available in workflow-level env (the file was
