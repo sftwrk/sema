@@ -51,7 +51,7 @@ jobs:
     - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
       with:
         version: 0.9.17
-        enable-cache: true
+        enable-cache: false
         cache-dependency-glob: qualification/source/.github/*oracle*/uv.lock
     - name: Provision private pinned Rust
       shell: bash
@@ -110,7 +110,7 @@ jobs:
     - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
       with:
         version: 0.9.17
-        enable-cache: true
+        enable-cache: false
         cache-dependency-glob: qualification/source/.github/*oracle*/uv.lock
     - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
       with:

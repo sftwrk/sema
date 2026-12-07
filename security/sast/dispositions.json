@@ -60,7 +60,7 @@
       "language": "actions",
       "status": "false-positive",
       "reviewer": "agent:Claude-2026-12-07",
-      "rationale": "cargo-dist generated step: matrix.packages_install comes from the plan job's dist plan over this repository's own dist configuration. On a tag ref, the only ref that can publish, the plan job runs on the pinned GitHub-hosted image (validate_workflow_structure.py VARIABLE_RUNNER); on pull requests and branch pushes it may run on the organization's own runner, where runs have read-only permissions, no secrets and never publish. Publishing jobs run only on maintainer workflow_dispatch of a tag.",
+      "rationale": "cargo-dist generated step: matrix.packages_install comes from the plan job's dist plan over this repository's own dist configuration. On a tag ref, the only ref that can publish, the plan job runs on the pinned GitHub-hosted image (validate_workflow_structure.py VARIABLE_RUNNER); on pull requests and on a manual run of a branch it may run on the organization's own runner, in runs that have read-only permissions, no secrets and never publish. Publishing jobs run only on maintainer workflow_dispatch of a tag.",
       "reviewed": "2026-12-07",
       "expires": "2027-01-10"
     },
