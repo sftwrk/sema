@@ -34,9 +34,7 @@ defaults:
   run:
     working-directory: qualification/source
 env:
-  RUSTUP_HOME: ${{ runner.temp }}/sema-rustup
   RUSTUP_TOOLCHAIN: 1.98.0
-  CARGO_HOME: ${{ runner.temp }}/sema-cargo
   GIT_CONFIG_COUNT: '2'
   GIT_CONFIG_KEY_0: core.longpaths
   GIT_CONFIG_VALUE_0: 'true'
@@ -52,6 +50,14 @@ jobs:
         persist-credentials: false
         submodules: recursive
         path: qualification/source
+    - name: Toolchain homes under the runner temp directory
+      # runner.temp is not available in workflow-level env (the file was
+      # rejected as invalid on every event); set the homes per job instead.
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      run: |
+        echo "RUSTUP_HOME=$RUNNER_TEMP/sema-rustup" >> "$GITHUB_ENV"
+        echo "CARGO_HOME=$RUNNER_TEMP/sema-cargo" >> "$GITHUB_ENV"
     - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
       with:
         python-version: 3.12.12
@@ -119,6 +125,14 @@ jobs:
         persist-credentials: false
         submodules: recursive
         path: qualification/source
+    - name: Toolchain homes under the runner temp directory
+      # runner.temp is not available in workflow-level env (the file was
+      # rejected as invalid on every event); set the homes per job instead.
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      run: |
+        echo "RUSTUP_HOME=$RUNNER_TEMP/sema-rustup" >> "$GITHUB_ENV"
+        echo "CARGO_HOME=$RUNNER_TEMP/sema-cargo" >> "$GITHUB_ENV"
     - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
       with:
         python-version: 3.12.12
@@ -207,6 +221,14 @@ jobs:
         persist-credentials: false
         submodules: recursive
         path: qualification/source
+    - name: Toolchain homes under the runner temp directory
+      # runner.temp is not available in workflow-level env (the file was
+      # rejected as invalid on every event); set the homes per job instead.
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      run: |
+        echo "RUSTUP_HOME=$RUNNER_TEMP/sema-rustup" >> "$GITHUB_ENV"
+        echo "CARGO_HOME=$RUNNER_TEMP/sema-cargo" >> "$GITHUB_ENV"
     - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
       with:
         python-version: 3.12.12
@@ -258,6 +280,14 @@ jobs:
         persist-credentials: false
         submodules: recursive
         path: qualification/source
+    - name: Toolchain homes under the runner temp directory
+      # runner.temp is not available in workflow-level env (the file was
+      # rejected as invalid on every event); set the homes per job instead.
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      run: |
+        echo "RUSTUP_HOME=$RUNNER_TEMP/sema-rustup" >> "$GITHUB_ENV"
+        echo "CARGO_HOME=$RUNNER_TEMP/sema-cargo" >> "$GITHUB_ENV"
     - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
       with:
         python-version: 3.12.12
@@ -325,6 +355,14 @@ jobs:
         persist-credentials: false
         submodules: recursive
         path: qualification/source
+    - name: Toolchain homes under the runner temp directory
+      # runner.temp is not available in workflow-level env (the file was
+      # rejected as invalid on every event); set the homes per job instead.
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      run: |
+        echo "RUSTUP_HOME=$RUNNER_TEMP/sema-rustup" >> "$GITHUB_ENV"
+        echo "CARGO_HOME=$RUNNER_TEMP/sema-cargo" >> "$GITHUB_ENV"
     - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
       with:
         python-version: 3.12.12
@@ -384,6 +422,14 @@ jobs:
         persist-credentials: false
         submodules: recursive
         path: qualification/source
+    - name: Toolchain homes under the runner temp directory
+      # runner.temp is not available in workflow-level env (the file was
+      # rejected as invalid on every event); set the homes per job instead.
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      run: |
+        echo "RUSTUP_HOME=$RUNNER_TEMP/sema-rustup" >> "$GITHUB_ENV"
+        echo "CARGO_HOME=$RUNNER_TEMP/sema-cargo" >> "$GITHUB_ENV"
     - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
       with:
         python-version: 3.12.12
@@ -451,6 +497,14 @@ jobs:
         persist-credentials: false
         submodules: recursive
         path: qualification/source
+    - name: Toolchain homes under the runner temp directory
+      # runner.temp is not available in workflow-level env (the file was
+      # rejected as invalid on every event); set the homes per job instead.
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      run: |
+        echo "RUSTUP_HOME=$RUNNER_TEMP/sema-rustup" >> "$GITHUB_ENV"
+        echo "CARGO_HOME=$RUNNER_TEMP/sema-cargo" >> "$GITHUB_ENV"
     - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
       with:
         python-version: 3.12.12
@@ -541,6 +595,14 @@ jobs:
         persist-credentials: false
         submodules: recursive
         path: qualification/source
+    - name: Toolchain homes under the runner temp directory
+      # runner.temp is not available in workflow-level env (the file was
+      # rejected as invalid on every event); set the homes per job instead.
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      run: |
+        echo "RUSTUP_HOME=$RUNNER_TEMP/sema-rustup" >> "$GITHUB_ENV"
+        echo "CARGO_HOME=$RUNNER_TEMP/sema-cargo" >> "$GITHUB_ENV"
     - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
       with:
         python-version: 3.12.12

@@ -56,21 +56,21 @@
       "expires": "2027-01-10"
     },
     {
-      "fingerprint": "652f35a75507d34557d61400b46ebc67925756d99ee96aff570816d070ffe201",
+      "fingerprint": "9b5469e361c0ccd5dc1bfe8921fde7ed1acf11aad8afc0901ab4a274ebdf5853",
       "language": "actions",
       "status": "false-positive",
-      "reviewer": "agent:ReleaseRepair-2026-10-13",
+      "reviewer": "agent:Claude-2026-12-07",
       "rationale": "cargo-dist generated step: matrix.packages_install comes from the plan job's dist plan over this repository's own dist configuration; pull_request runs have read-only permissions and no secrets, and publishing jobs run only on maintainer workflow_dispatch of a tag.",
-      "reviewed": "2026-10-13",
+      "reviewed": "2026-12-07",
       "expires": "2027-01-10"
     },
     {
-      "fingerprint": "62e9c7628a170d9239abceaffb408ccdb816ccf2de7bccaf69ae1613b0d9a3f7",
+      "fingerprint": "2280f9a498a4e523cdca0ec6169b1ef94fee6a88fa526eeee9aa98f742c40cc1",
       "language": "actions",
       "status": "false-positive",
-      "reviewer": "agent:ReleaseRepair-2026-10-13",
+      "reviewer": "agent:Claude-2026-12-07",
       "rationale": "cargo-dist generated container expression: the repository's dist configuration declares no build container for any target, so matrix.container is null and the job runs on the pinned GitHub-hosted runner image without a container.",
-      "reviewed": "2026-10-13",
+      "reviewed": "2026-12-07",
       "expires": "2027-01-10"
     }
   ]
