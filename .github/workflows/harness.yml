@@ -19,9 +19,11 @@ concurrency:
   group: harness-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
+# vars.CI_RUNNER: an organization or repository variable that names the
+# label of self-hosted runners. Unset, the jobs run on GitHub's runner.
 jobs:
   check:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -76,7 +78,7 @@ jobs:
       - run: make -f .harness/Makefile harness-check-imported
 
   gitleaks:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
