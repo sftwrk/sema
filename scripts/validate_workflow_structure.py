@@ -19,6 +19,15 @@ LANGUAGES = {'rust', 'javascript-typescript', 'python', 'actions'}
 # only exemptions; pins, credentials, permissions and every other mutation rule still apply.
 HARNESS_WORKFLOW = 'harness.yml'
 HARNESS_SSH_REWRITE = re.compile(r'git config --global (?:--unset-all )?url\."git@github\.com:"\.insteadOf(?=\s)')
+# Runner labels are an exact reviewed set, not a pattern. A job may read its label from the
+# organization variable only through VARIABLE_RUNNER: a tag ref, the only ref a publishing run can
+# have, stays on the pinned GitHub-hosted image, so nothing a release signs is planned, built or
+# qualified on a runner that also runs pull-request code. The native build matrix takes its runner
+# from the dist plan; the generated harness workflow has no release path and keeps its own labels.
+VARIABLE_RUNNER = "${{ startsWith(github.ref, 'refs/tags/') && 'ubuntu-22.04' || vars.CI_RUNNER || 'ubuntu-22.04' }}"
+HOSTED_RUNNERS = {'ubuntu-22.04', 'windows-2025'}
+HARNESS_RUNNERS = {'ubuntu-latest', "${{ vars.CI_RUNNER || 'ubuntu-latest' }}"}
+PLAN_MATRIX_RUNNER = ('release.yml', 'build-local-artifacts', '${{ matrix.runner }}')
 
 def require(condition, message):
     if not condition:
@@ -26,6 +35,16 @@ def require(condition, message):
 
 def publishing_intent(event, ref, requested=False):
     return event == 'workflow_dispatch' and requested is True and ref.startswith('refs/tags/') and len(ref) > len('refs/tags/')
+
+def runner_allowed(name, job_name, job):
+    runner = job.get('runs-on')
+    if runner is None:
+        return isinstance(job.get('uses'), str)  # a reusable-workflow call has no runner of its own
+    if not isinstance(runner, str):
+        return False
+    if name == HARNESS_WORKFLOW:
+        return runner in HARNESS_RUNNERS
+    return runner in HOSTED_RUNNERS or runner == VARIABLE_RUNNER or (name, job_name, runner) == PLAN_MATRIX_RUNNER
 
 def phase_steps(job):
     # A phase runs from the job venv's interpreter, never the runner's host Python.
@@ -41,6 +60,7 @@ def validate(workflows):
         expected_permissions = {'contents': 'read', 'actions': 'read'} if name in ('release.yml', 'release-gate.yml') else {'contents': 'read'}
         require(workflow.get('permissions') == expected_permissions, name + ': unsafe default permissions')
         for job_name, job in workflow['jobs'].items():
+            require(runner_allowed(name, job_name, job), name + ': ' + job_name + ' runs on a runner outside the reviewed set; tag runs stay on the pinned GitHub-hosted image')
             for step in job.get('steps', []):
                 action = step.get('uses')
                 if action:
