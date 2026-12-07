@@ -1,6 +1,6 @@
 {
   "harness": ".harness",
-  "commit": "3faecb81beac90b6193b4bd7bce678fa75846d60",
+  "commit": "724d58d2a6139a9b82fae949eee384093a1d3a4b",
   "profile": "core",
   "modules": [
     "ui-sdk",
