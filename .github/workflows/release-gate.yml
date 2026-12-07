@@ -1,7 +1,10 @@
 # Security-owned thin adapter; local phases are canonical.
 name: Sema implementation gates (partial qualification)
 'on':
-  workflow_call: {}
+  workflow_call:
+    secrets:
+      SEMA_SUBMODULES_TOKEN:
+        required: false
   workflow_dispatch: {}
 permissions:
   contents: read
@@ -25,6 +28,7 @@ jobs:
       with:
         persist-credentials: false
         submodules: recursive
+        token: ${{ secrets.SEMA_SUBMODULES_TOKEN || github.token }}
         path: qualification/source
     - name: Toolchain homes under the runner temp directory
       # runner.temp is not available in workflow-level env (the file was
@@ -78,6 +82,7 @@ jobs:
       with:
         persist-credentials: false
         submodules: recursive
+        token: ${{ secrets.SEMA_SUBMODULES_TOKEN || github.token }}
         path: qualification/source
     - name: Toolchain homes under the runner temp directory
       # runner.temp is not available in workflow-level env (the file was
@@ -184,6 +189,7 @@ jobs:
       with:
         persist-credentials: false
         submodules: recursive
+        token: ${{ secrets.SEMA_SUBMODULES_TOKEN || github.token }}
         path: qualification/source
     - name: Toolchain homes under the runner temp directory
       # runner.temp is not available in workflow-level env (the file was
@@ -245,6 +251,7 @@ jobs:
       with:
         persist-credentials: false
         submodules: recursive
+        token: ${{ secrets.SEMA_SUBMODULES_TOKEN || github.token }}
         path: qualification/source
     - name: Toolchain homes under the runner temp directory
       # runner.temp is not available in workflow-level env (the file was
