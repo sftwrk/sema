@@ -19,6 +19,10 @@ LANGUAGES = {'rust', 'javascript-typescript', 'python', 'actions'}
 # only exemptions; pins, credentials, permissions and every other mutation rule still apply.
 HARNESS_WORKFLOW = 'harness.yml'
 HARNESS_SSH_REWRITE = re.compile(r'git config --global (?:--unset-all )?url\."git@github\.com:"\.insteadOf(?=\s)')
+# A job may read its runner label from an organization variable only through this expression: a tag
+# ref, the only ref a publishing run can have, stays on the pinned GitHub-hosted image, so nothing a
+# release signs is planned, built or qualified on a runner that also runs pull-request code.
+VARIABLE_RUNNER = "${{ startsWith(github.ref, 'refs/tags/') && 'ubuntu-22.04' || vars.CI_RUNNER || 'ubuntu-22.04' }}"
 
 def require(condition, message):
     if not condition:
@@ -41,6 +45,8 @@ def validate(workflows):
         expected_permissions = {'contents': 'read', 'actions': 'read'} if name in ('release.yml', 'release-gate.yml') else {'contents': 'read'}
         require(workflow.get('permissions') == expected_permissions, name + ': unsafe default permissions')
         for job_name, job in workflow['jobs'].items():
+            runner = str(job.get('runs-on', ''))
+            require(name == HARNESS_WORKFLOW or 'vars.' not in runner or runner == VARIABLE_RUNNER, name + ': a variable runner label must keep tag runs on the pinned GitHub-hosted image')
             for step in job.get('steps', []):
                 action = step.get('uses')
                 if action:

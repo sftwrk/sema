@@ -56,20 +56,20 @@
       "expires": "2027-01-10"
     },
     {
-      "fingerprint": "9b5469e361c0ccd5dc1bfe8921fde7ed1acf11aad8afc0901ab4a274ebdf5853",
+      "fingerprint": "fef69afdf9cb7be4988812655e93c7ba1e9a305d95f17d91572d13211c6243bb",
       "language": "actions",
       "status": "false-positive",
       "reviewer": "agent:Claude-2026-12-07",
-      "rationale": "cargo-dist generated step: matrix.packages_install comes from the plan job's dist plan over this repository's own dist configuration; pull_request runs have read-only permissions and no secrets, and publishing jobs run only on maintainer workflow_dispatch of a tag.",
+      "rationale": "cargo-dist generated step: matrix.packages_install comes from the plan job's dist plan over this repository's own dist configuration. On a tag ref, the only ref that can publish, the plan job runs on the pinned GitHub-hosted image (validate_workflow_structure.py VARIABLE_RUNNER); on pull requests and branch pushes it may run on the organization's own runner, where runs have read-only permissions, no secrets and never publish. Publishing jobs run only on maintainer workflow_dispatch of a tag.",
       "reviewed": "2026-12-07",
       "expires": "2027-01-10"
     },
     {
-      "fingerprint": "2280f9a498a4e523cdca0ec6169b1ef94fee6a88fa526eeee9aa98f742c40cc1",
+      "fingerprint": "01fb8402af45ad92e1fee6715bfa13a90a9567cd115bea343c9dc524a51ad25e",
       "language": "actions",
       "status": "false-positive",
       "reviewer": "agent:Claude-2026-12-07",
-      "rationale": "cargo-dist generated container expression: the repository's dist configuration declares no build container for any target, so matrix.container is null and the job runs on the pinned GitHub-hosted runner image without a container.",
+      "rationale": "cargo-dist generated container expression: the repository's dist configuration declares no build container for any target, so matrix.container is null and the job runs without a container on the runner the dist plan names, a pinned GitHub-hosted image. The plan that supplies the matrix is itself produced on the pinned GitHub-hosted image for every tag ref (validate_workflow_structure.py VARIABLE_RUNNER); off a tag it may be produced on the organization's own runner, in runs that cannot publish.",
       "reviewed": "2026-12-07",
       "expires": "2027-01-10"
     }

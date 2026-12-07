@@ -96,5 +96,15 @@ class WorkflowBoundaryTests(unittest.TestCase):
             workflows['harness-copy.yml'] = workflows['harness.yml']
         self.rejected(renamed)
 
+    def test_variable_runner_labels_keep_tag_runs_hosted(self):
+        moved = [(name, job_name) for name, workflow in self.workflows.items() if name != 'harness.yml'
+                 for job_name, job in workflow['jobs'].items() if 'vars.' in str(job.get('runs-on', ''))]
+        self.assertTrue(moved)
+        for name, job_name in moved:
+            self.assertEqual(self.workflows[name]['jobs'][job_name]['runs-on'], policy.VARIABLE_RUNNER)
+            self.rejected(lambda w, name=name, job_name=job_name: w[name]['jobs'][job_name].update({'runs-on': "${{ vars.CI_RUNNER || 'ubuntu-22.04' }}"}))
+        self.rejected(lambda w: w['release.yml']['jobs']['host'].update({'runs-on': '${{ vars.ANY_RUNNER }}'}))
+        self.rejected(lambda w: w['release-gate.yml']['jobs']['security'].update({'runs-on': ['self-hosted', '${{ vars.CI_RUNNER }}']}))
+
 if __name__ == '__main__':
     unittest.main()
