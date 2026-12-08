@@ -234,12 +234,19 @@ fn run_signal(signature: &native_registry::NativeSignature, vm: bool) -> Result<
     Ok(value)
 }
 
-fn run_network(signature: &native_registry::NativeSignature, vm: bool) -> Result<String, String> {
-    use std::io::{Read, Write};
-    use std::time::{Duration, Instant};
+/// A nonblocking loopback listener and its address; panics when the host
+/// cannot provide one, so setup faults never read as dispatch failures.
+fn loopback_listener() -> (std::net::TcpListener, std::net::SocketAddr) {
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     listener.set_nonblocking(true).unwrap();
     let address = listener.local_addr().unwrap();
+    (listener, address)
+}
+
+fn run_network(signature: &native_registry::NativeSignature, vm: bool) -> Result<String, String> {
+    use std::io::{Read, Write};
+    use std::time::{Duration, Instant};
+    let (listener, address) = loopback_listener();
     let is_connect = signature.name == "connect";
     let is_head = signature.name == "head";
     let server = std::thread::spawn(move || {
@@ -252,10 +259,10 @@ fn run_network(signature: &native_registry::NativeSignature, vm: bool) -> Result
                     }
                     stream
                         .set_read_timeout(Some(Duration::from_secs(1)))
-                        .unwrap();
+                        .map_err(|error| error.to_string())?;
                     stream
                         .set_write_timeout(Some(Duration::from_secs(1)))
-                        .unwrap();
+                        .map_err(|error| error.to_string())?;
                     let mut request = Vec::new();
                     let mut chunk = [0; 1024];
                     while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
@@ -319,6 +326,16 @@ fn registry_http_server_child() {
     sema_runtime::run_project_vm(std::path::Path::new(&root), vm).unwrap();
 }
 
+/// This test executable, which hosts the isolated HTTP server child.
+fn test_binary() -> PathBuf {
+    std::env::current_exe().unwrap()
+}
+
+/// The child's stderr, which every caller configures as piped.
+fn piped_stderr(child: &mut std::process::Child) -> std::process::ChildStderr {
+    child.stderr.take().unwrap()
+}
+
 fn run_http_server(
     signature: &native_registry::NativeSignature,
     vm: bool,
@@ -331,7 +348,7 @@ fn run_http_server(
         signature.example
     );
     let root = project(&source, signature.module);
-    let mut command = Command::new(std::env::current_exe().unwrap());
+    let mut command = Command::new(test_binary());
     command
         .args([
             "--exact",
@@ -348,7 +365,7 @@ fn run_http_server(
         command.env_remove("SEMA_REGISTRY_HTTP_VM");
     }
     let mut child = command.spawn().map_err(|error| error.to_string())?;
-    let stderr = child.stderr.take().unwrap();
+    let stderr = piped_stderr(&mut child);
     let (sender, receiver) = std::sync::mpsc::channel();
     let reader = std::thread::spawn(move || {
         for line in BufReader::new(stderr).lines() {
@@ -369,7 +386,7 @@ fn run_http_server(
             std::net::TcpStream::connect(&address).map_err(|error| error.to_string())?;
         stream
             .set_read_timeout(Some(Duration::from_secs(2)))
-            .unwrap();
+            .map_err(|error| error.to_string())?;
         stream
             .write_all(b"GET / HTTP/1.0\r\n\r\n")
             .map_err(|error| error.to_string())?;

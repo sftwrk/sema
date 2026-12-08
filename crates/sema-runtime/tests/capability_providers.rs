@@ -10,10 +10,14 @@ fn run_outcome(src: &str) -> Result<sema_runtime::RunOutcome, String> {
     // Content-hash the dir name so same-length sources don't collide in parallel.
     let root = common::fixture_root("cap");
     let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(root.join("src")).unwrap();
-    fs::write(root.join("x.png"), b"input").unwrap();
-    fs::write(root.join("src/main.sema"), src).unwrap();
-    fs::write(root.join("sema.toml"), "[engine]\ndeterministic = true\n").unwrap();
+    common::write_project(
+        &root,
+        &[
+            ("x.png", "input"),
+            ("src/main.sema", src),
+            ("sema.toml", "[engine]\ndeterministic = true\n"),
+        ],
+    );
     sema_runtime::run_project(&root)
 }
 

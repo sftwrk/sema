@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sema_core::ast::DeclKind;
-use sema_core::math_ast::{EqItemKind, EquationDef};
+use sema_core::math_ast::{EqItemKind, EquationDef, MathExpr};
 use sema_core::parser;
 use sema_math::{EvalCtx, MathError, MathValue};
 
@@ -191,6 +191,18 @@ fn equation(expression: &str) -> EquationDef {
         .unwrap()
 }
 
+/// The generated probe's `return` expression; panics when the fixture has none.
+fn return_expression(equation: &EquationDef) -> &MathExpr {
+    equation
+        .body
+        .iter()
+        .find_map(|item| match &item.kind {
+            EqItemKind::Return(expression) => Some(expression),
+            _ => None,
+        })
+        .expect("return expression")
+}
+
 fn engine(case: &Case) -> Result<Vec<f64>, MathError> {
     let tangent = format!(
         "[{}]",
@@ -205,14 +217,7 @@ fn engine(case: &Case) -> Result<Vec<f64>, MathError> {
     for (index, value) in case.points.iter().enumerate() {
         context.set_var(&format!("x{index}"), MathValue::Num(*value));
     }
-    let value = equation
-        .body
-        .iter()
-        .find_map(|item| match &item.kind {
-            EqItemKind::Return(expression) => Some(context.eval(expression)),
-            _ => None,
-        })
-        .unwrap()?;
+    let value = context.eval(return_expression(&equation))?;
     Ok(match value {
         MathValue::Num(value) => vec![value],
         MathValue::Vector(values) => values,
@@ -278,14 +283,6 @@ fn public_jvp_preflights_oversized_tangent() {
     let mut context = EvalCtx::new();
     context.set_var("x", MathValue::Num(1.0));
     context.set_var("tangent", MathValue::Vector(vec![0.0; 1_000_001]));
-    let error = equation
-        .body
-        .iter()
-        .find_map(|item| match &item.kind {
-            EqItemKind::Return(expression) => Some(context.eval(expression)),
-            _ => None,
-        })
-        .unwrap()
-        .unwrap_err();
+    let error = context.eval(return_expression(&equation)).unwrap_err();
     assert!(matches!(error, MathError::ResourceLimit { .. }), "{error}");
 }

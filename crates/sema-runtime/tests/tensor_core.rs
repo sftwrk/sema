@@ -1,8 +1,6 @@
 //! End-to-end coverage for the bounded dense tensor construction, transform,
 //! contraction, device/dtype, and method surfaces across both runtime modes.
 
-use std::fs;
-
 mod common;
 
 const CORE_SOURCE: &str = r#"def main() -> any !{}:
@@ -49,8 +47,7 @@ const CORE_SOURCE: &str = r#"def main() -> any !{}:
 
 fn run(source: &str, vm: bool) -> Result<String, String> {
     let root = common::fixture_root("tensor-core");
-    fs::create_dir_all(root.join("src")).unwrap();
-    fs::write(root.join("src/main.sema"), source).unwrap();
+    common::write_project(&root, &[("src/main.sema", source)]);
     sema_runtime::run_project_vm(&root, vm).map(|outcome| outcome.main_result.display())
 }
 

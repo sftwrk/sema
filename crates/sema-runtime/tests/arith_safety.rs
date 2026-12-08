@@ -22,8 +22,7 @@ fn run_typed_with_vm(body: &str, return_type: &str, vm: bool) -> Result<String, 
     // Unique per process and source so concurrent Cargo invocations cannot share fixtures.
     let root = common::fixture_root("arith");
     let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(root.join("src")).unwrap();
-    fs::write(root.join("src/main.sema"), source).unwrap();
+    common::write_project(&root, &[("src/main.sema", source)]);
     sema_runtime::run_project_vm(&root, vm).map(|o| o.main_result.display())
 }
 

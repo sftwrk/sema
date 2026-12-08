@@ -11,8 +11,7 @@ fn run(src: &str) -> Result<String, String> {
     // don't collide under parallel test execution.
     let root = common::fixture_root("audit");
     let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(root.join("src")).unwrap();
-    fs::write(root.join("src/main.sema"), src).unwrap();
+    common::write_project(&root, &[("src/main.sema", src)]);
     sema_runtime::run_project(&root).map(|o| o.main_result.display())
 }
 

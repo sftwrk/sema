@@ -4,14 +4,11 @@
 //! by literal programs while the strict finite-real lane is driven by float
 //! arguments crossing the ordinary-to-equation boundary.
 
-use std::fs;
-
 mod common;
 
 fn run_program(program: &str, vm: bool) -> Result<String, String> {
     let root = common::fixture_root("equation-interpolation");
-    fs::create_dir_all(root.join("src")).unwrap();
-    fs::write(root.join("src/main.sema"), program).unwrap();
+    common::write_project(&root, &[("src/main.sema", program)]);
     sema_runtime::run_project_vm(&root, vm).map(|outcome| outcome.main_result.display())
 }
 

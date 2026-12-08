@@ -30,10 +30,15 @@ fn option_map_session() -> sema_runtime::Session {
     .unwrap()
 }
 
-fn call_option_key(value: Value) -> Result<String, String> {
+/// JSON for the one-entry map `{value: 1}`; panics when the fixture cannot be built.
+fn option_key_map(value: Value) -> String {
     let mut map = DictVal::new();
     map.try_insert(value, Value::Int(1)).unwrap();
-    let encoded = sema_runtime::encode_json(&Value::Dict(Rc::new(RefCell::new(map)))).unwrap();
+    sema_runtime::encode_json(&Value::Dict(Rc::new(RefCell::new(map)))).unwrap()
+}
+
+fn call_option_key(value: Value) -> Result<String, String> {
+    let encoded = option_key_map(value);
     option_map_session()
         .call_json("main", "size", &encoded)
         .map(|call| call.value_json)

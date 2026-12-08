@@ -98,6 +98,17 @@ fn capture_bytes(stdout_path: &Path, stderr_path: &Path) -> (u64, u64) {
     )
 }
 
+/// Fresh capture file for one oracle stream; panics when it cannot be created.
+fn capture_file(path: &Path) -> File {
+    File::create(path).unwrap()
+}
+
+/// A finished oracle stream; panics when the capture is unreadable or not UTF-8.
+fn read_capture(path: &Path, stream: &str) -> String {
+    fs::read_to_string(path)
+        .unwrap_or_else(|error| panic!("AutoGen oracle {stream} is UTF-8: {error}"))
+}
+
 fn run_oracle_process_with_limits(
     python: &Path,
     script: &Path,
@@ -110,8 +121,8 @@ fn run_oracle_process_with_limits(
     let mut child = match Command::new(python)
         .arg(script)
         .stdin(Stdio::null())
-        .stdout(Stdio::from(File::create(&stdout_path).unwrap()))
-        .stderr(Stdio::from(File::create(&stderr_path).unwrap()))
+        .stdout(Stdio::from(capture_file(&stdout_path)))
+        .stderr(Stdio::from(capture_file(&stderr_path)))
         .spawn()
     {
         Ok(child) => child,
@@ -184,8 +195,8 @@ fn run_oracle_process_with_limits(
             stderr_bytes,
         });
     }
-    let stdout = fs::read_to_string(&stdout_path).expect("AutoGen oracle stdout is UTF-8");
-    let stderr = fs::read_to_string(&stderr_path).expect("AutoGen oracle stderr is UTF-8");
+    let stdout = read_capture(&stdout_path, "stdout");
+    let stderr = read_capture(&stderr_path, "stderr");
     remove_capture(&captures);
     Ok((status.success(), stdout, stderr))
 }

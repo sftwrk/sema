@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sema_core::ast::DeclKind;
-use sema_core::math_ast::{EqItemKind, EquationDef};
+use sema_core::math_ast::{EqItemKind, EquationDef, MathExpr};
 use sema_core::parser;
 use sema_math::{EvalCtx, MathError, MathValue, Sym};
 
@@ -371,18 +371,24 @@ fn equation(source: &str) -> EquationDef {
         .expect("equation declaration")
 }
 
-fn evaluate(source: &str, point: f64) -> Result<f64, MathError> {
-    let equation = equation(&format!("equation probe() -> f64:\n    return {source}\n"));
-    let mut context = EvalCtx::new();
-    context.set_var("x", MathValue::Num(point));
+/// The generated probe's `return` expression; panics when the fixture has none.
+fn return_expression(equation: &EquationDef) -> &MathExpr {
     equation
         .body
         .iter()
         .find_map(|item| match &item.kind {
-            EqItemKind::Return(expression) => Some(context.eval(expression)),
+            EqItemKind::Return(expression) => Some(expression),
             _ => None,
         })
-        .expect("return expression")?
+        .expect("return expression")
+}
+
+fn evaluate(source: &str, point: f64) -> Result<f64, MathError> {
+    let equation = equation(&format!("equation probe() -> f64:\n    return {source}\n"));
+    let mut context = EvalCtx::new();
+    context.set_var("x", MathValue::Num(point));
+    context
+        .eval(return_expression(&equation))?
         .as_f64()
         .ok_or_else(|| MathError::NotDifferentiable {
             at: "generated scalar did not evaluate to f64".into(),

@@ -1,8 +1,9 @@
 //! Real Lean 4.10.0 oracle coverage for the bounded public adapter.
 
-use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+mod common;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -14,9 +15,13 @@ fn run(source: &str, vm: bool) -> Result<String, String> {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-    fs::create_dir_all(root.join("src")).unwrap();
-    fs::write(root.join("src/main.sema"), source).unwrap();
-    fs::write(root.join("sema.toml"), "[engine]\ndeterministic = true\n").unwrap();
+    common::write_project(
+        &root,
+        &[
+            ("src/main.sema", source),
+            ("sema.toml", "[engine]\ndeterministic = true\n"),
+        ],
+    );
     sema_runtime::run_project_vm(&root, vm).map(|outcome| outcome.main_result.display())
 }
 

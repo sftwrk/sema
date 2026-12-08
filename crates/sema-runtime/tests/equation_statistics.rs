@@ -1,19 +1,13 @@
 //! Bounded finite-real statistics across the tree-walker and bytecode VM.
 
-use std::fs;
-
 mod common;
 
 fn run(expression: &str, vm: bool) -> Result<String, String> {
     let root = common::fixture_root("equation-statistics");
-    fs::create_dir_all(root.join("src")).unwrap();
-    fs::write(
-        root.join("src/main.sema"),
-        format!(
-            "equation probe() -> any:\n    return {expression}\n\ndef main() -> any !{{}}:\n    return probe()\n"
-        ),
-    )
-    .unwrap();
+    let source = format!(
+        "equation probe() -> any:\n    return {expression}\n\ndef main() -> any !{{}}:\n    return probe()\n"
+    );
+    common::write_project(&root, &[("src/main.sema", source)]);
     sema_runtime::run_project_vm(&root, vm).map(|outcome| outcome.main_result.display())
 }
 

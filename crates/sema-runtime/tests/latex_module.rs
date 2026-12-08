@@ -2,9 +2,10 @@
 //! rendering, `latex.of` serialization across every supported kind, typed
 //! failures for every rejection path, and tree/VM parity throughout.
 
-use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+mod common;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -16,8 +17,7 @@ fn run(source: &str, vm: bool) -> Result<String, String> {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-    fs::create_dir_all(root.join("src")).unwrap();
-    fs::write(root.join("src/main.sema"), source).unwrap();
+    common::write_project(&root, &[("src/main.sema", source)]);
     sema_runtime::run_project_vm(&root, vm).map(|outcome| outcome.main_result.display())
 }
 

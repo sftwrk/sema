@@ -8,13 +8,8 @@ mod common;
 fn run(tag: &str, source: &str, files: &[(&str, &str)]) -> Result<String, String> {
     let root = common::named_fixture_root("ffi-scope", tag);
     let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(root.join("src")).unwrap();
-    fs::write(root.join("src/main.sema"), source).unwrap();
-    for (path, content) in files {
-        let path = root.join(path);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, content).unwrap();
-    }
+    common::write_project(&root, &[("src/main.sema", source)]);
+    common::write_project(&root, files);
     sema_runtime::run_project(&root).map(|outcome| outcome.main_result.display())
 }
 

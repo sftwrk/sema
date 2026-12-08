@@ -459,16 +459,22 @@ fn factor_signature(p: &Sym, leading: &BigRational) -> Result<String, String> {
     ))
 }
 
+/// A generated factor case's leading coefficient; panics on an empty corpus row.
+fn leading_coefficient(case: &Case) -> &BigRational {
+    case.p.last().expect("quadratic leading coefficient")
+}
+
 fn kernel_verdict(case: &Case, case_index: usize) -> Result<String, GateFailure> {
     let p = polynomial(&case.p);
     if case.operation == "factor" {
-        return factor_signature(&p, case.p.last().expect("quadratic leading coefficient"))
-            .map_err(|detail| GateFailure::Kernel {
+        return factor_signature(&p, leading_coefficient(case)).map_err(|detail| {
+            GateFailure::Kernel {
                 case_index,
                 operation: case.operation,
                 stage: "canonical factor structure",
                 detail,
-            });
+            }
+        });
     }
     let q = polynomial(&case.q);
     if matches!(case.operation, "limit" | "series") {

@@ -1,8 +1,6 @@
 //! End-to-end coverage for explicit scientific domain constructors,
 //! conversions, and predicates in tree-walker and bytecode-VM modes.
 
-use std::fs;
-
 mod common;
 
 const DOMAIN_SOURCE: &str = r#"import math
@@ -50,8 +48,7 @@ def main() -> bool !{}:
 
 fn run(source: &str, vm: bool) -> Result<String, String> {
     let root = common::fixture_root("domain-operations");
-    fs::create_dir_all(root.join("src")).unwrap();
-    fs::write(root.join("src/main.sema"), source).unwrap();
+    common::write_project(&root, &[("src/main.sema", source)]);
     sema_runtime::run_project_vm(&root, vm).map(|outcome| outcome.main_result.display())
 }
 

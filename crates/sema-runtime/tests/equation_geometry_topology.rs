@@ -1,13 +1,10 @@
 //! Bounded geometry, sphere-manifold, and simplicial-topology parity across both engines.
 
-use std::fs;
-
 mod common;
 
 fn run(source: &str, vm: bool) -> Result<String, String> {
     let root = common::fixture_root("equation-geometry-topology");
-    fs::create_dir_all(root.join("src")).unwrap();
-    fs::write(root.join("src/main.sema"), source).unwrap();
+    common::write_project(&root, &[("src/main.sema", source)]);
     sema_runtime::run_project_vm(&root, vm).map(|outcome| outcome.main_result.display())
 }
 

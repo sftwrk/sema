@@ -1,18 +1,18 @@
 //! Scientific stdlib scalar/tensor dispatch and Python-oracle parity.
 
-use std::fs;
 use std::process::Command;
 
 mod common;
 
 fn run(body: &str) -> Result<String, String> {
     let root = common::fixture_root("scientific-stdlib");
-    fs::create_dir_all(root.join("src")).unwrap();
-    fs::write(
-        root.join("src/main.sema"),
-        format!("import math\n\ndef main() -> any !{{}}:\n    return {body}\n"),
-    )
-    .unwrap();
+    common::write_project(
+        &root,
+        &[(
+            "src/main.sema",
+            format!("import math\n\ndef main() -> any !{{}}:\n    return {body}\n"),
+        )],
+    );
     sema_runtime::run_project(&root).map(|outcome| outcome.main_result.display())
 }
 
