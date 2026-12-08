@@ -603,7 +603,9 @@ fn decode_object(mut map: BTreeMap<String, Value>, durable: bool) -> Result<Valu
         Some(Value::Str(kind)) => kind,
         _ => return Err("Sema JSON codec type must be a string".into()),
     };
-    let payload = map.remove(VALUE_KEY).expect("validated codec payload");
+    let Some(payload) = map.remove(VALUE_KEY) else {
+        return Err("malformed Sema JSON codec envelope".into());
+    };
     match (version, kind.as_str()) {
         (3, kind) if durable => decode_durable(kind, payload),
         (SEMA_CODEC_VERSION, "float") => decode_float(payload),
@@ -1021,8 +1023,9 @@ fn decode_modint(payload: Value) -> Result<Value, String> {
     };
     let value = integer("value")?;
     let modulus = integer("modulus")?;
-    let value_big = value.as_bigint().expect("codec integer is exact");
-    let modulus_big = modulus.as_bigint().expect("codec integer is exact");
+    let (Some(value_big), Some(modulus_big)) = (value.as_bigint(), modulus.as_bigint()) else {
+        return Err("Sema modint codec fields must be exact integers".into());
+    };
     if value_big.is_negative() || value_big >= modulus_big {
         return Err(
             "Sema modint codec value must be the canonical residue 0 <= value < modulus".into(),
@@ -1079,7 +1082,7 @@ fn decode_rational_component(
     let integer = Value::parse_integer(decimal)
         .map_err(|error| format!("invalid Sema rational codec {name}: {error}"))?
         .as_bigint()
-        .expect("integer parser returns an integer");
+        .ok_or_else(|| format!("Sema rational codec {name} is not an exact integer"))?;
     if integer.to_string() != decimal.as_str() {
         return Err(format!(
             "Sema rational codec {name} must use canonical decimal notation"
@@ -1286,7 +1289,7 @@ fn decode_key_integer(value: Option<&Value>, label: &str) -> Result<num_bigint::
     let integer = Value::parse_integer(decimal)
         .map_err(|error| format!("invalid Sema typed-map {label} key: {error}"))?
         .as_bigint()
-        .expect("integer parser returns an integer");
+        .ok_or_else(|| format!("Sema typed-map {label} key is not an exact integer"))?;
     if integer.to_string() != decimal.as_str() {
         return Err(format!(
             "Sema typed-map {label} key must use canonical decimal notation"
@@ -1682,12 +1685,7 @@ where
     }
 
     fn bits_string(&mut self, value: f64) -> Result<(), JsonEncodeError> {
-        let mut digits = [b'0'; 16];
-        let bits = value.to_bits();
-        for (index, digit) in digits.iter_mut().enumerate() {
-            *digit = b"0123456789abcdef"[((bits >> ((15 - index) * 4)) & 15) as usize];
-        }
-        self.string(std::str::from_utf8(&digits).expect("hexadecimal digits are ASCII"))
+        self.string(&format!("{:016x}", value.to_bits()))
     }
 
     fn durable_header(&mut self, kind: &str, depth: usize) -> Result<(), JsonEncodeError> {
@@ -1903,12 +1901,10 @@ where
         depth: usize,
         allow_extension: bool,
     ) -> Result<(), JsonEncodeError> {
-        if !map.is_string_only() {
-            return self.typed_map(map, depth, allow_extension);
-        }
-        let entries = map
-            .string_entries()
-            .expect("string-only dictionary has string representatives");
+        let entries = match map.string_entries() {
+            Ok(entries) if map.is_string_only() => entries,
+            _ => return self.typed_map(map, depth, allow_extension),
+        };
         if entries
             .iter()
             .any(|(key, _)| key.starts_with(RESERVED_PREFIX))

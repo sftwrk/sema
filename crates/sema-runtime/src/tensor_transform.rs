@@ -440,8 +440,14 @@ pub(crate) fn cast(tensor: &TensorVal, dtype: &str) -> Result<Value, TensorTrans
         (TensorData::Bool(values), TensorDType::Complex) => TensorData::Complex(
             values
                 .iter()
-                .map(|value| Complex64::from_real(f64::from(*value)).expect("0/1 is finite"))
-                .collect(),
+                .map(|value| {
+                    Complex64::from_real(f64::from(*value)).map_err(|error| {
+                        TensorTransformError::Overflow(format!(
+                            "cannot convert bool to complex: {error}"
+                        ))
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?,
         ),
         (TensorData::F64(values), TensorDType::Bool) => {
             TensorData::Bool(values.iter().map(|value| u8::from(*value != 0.0)).collect())
@@ -543,7 +549,7 @@ pub(crate) fn tensordot(
             let mut output = Vec::with_capacity(left_outer * right_outer);
             for left_index in 0..left_outer {
                 for right_index in 0..right_outer {
-                    let mut sum = Complex64::from_real(0.0).expect("zero is finite");
+                    let mut sum = Complex64::ZERO;
                     for contract_index in 0..contract {
                         sum = sum
                             .checked_add(
@@ -687,14 +693,11 @@ pub(crate) fn einsum(
         };
     let data = match operands[0].dtype() {
         TensorDType::F64
-            if operands
+            if let Some(sources) = operands
                 .iter()
-                .all(|operand| operand.dtype() == TensorDType::F64) =>
+                .map(|operand| operand.f64s())
+                .collect::<Option<Vec<_>>>() =>
         {
-            let sources = operands
-                .iter()
-                .map(|operand| operand.f64s().expect("dtype checked"))
-                .collect::<Vec<_>>();
             let mut output = Vec::with_capacity(output_elements);
             let mut output_coordinates = vec![0_usize; output_shape.len()];
             for _ in 0..output_elements {
@@ -725,18 +728,15 @@ pub(crate) fn einsum(
             TensorData::F64(output)
         }
         TensorDType::Complex
-            if operands
+            if let Some(sources) = operands
                 .iter()
-                .all(|operand| operand.dtype() == TensorDType::Complex) =>
+                .map(|operand| operand.complexes())
+                .collect::<Option<Vec<_>>>() =>
         {
-            let sources = operands
-                .iter()
-                .map(|operand| operand.complexes().expect("dtype checked"))
-                .collect::<Vec<_>>();
             let mut output = Vec::with_capacity(output_elements);
             let mut output_coordinates = vec![0_usize; output_shape.len()];
             for _ in 0..output_elements {
-                let mut sum = Complex64::from_real(0.0).expect("zero is finite");
+                let mut sum = Complex64::ZERO;
                 let mut contract_coordinates = vec![0_usize; contract_shape.len()];
                 for _ in 0..contract_elements {
                     let offsets = evaluate_offsets(
@@ -744,7 +744,7 @@ pub(crate) fn einsum(
                         &contract_coordinates,
                         &mut label_coordinates,
                     );
-                    let mut product = Complex64::from_real(1.0).expect("one is finite");
+                    let mut product = Complex64::ONE;
                     for (source, offset) in sources.iter().zip(offsets) {
                         product = product
                             .checked_mul(source[offset])

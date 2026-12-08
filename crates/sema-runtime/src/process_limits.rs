@@ -520,9 +520,7 @@ impl FramedChild {
         if self
             .write_requests
             .as_ref()
-            .expect("live worker has a write queue")
-            .try_send(request.as_bytes().to_vec())
-            .is_err()
+            .is_none_or(|requests| requests.try_send(request.as_bytes().to_vec()).is_err())
         {
             return Err(self.abort(ChildError::new(
                 ChildErrorKind::Closed,
@@ -539,9 +537,7 @@ impl FramedChild {
         if self
             .read_requests
             .as_ref()
-            .expect("live worker has a read trigger")
-            .try_send(())
-            .is_err()
+            .is_none_or(|requests| requests.try_send(()).is_err())
         {
             return Err(self.abort(ChildError::new(
                 ChildErrorKind::Closed,

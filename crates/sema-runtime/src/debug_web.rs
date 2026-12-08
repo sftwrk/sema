@@ -2468,18 +2468,15 @@ fn validate_merged_observation_topology(
                 "merged graph contains self-cycle {from}"
             )));
         }
-        if !nodes.contains_key(&from) || !nodes.contains_key(&to) {
+        // Both maps are keyed by exactly the declared nodes.
+        let (Some(targets), Some(degree)) = (adjacency.get_mut(&from), indegree.get_mut(&to))
+        else {
             return Err(observation_graph_error(format!(
                 "merged graph edge {from} -> {to} is dangling"
             )));
-        }
-        let targets = adjacency
-            .get_mut(&from)
-            .expect("declared graph node has adjacency");
+        };
         if targets.insert(to.clone()) {
-            *indegree
-                .get_mut(&to)
-                .expect("declared graph node has indegree") += 1;
+            *degree += 1;
         }
         Ok(())
     };
@@ -2560,13 +2557,13 @@ fn validate_merged_observation_topology(
     while let Some(node) = ready.get(index).cloned() {
         index += 1;
         visited += 1;
-        for target in adjacency
-            .get(&node)
-            .expect("declared graph node has adjacency")
-        {
-            let degree = indegree
-                .get_mut(target)
-                .expect("declared graph node has indegree");
+        let targets = adjacency.get(&node).ok_or_else(|| {
+            observation_graph_error(format!("merged graph node {node} has no adjacency"))
+        })?;
+        for target in targets {
+            let degree = indegree.get_mut(target).ok_or_else(|| {
+                observation_graph_error(format!("merged graph node {target} has no indegree"))
+            })?;
             *degree -= 1;
             if *degree == 0 {
                 ready.push(target.clone());

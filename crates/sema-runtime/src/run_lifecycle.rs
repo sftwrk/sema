@@ -896,16 +896,14 @@ fn load_auth_key(path: &Path, project_root: &Path) -> Result<AuthKey, String> {
     {
         bytes.pop();
     }
-    let bytes = if bytes.len() == 64
-        && bytes
-            .iter()
-            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
-    {
-        decode_hex(
-            std::str::from_utf8(&bytes).expect("validated ASCII key"),
-            32,
-            "journal anchor key",
-        )?
+    let hex_key = std::str::from_utf8(&bytes).ok().filter(|text| {
+        text.len() == 64
+            && text
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+    });
+    let bytes = if let Some(hex_key) = hex_key {
+        decode_hex(hex_key, 32, "journal anchor key")?
     } else {
         bytes
     };

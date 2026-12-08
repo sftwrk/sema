@@ -279,7 +279,11 @@ fn validate_javascript_dependencies(source: &str) -> Result<(), String> {
     let mut tokens = Vec::new();
     let mut index = 0;
     while index < bytes.len() {
-        match *modes.last().expect("JavaScript scanner has a mode") {
+        // Only template `${` scopes pop a `Code` mode, and each pops its own.
+        let Some(&mode) = modes.last() else {
+            return Err("BridgeSourceError: JavaScript scanner closed its outermost scope".into());
+        };
+        match mode {
             Mode::SingleQuoted | Mode::DoubleQuoted => {
                 let quote = if matches!(modes.last(), Some(Mode::SingleQuoted)) {
                     b'\''
@@ -372,11 +376,14 @@ fn validate_javascript_dependencies(source: &str) -> Result<(), String> {
                 } else if bytes[index] == b'`' {
                     modes.push(Mode::Template);
                     index += 1;
-                } else if !template_braces.is_empty() && bytes[index] == b'{' {
-                    *template_braces.last_mut().unwrap() += 1;
+                } else if let Some(depth) =
+                    template_braces.last_mut().filter(|_| bytes[index] == b'{')
+                {
+                    *depth += 1;
                     index += 1;
-                } else if !template_braces.is_empty() && bytes[index] == b'}' {
-                    let depth = template_braces.last_mut().unwrap();
+                } else if let Some(depth) =
+                    template_braces.last_mut().filter(|_| bytes[index] == b'}')
+                {
                     *depth -= 1;
                     index += 1;
                     if *depth == 0 {

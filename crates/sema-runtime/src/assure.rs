@@ -3597,9 +3597,7 @@ fn gen_for_type(
                     nodes,
                     depth + 1,
                 )?))),
-                _ if resolve_struct(parsed, module, path).is_some() => {
-                    let (decl_module, decl) = resolve_struct(parsed, module, path)
-                        .expect("guard established the module-local struct declaration");
+                _ if let Some((decl_module, decl)) = resolve_struct(parsed, module, path) => {
                     let identity = format!("{decl_module}::{name}");
                     if stack.iter().any(|entry| entry == &identity) {
                         return Err(format!(
@@ -3638,9 +3636,7 @@ fn gen_for_type(
                         fields: fields?,
                     })
                 }
-                _ if resolve_enum(parsed, module, path).is_some() => {
-                    let (_, decl) = resolve_enum(parsed, module, path)
-                        .expect("guard established the module-local enum declaration");
+                _ if let Some((_, decl)) = resolve_enum(parsed, module, path) => {
                     if decl.variants.is_empty() {
                         return Err(format!("enum domain `{name}` has no variants"));
                     }

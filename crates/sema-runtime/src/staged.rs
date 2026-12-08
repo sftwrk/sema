@@ -184,11 +184,17 @@ impl Interp {
             return Err("Code[Agent] requires an AgentEnvelope".to_string());
         }
         let def = &agent.callable;
-        if def.params.len() != 1 || def.params[0].ty.is_none() || def.ret.is_none() {
+        let (
+            [Param {
+                ty: Some(input), ..
+            }],
+            Some(output),
+        ) = (def.params.as_slice(), &def.ret)
+        else {
             return Err("staged agents require one typed input and a typed output".to_string());
-        }
-        let input = type_name(def.params[0].ty.as_ref().unwrap());
-        let output = type_name(def.ret.as_ref().unwrap());
+        };
+        let input = type_name(input);
+        let output = type_name(output);
         if input != struct_text(envelope, "input_type")?
             || output != struct_text(envelope, "output_type")?
         {

@@ -232,10 +232,8 @@ fn parse_decimal(text: &str) -> Result<BigRational, DomainOpError> {
     if text.is_empty() || text.len() > MAX_DECIMAL_PRECISION as usize + 16 {
         return Err(decimal_syntax_error());
     }
-    let mut exponent_split = text.split(['e', 'E']);
-    let mantissa = exponent_split.next().expect("split always yields one item");
-    let exponent = exponent_split.next().unwrap_or("0");
-    if exponent_split.next().is_some() {
+    let (mantissa, exponent) = text.split_once(['e', 'E']).unwrap_or((text, "0"));
+    if exponent.contains(['e', 'E']) {
         return Err(decimal_syntax_error());
     }
     let exponent = exponent
@@ -268,8 +266,8 @@ fn parse_decimal(text: &str) -> Result<BigRational, DomainOpError> {
         integer = -integer;
     }
     let scale = i32::try_from(fraction.len())
-        .expect("decimal digit bound fits i32")
-        .checked_sub(exponent)
+        .ok()
+        .and_then(|digits| digits.checked_sub(exponent))
         .ok_or_else(|| DomainOpError::new("OverflowError", "decimal exponent overflow"))?;
     if scale.unsigned_abs() > MAX_DECIMAL_EXPONENT as u32 {
         return Err(DomainOpError::new(

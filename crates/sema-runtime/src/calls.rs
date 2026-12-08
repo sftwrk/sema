@@ -6246,15 +6246,14 @@ fn insert_path(map: &mut DictVal, path: &[String], v: Value) -> Result<(), Strin
                 )
                 .map_err(|error| format!("config overlay: {error}"))?;
             }
-            let entry = map
-                .get_mut(head)
-                .expect("config overlay entry was inserted");
-            if let Value::Dict(d) = entry {
-                insert_path(&mut d.borrow_mut(), tail, v)
-            } else {
-                Err(format!(
+            match map.get_mut(head) {
+                Some(Value::Dict(d)) => insert_path(&mut d.borrow_mut(), tail, v),
+                Some(_) => Err(format!(
                     "config overlay cannot create a nested field below scalar key '{head}'"
-                ))
+                )),
+                None => Err(format!(
+                    "config overlay lost key '{head}' right after inserting it"
+                )),
             }
         }
     }

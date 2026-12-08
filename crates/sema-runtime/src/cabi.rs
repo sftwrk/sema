@@ -473,10 +473,10 @@ fn collect_toolchain_manifest_entries(
                 .to_string_lossy()
                 .into_owned();
             if metadata.file_type().is_symlink() {
-                verify_immutable_root_path(
-                    path.parent().expect("resource entry has a parent"),
-                    "macOS C resource parent",
-                )?;
+                let parent = path
+                    .parent()
+                    .ok_or_else(|| format!("C resource {} has no parent", path.display()))?;
+                verify_immutable_root_path(parent, "macOS C resource parent")?;
                 let target = std::fs::read_link(&path)
                     .map_err(|error| format!("read C resource link {}: {error}", path.display()))?;
                 entries.push((
@@ -627,9 +627,14 @@ impl Interp {
         };
         let src = self.root.join(&source.logical_path);
         let key = native_admission_key(&source.sha256, std::env::consts::ARCH, compiler);
-        let effect_scope = target
-            .effect_scope(name)
-            .expect("c bridge target has a live family");
+        let Some(effect_scope) = target.effect_scope(name) else {
+            return Err(BridgeOutcome::Error(self.flow_err(
+                ctx,
+                span,
+                "CAbiError",
+                "C bridge target has no live backend family",
+            )));
+        };
         if let Some(lib) = self.c_libs.get(&key).cloned() {
             if let Some(identity) = &lib.artifact_identity {
                 let resource = target
