@@ -423,7 +423,7 @@ class Gate:
         science = str(interpreters['science-oracles'])
         self.run('science-versions', [science, '-c', 'import numpy,scipy,sympy,torch; assert (numpy.__version__,scipy.__version__,sympy.__version__,torch.__version__.split("+")[0]) == ("2.4.6","1.17.1","1.14.0","2.14.1"); assert not torch.version.cuda'])
         framework = str(interpreters['framework-oracles'])
-        self.run('framework-versions', [framework, '-c', 'import importlib.metadata as m; assert all(m.version(p)==v for p,v in {"autogen-agentchat":"0.7.5","autogen-core":"0.7.5","autogen-ext":"0.7.5","langgraph":"1.2.9","langchain-core":"1.4.9"}.items())'])
+        self.run('framework-versions', [framework, '-c', 'import importlib.metadata as m; assert all(m.version(p)==v for p,v in {"autogen-agentchat":"0.7.5","autogen-core":"0.7.5","autogen-ext":"0.7.5","langgraph":"1.2.14","langchain-core":"1.4.9"}.items())'])
         self.python = science
         self.env.update(SEMA_ORACLE_PYTHON=science, SEMA_PYTHON=science, SEMA_EXAMPLES_PYTHON=science, PYTHON=science, SEMA_AUTOGEN_PYTHON=framework, SEMA_LANGGRAPH_PYTHON=framework)
         self.refresh_path()

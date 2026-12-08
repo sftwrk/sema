@@ -1,7 +1,7 @@
 //! Pinned LangGraph parity for the orchestrator-worker example.
 //!
 //! The Python oracle (`examples/langgraph-orchestrator-worker/reference/
-//! oracle.py`) imports and executes `langgraph==1.2.9` + `langchain-core==
+//! oracle.py`) imports and executes `langgraph==1.2.14` + `langchain-core==
 //! 1.4.9`: reducer-backed state, dynamic `Send` dispatch, `InMemorySaver`
 //! checkpoints, node caching, one retried worker with its failed write rolled
 //! back, a typed approval `interrupt()`/`Command(resume=..)` flow, and
@@ -27,7 +27,7 @@ mod common;
 
 const SOURCE: &str = include_str!("../../../examples/langgraph-orchestrator-worker/src/main.sema");
 const CONFIG: &str = include_str!("../../../examples/langgraph-orchestrator-worker/sema.toml");
-const PINNED_LANGGRAPH: &str = "1.2.9";
+const PINNED_LANGGRAPH: &str = "1.2.14";
 const PINNED_LANGCHAIN_CORE: &str = "1.4.9";
 const TOPIC: &str = "Reliable agent workflows";
 const FLAKY_SECTION: usize = 1;

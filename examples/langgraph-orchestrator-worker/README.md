@@ -5,7 +5,7 @@ Deterministic orchestrator-worker program expressed twice:
 - `src/main.sema` — native Sema agents + durable circuits (fan-out via
   `parallel`, bounded budgets, content-keyed leaf memos, checkpoint forks).
 - `reference/oracle.py` — a **pinned oracle that imports and executes
-  LangGraph** (`langgraph==1.2.9`, `langchain-core==1.4.9`; transitively
+  LangGraph** (`langgraph==1.2.14`, `langchain-core==1.4.9`; transitively
   `langgraph-checkpoint==4.1.1`): reducer-backed state
   (`Annotated[list, operator.add]`), dynamic worker dispatch via `Send`,
   `InMemorySaver` checkpointing, per-node `CachePolicy`, a `RetryPolicy`

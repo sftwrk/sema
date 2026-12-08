@@ -379,7 +379,7 @@ writes `GITHUB_PATH` when that adapter output is present.
 
 `verify` uses locked `.github/science-oracles`, `.github/framework-oracles` and
 `.github/quarks-oracle` environments. The latter two add genuine AutoGen
-agentchat/core/ext 0.7.5, LangGraph 1.2.9/langchain-core 1.4.9, and the actual
+agentchat/core/ext 0.7.5, LangGraph 1.2.14/langchain-core 1.4.9, and the actual
 Quarks oracle dependencies, not transient pip installs. Quarks uses managed
 CPython 3.14.7 and the immutable `sftwrk/omegaXiv-v3` checkout
 `6ee2b2c9745e44a5fd3fdeb5209fea87561ba457`. Authorized repository read access must

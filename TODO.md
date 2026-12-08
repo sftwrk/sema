@@ -29,11 +29,15 @@ commit c615fadadff2 (deployed 2026-08-10) on cortex-worker-1.
       (`@memoize` needs `memory.read, memory.write`, §5.53); only run denies.
 - [ ] finops-ledger: supervised `persist_batch` and offline batch records share
       `state/batches/` with different schemas; give supervised records a path.
+- [ ] candle 0.11 pulls gemm 0.19, whose gemm-common f16 inline asm needs the
+      `fullfp16` target feature: on aarch64 Linux (not a release target) the
+      workspace builds only with `RUSTFLAGS="-C target-feature=+fp16"`.
+      x86_64 Linux, macOS arm64 and Windows x64 build as before (2026-12-08).
 - [ ] Local SAST lane (CodeQL replacement) is not yet green: rust has 244
       untriaged `panic-in-function-returning-result` (unwrap/expect in Result fns,
       132 in tests). (2026-12-08: actions PASS after the zizmor fixes in sema#11:
       job names, permission comments, concurrency, `$/` self-repository calls,
-      npm from a lockfile; on self-hosted runners every lane had failed first on
+      npm unpacked from its sha512-verified registry tarball; on self-hosted runners every lane had failed first on
       the vendor child's missing libpython, now fixed.)
       javascript-typescript and python PASS. The 8 security-relevant findings
       (4 zeroed POD structs, 1 test shell, tar extract, 2 cargo-dist templates)
@@ -60,6 +64,15 @@ commit c615fadadff2 (deployed 2026-08-10) on cortex-worker-1.
 
 ### Completed
 
+- [x] (2026-12-08, sema#11) Security gate advisories: candle 0.11.1 (zip 9.9,
+      paste→pastey for gemm 0.19 ×7, pulp 0.22.3, tokenizers 0.23.2 re-vendored,
+      0.17/0.18/0.20 vendors dropped; Metal kernels compiled on macOS only),
+      rusqlite 0.43 (libsqlite3-sys 0.40; authorizer errors surface as DbError),
+      rustls 0.23.48, rustls-webpki 0.103.17, url 2.5.9, serde_json 1.0.157,
+      rustix 1.1.6 in all three Cargo locks; astro 7.4.14, undici 8.14.1, zod
+      4.6.7, hono 4.13.24 and five intelligence npm fixes; pillow 13.0.0,
+      setuptools 84.1.0, langgraph 1.2.14 (parity re-verified), certifi/filelock/
+      opentelemetry-api refreshes. License ledgers updated by exact upsert.
 - [x] Template heads: Rust parser now requires `(params) -> Prompt[T]` like the
       EBNF/tree-sitter grammars (LANGUAGE §5.14); trial-safety templates typed;
       regression test `templates_declare_parameters_and_prompt_result_type`.

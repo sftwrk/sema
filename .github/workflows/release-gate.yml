@@ -259,11 +259,14 @@ jobs:
         node-version: 24.21.0
     - name: Provision private npm 11.13.0
       shell: bash
-      # npm ci from the committed lockfile: the exact npm and its integrity hash, never an ad-hoc install.
+      # The exact registry tarball, checked against its published sha512 before it is unpacked. It carries
+      # npm's bundled dependencies, so unpacking is the whole installation: no package resolution at all.
       run: |
-        mkdir -p "$GITHUB_WORKSPACE/qualification/npm-tool"
-        cp .github/npm-tool/package.json .github/npm-tool/package-lock.json "$GITHUB_WORKSPACE/qualification/npm-tool/"
-        npm ci --prefix "$GITHUB_WORKSPACE/qualification/npm-tool" --no-audit --no-fund
+        tool="$GITHUB_WORKSPACE/qualification/npm-tool"
+        mkdir -p "$tool/node_modules/npm"
+        curl --fail --silent --show-error --proto '=https' --tlsv1.2 -o "$tool/npm-11.13.0.tgz" https://registry.npmjs.org/npm/-/npm-11.13.0.tgz
+        echo "7119a16a0843580d65160977520e3f5710c974f04afd4fad36d9eb97d917ba716a856c35c78c4be6dc64367eeaccfb957ef5ce997ca31e9330b2e936ba2b1b92  $tool/npm-11.13.0.tgz" | sha512sum --check --strict -
+        tar -xzf "$tool/npm-11.13.0.tgz" -C "$tool/node_modules/npm" --strip-components=1 --no-same-owner
     - name: Fetch actual verify producer artifacts
       shell: bash
       run: >-

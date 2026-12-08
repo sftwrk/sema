@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "@astrojs/starlight": "^0.42.6",
-    "astro": "^7.3.8",
+    "astro": "^7.4.14",
     "minisearch": "7.2.0",
     "parse5": "8.0.0",
     "shiki": "^4.5.0"

@@ -159,7 +159,7 @@ fn query_rows(
     binds: &[rusqlite::types::Value],
 ) -> Result<Value, String> {
     let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
-    let cols: Vec<String> = stmt.column_names().iter().map(|s| s.to_string()).collect();
+    let cols: Vec<String> = stmt.column_names().map(|s| s.to_string()).collect();
     let rows = stmt
         .query_map(rusqlite::params_from_iter(binds.iter()), |row| {
             let mut m = BTreeMap::new();
@@ -1972,7 +1972,8 @@ impl Interp {
             Ok(binds) => binds,
             Err(error) => return self.err_at(ctx, span, "DbError", &error),
         };
-        let conn = self.db_conn.as_ref().unwrap();
+        // rusqlite 0.43: installing or clearing the authorizer needs the connection mutably.
+        let conn = self.db_conn.as_mut().unwrap();
         let (reads, writes) = match &scopes {
             Some(scopes) => (
                 scopes.reads.iter().cloned().collect::<BTreeSet<_>>(),
@@ -1989,9 +1990,17 @@ impl Interp {
                 (reads, writes)
             }
         };
-        conn.authorizer(Some(move |context: rusqlite::hooks::AuthContext<'_>| {
+        // A scoped statement must never run without its authorizer.
+        if let Err(e) = conn.authorizer(Some(move |context: rusqlite::hooks::AuthContext<'_>| {
             authorize_sqlite_resource(context, &reads, &writes)
-        }));
+        })) {
+            return self.err_at(
+                ctx,
+                span,
+                "DbError",
+                &format!("install sqlite authorizer: {e}"),
+            );
+        }
         let out: Result<Value, String> = match op {
             "query" | "read" | "select" => query_rows(conn, &sql, &binds),
             "count" => conn
@@ -2007,10 +2016,18 @@ impl Interp {
                 .map(|n| Value::Int(n as i64))
                 .map_err(|e| e.to_string()),
         };
+        // A scope left installed would govern the next statement, so a failed clear is an error.
         if scopes.is_some() {
-            conn.authorizer(
+            if let Err(e) = conn.authorizer(
                 None::<fn(rusqlite::hooks::AuthContext<'_>) -> rusqlite::hooks::Authorization>,
-            );
+            ) {
+                return self.err_at(
+                    ctx,
+                    span,
+                    "DbError",
+                    &format!("clear sqlite authorizer: {e}"),
+                );
+            }
         }
         out.or_else(|e| self.err_at(ctx, span, "DbError", &e))
     }
