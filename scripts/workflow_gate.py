@@ -496,7 +496,8 @@ class Gate:
         subjects = self.out / 'subjects.json'
         save(subjects, {'schema':'sema.workflow-subjects/v1', 'source':self.before, **{name:{'path':Path(path).resolve().relative_to(self.source).as_posix(), 'sha256':digest(path)} for name, path in (('binary',cli), ('runtime_probe',probe), ('docs_receipt',receipt))}})
         self.retain(subjects)
-        self.run('workspace', [cargo, 'test', '--locked', '--workspace', '--all-targets'])
+        # Every failing test target in one run, not only the first (the run still fails).
+        self.run('workspace', [cargo, 'test', '--locked', '--workspace', '--all-targets', '--no-fail-fast'])
         # This implementation phase can unblock real downstream producers, but
         # it can never constitute final software qualification.
         self.env['SEMA_EXAMPLES_EVIDENCE'] = str(self.source / 'target/examples-gate-evidence.json')
