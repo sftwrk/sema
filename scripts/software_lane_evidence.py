@@ -245,6 +245,13 @@ def source_identity(root, tools):
                 tree = git_output("rev-parse", "HEAD^{tree}", directory=path).decode().strip()
                 gitlinks.append({"path": label, "index": object_id, "commit": head, "tree": tree})
                 collect(path, label + "/", depth + 1)
+            elif mode == "120000":
+                # A committed link (the harness materializes skills as links into its gitlink) is a git blob holding
+                # its target path: bind those bytes, never the target, and admit only targets inside the source root.
+                need(path.is_symlink(), f"tracked link is not a link: {label}")
+                need(path.resolve().is_relative_to(root.resolve()), f"tracked link escapes the source root: {label}")
+                target = os.readlink(path).encode("utf-8")
+                records.append({"path": label, "mode": mode, "sha256": hashlib.sha256(target).hexdigest(), "bytes": len(target)})
             else:
                 need(path.exists(), f"tracked source missing: {label}")
                 item = identity(path, public_source=True)

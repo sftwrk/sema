@@ -286,9 +286,19 @@ try {
   Assert-InstallFailure 2 { Invoke-SemaInstall -InstallPrefix "" }
   $engineName = "powershell.exe"
   if ([System.IO.File]::Exists((Join-Path $PSHOME "pwsh.exe"))) { $engineName = "pwsh.exe" }
-  $cliOutput = & (Join-Path $PSHOME $engineName) -NoProfile -ExecutionPolicy Bypass `
-    -File $Installer -Features "bad feature" 2>&1 | Out-String
-  Assert-True ($LASTEXITCODE -eq 2) "invalid CLI argument did not return exit code 2"
+  # Windows PowerShell 5.1 turns a native command's redirected stderr into error records, which "Stop"
+  # makes terminating; the diagnostic under test is that stderr, so it is captured under "Continue" and
+  # each record kept as its message text (as pwsh 7 already delivers it).
+  $previousErrorAction = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try {
+    $cliOutput = & (Join-Path $PSHOME $engineName) -NoProfile -ExecutionPolicy Bypass `
+      -File $Installer -Features "bad feature" 2>&1 | ForEach-Object { "$_" } | Out-String
+    $cliExitCode = $LASTEXITCODE
+  } finally {
+    $ErrorActionPreference = $previousErrorAction
+  }
+  Assert-True ($cliExitCode -eq 2) "invalid CLI argument did not return exit code 2"
   Assert-True ($cliOutput.Contains("sema install failed: invalid Cargo feature list")) (
     "invalid CLI argument did not produce the bounded installer diagnostic"
   )

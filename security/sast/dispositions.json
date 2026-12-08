@@ -47,13 +47,13 @@
       "expires": "2027-03-08"
     },
     {
-      "fingerprint": "5429fd7035e7b67cd634f079efee28ea2ccec4f57215b2d8fecc0afa6432753d",
+      "fingerprint": "7d7a7e9073d6a7cfc86f5dd18edc20d90bf3c9200bfe5dc975a9fe6b2bf99521",
       "language": "python",
       "status": "false-positive",
-      "reviewer": "agent:ReleaseRepair-2026-10-13",
+      "reviewer": "agent:sema11-gates-2026-12-08",
       "rationale": "extract_sdist validates every member with validate_sdist_contents (exact allowed paths, regular files, size/count caps) before extraction and extracts with PEP 706 filter='data', which rejects absolute paths, traversal, links and special files.",
-      "reviewed": "2026-10-13",
-      "expires": "2027-01-10"
+      "reviewed": "2026-12-08",
+      "expires": "2027-03-08"
     },
     {
       "fingerprint": "108dc4634e02073111c34f02b5172b2039e0cc1d8e7c8865a1acf64d8177edaa",

@@ -249,6 +249,26 @@ class SourceInventory(unittest.TestCase):
         with self.assertRaises(sast.Incomplete):
             sast.inventory(self.root)
 
+    def test_committed_link_into_the_source_root_is_recorded_not_traversed(self):
+        # The harness materializes skills as committed links into its gitlink (.claude/skills/x -> ../../.harness/...).
+        (self.root / ".harness/skill").mkdir()
+        (self.root / ".harness/skill/hidden.py").write_text("eval(input())\n")
+        (self.root / ".claude/skills").mkdir(parents=True)
+        link = self.root / ".claude/skills/skill"
+        link.symlink_to("../../.harness/skill", target_is_directory=True)
+        self.git("add", ".claude/skills/skill")
+        result = sast.inventory(self.root)
+        self.assertNotIn(".claude/skills/skill/hidden.py", {row["path"] for row in result["sources"]})
+        recorded = next(row for row in result["excluded"] if row["path"] == ".claude/skills/skill")
+        self.assertIn("committed link to ../../.harness/skill", recorded["reason"])
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        link.unlink()
+        link.symlink_to(outside.name, target_is_directory=True)
+        self.git("add", ".claude/skills/skill")
+        with self.assertRaises(sast.Incomplete):
+            sast.inventory(self.root)
+
     def test_artifact_traversal_and_symlink_rejected(self):
         (self.root / "link.py").symlink_to(self.root / "scripts/tool.py")
         for name in ("../outside.py", "/etc/passwd", "link.py"):

@@ -278,7 +278,7 @@ def inventory(root):
     config = configparser.ConfigParser()
     config.read(root / ".gitmodules")
     require({config[s]["path"] for s in config.sections()} == SUBMODULES and len(config.sections()) == len(SUBMODULES), "submodule declaration drift")
-    tracked, gitlinks = set(), {}
+    tracked, gitlinks, links = set(), {}, set()
     for record in git(root, "ls-files", "--stage", "-z").decode().split("\0"):
         if not record:
             continue
@@ -289,6 +289,8 @@ def inventory(root):
             gitlinks[name] = revision
         else:
             tracked.add(name)
+            if mode == "120000":
+                links.add(name)
     require(set(gitlinks) == SUBMODULES, "submodule index boundary drift")
     sources, exclusions = [], []
     for directory, dirs, files in os.walk(root, followlinks=False, onerror=inventory_error):
@@ -297,7 +299,13 @@ def inventory(root):
             path = parent / name
             rel = path.relative_to(root).as_posix()
             if path.is_symlink():
-                raise Incomplete(f"symlink directory not admitted: {rel}")
+                # The harness materializes its skills as committed links into its own gitlink (.agents/skills,
+                # .claude/skills). Only such a committed link that resolves inside the source root is admitted,
+                # and it is never traversed: its target is inventoried, or excluded, at its own path.
+                require(rel in links and path.resolve().is_relative_to(root.resolve()), f"symlink directory not admitted: {rel}")
+                dirs.remove(name)
+                exclusions.append({"path": rel, "reason": f"committed link to {os.readlink(path)}; not traversed, its target is covered at its own path"})
+                continue
             reason = None
             if rel in SUBMODULES:
                 reason = "separate unconflicted gitlink at " + gitlinks[rel]
