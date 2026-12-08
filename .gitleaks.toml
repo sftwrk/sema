@@ -1,0 +1,20 @@
+title = "SEMA exact, provenance-backed secret-scan exceptions"
+
+[extend]
+useDefault = true
+
+# Keep every default detector. Each exception below is rule AND path AND an exact
+# value shape; no report baseline, no file or directory ignore.
+[[rules]]
+id = "generic-api-key"
+
+  # security/rust-vendor.json maps each vendored crate file to its SHA-256
+  # (validate_rust_vendor.py recomputes every digest from the vendored tree), so
+  # a file named like "src/tokenizer/pre_tokenizer.rs" next to a 64-hex digest
+  # reads as a keyed token. Only bare lowercase SHA-256 values in that file are exempt.
+  [[rules.allowlists]]
+  description = "SHA-256 file digests in the vendored-crate provenance ledger"
+  condition = "AND"
+  regexTarget = "secret"
+  paths = ['''^security/rust-vendor\.json$''']
+  regexes = ['''^[0-9a-f]{64}$''']

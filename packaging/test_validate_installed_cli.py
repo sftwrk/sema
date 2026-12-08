@@ -14,8 +14,14 @@ import validate_installed_cli as validator
 class PackagedCliValidatorTests(unittest.TestCase):
     def test_run_captures_bounded_utf8_streams(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
+            # Raw byte writes: Python's text-mode print emits "\r\n" on Windows, while run()
+            # must return exactly the bytes the child wrote (the sema CLI writes "\n").
             output = validator.run(
-                [sys.executable, "-c", "import sys; print('out'); print('err', file=sys.stderr)"],
+                [
+                    sys.executable,
+                    "-c",
+                    "import sys; sys.stdout.buffer.write(b'out\\n'); sys.stderr.buffer.write(b'err\\n')",
+                ],
                 Path(temporary),
                 os.environ.copy(),
                 "fixture",
