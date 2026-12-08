@@ -430,8 +430,14 @@ impl<'r> Lowerer<'r> {
                     MathUnary::Neg => self.push(Node::Neg(a)),
                     MathUnary::Sqrt => self.push(Node::Sqrt(a)),
                     MathUnary::Cbrt => {
-                        let (name, f) = sema_math::scientific_unary("cbrt")
-                            .expect("cbrt is in the scientific table");
+                        let (name, f) = sema_math::scientific_unary("cbrt").ok_or_else(|| {
+                            unsupported(
+                                owner,
+                                e.span,
+                                "cube root",
+                                "cbrt is missing from the scientific function table",
+                            )
+                        })?;
                         self.push(Node::Call1(Fn1 { name, f }, a))
                     }
                     MathUnary::Not => unreachable!("rejected above"),

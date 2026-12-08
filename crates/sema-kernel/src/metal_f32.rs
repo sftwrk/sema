@@ -5,7 +5,6 @@
 //! work and retained buffers are bounded. Callers certify scientific error against
 //! a separate reference; GPU throughput is not a physical-accuracy certificate.
 
-use std::fmt::Write;
 use std::rc::Rc;
 
 use sema_core::math_ast::EquationDef;
@@ -168,15 +167,13 @@ pub fn source(program: &Program) -> Result<String, KernelError> {
                 format!("{name}(v{a}, v{b})")
             }
         };
-        writeln!(source, "  float v{index} = {expression};").expect("writing a String");
+        source.push_str(&format!("  float v{index} = {expression};\n"));
     }
     for (column, node) in program.outputs.iter().enumerate() {
-        writeln!(
-            source,
-            "  output[row * {}u + {column}u] = v{node};",
+        source.push_str(&format!(
+            "  output[row * {}u + {column}u] = v{node};\n",
             program.outputs.len()
-        )
-        .expect("writing a String");
+        ));
     }
     source.push_str("}\n");
     Ok(source)
@@ -201,12 +198,12 @@ pub fn execute(program: &Program, input: &[f32], rows: usize) -> Result<BatchRes
     }
     #[cfg(target_os = "macos")]
     {
-        platform::execute(
-            program,
-            input,
-            rows,
-            output_len.expect("checked output size"),
-        )
+        let Some(output_len) = output_len else {
+            return Err(KernelError::Shape {
+                msg: "invalid/nonfinite Metal f32 batch or bounded storage exceeded".into(),
+            });
+        };
+        platform::execute(program, input, rows, output_len)
     }
     #[cfg(not(target_os = "macos"))]
     {
