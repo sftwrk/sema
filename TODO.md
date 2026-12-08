@@ -33,7 +33,13 @@ commit c615fadadff2 (deployed 2026-08-10) on cortex-worker-1.
       `fullfp16` target feature: on aarch64 Linux (not a release target) the
       workspace builds only with `RUSTFLAGS="-C target-feature=+fp16"`.
       x86_64 Linux, macOS arm64 and Windows x64 build as before (2026-12-08).
-- [ ] Local SAST lane (CodeQL replacement) is not yet green: rust has 244
+- [x] (2026-12-08, sema#11: all four lanes PASS locally. The 244 rust
+      `panic-in-function-returning-result` findings are fixed in code, not
+      dispositioned: test setup panics moved into non-Result helpers such as
+      tests/common `write_project`, production invariants made structural or
+      propagated as each function's own error. The 5 reviewed rust findings were
+      re-keyed after their files changed; their code is unchanged.)
+      Local SAST lane (CodeQL replacement) was not yet green: rust had 244
       untriaged `panic-in-function-returning-result` (unwrap/expect in Result fns,
       132 in tests). (2026-12-08: actions PASS after the zizmor fixes in sema#11:
       job names, permission comments, concurrency, `$/` self-repository calls,
