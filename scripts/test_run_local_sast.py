@@ -96,6 +96,14 @@ class ReportAdapters(unittest.TestCase):
         with self.assertRaises(sast.Incomplete):
             sast.adapt_zizmor(report, {row["path"]: row}, Path("/work/snapshot"), "1.30.1")
 
+    def test_zizmor_clean_file_sarif_has_no_rules(self):
+        row = {"path": ".github/workflows/build.yml", "scan_path": ".github/workflows/build.yml", "sha256": "b" * 64, "language": "actions"}
+        report = {"version": "2.1.0", "runs": [{"tool": {"driver": {"name": "zizmor", "version": "1.30.1"}}, "invocations": [{"executionSuccessful": True}], "results": []}]}
+        self.assertEqual(sast.adapt_zizmor(report, {row["path"]: row}, Path("/work/snapshot"), "1.30.1"), [])
+        report["runs"][0]["results"] = [{"ruleId": "zizmor/template-injection", "level": "error", "message": {"text": "Untrusted input"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": row["path"]}, "region": {"startLine": 11}}}]}]
+        with self.assertRaises(sast.Incomplete):
+            sast.adapt_zizmor(report, {row["path"]: row}, Path("/work/snapshot"), "1.30.1")
+
 
 class WheelPayload(unittest.TestCase):
     PREFIX = "semgrep-1.180.0.data/purelib/semgrep/bin/"
@@ -246,6 +254,34 @@ class SourceInventory(unittest.TestCase):
         for name in ("../outside.py", "/etc/passwd", "link.py"):
             with self.subTest(name=name), self.assertRaises(sast.Incomplete):
                 sast.relative_file(self.root, name)
+
+
+class InterpreterLibrary(unittest.TestCase):
+    """The scrubbed child environment drops LD_LIBRARY_PATH; a shared libpython must still load in the vendor child."""
+
+    def library_dir(self, system, shared):
+        config = {"Py_ENABLE_SHARED": shared, "LIBDIR": "/runner/_work/_tool/Python/3.12.12/x64/lib"}
+        with mock.patch.object(sast.platform, "system", return_value=system), mock.patch.object(sast.sysconfig, "get_config_var", config.get):
+            return sast.interpreter_library_dir()
+
+    def test_a_shared_linux_build_hands_its_libdir_to_the_child(self):
+        self.assertEqual(self.library_dir("Linux", 1), Path("/runner/_work/_tool/Python/3.12.12/x64/lib"))
+
+    def test_static_or_non_linux_builds_need_no_override(self):
+        self.assertIsNone(self.library_dir("Linux", 0))
+        self.assertIsNone(self.library_dir("Darwin", 1))
+
+    def test_the_vendor_check_runs_with_the_interpreter_library(self):
+        with mock.patch.object(sast, "interpreter_library_dir", return_value=Path("/lib/python")), mock.patch.object(sast, "run", return_value={"exit_code": 0}) as run:
+            sast.vendor_check(Path("/src"), Path("/work"))
+        self.assertEqual(run.call_args.kwargs["library_dir"], Path("/lib/python"))
+        self.assertEqual(run.call_args.args[0], [sys.executable, "/src/scripts/validate_rust_vendor.py"])
+
+    def test_the_child_loads_with_that_environment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            command = sast.run([sys.executable, "-I", "-c", "import sys; print(sys.version_info[:2])"], work, work, "probe", 60, library_dir=sast.interpreter_library_dir())
+            self.assertEqual(command["exit_code"], 0, (work / "logs/probe.log").read_text())
 
 
 @unittest.skipUnless(os.name == "posix", "local SAST engines are supported on Darwin/Linux")

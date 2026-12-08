@@ -14,6 +14,7 @@ import platform
 import signal
 import subprocess
 import sys
+import sysconfig
 import tarfile
 import urllib.request
 import zipfile
@@ -387,7 +388,10 @@ def adapt_zizmor(report, expected, snapshot, version):
     require(driver.get("name") == "zizmor" and driver.get("version") == version, "zizmor identity mismatch")
     require(run_data.get("invocations") == [{"executionSuccessful": True}], "zizmor did not finish")
     require(isinstance(run_data.get("results"), list), "zizmor missing results")
-    ids = {r["id"] for r in driver["rules"]}
+    # A file with no results gets a SARIF driver without `rules` (zizmor 1.30.1); results always need their rule.
+    rules = driver.get("rules")
+    require(isinstance(rules, list) or (rules is None and not run_data["results"]), "zizmor results without rules")
+    ids = {r["id"] for r in rules or []}
     findings = []
     for result in run_data["results"]:
         require(not result.get("suppressions") and result["ruleId"] in ids and result["ruleId"].startswith("zizmor/"), "invalid/suppressed zizmor finding")
@@ -465,6 +469,22 @@ def scanner_library_dir(lang, tools):
     return tools / "bin" / "libs" if ENGINES[lang] == "semgrep" and platform.system() == "Linux" else None
 
 
+def interpreter_library_dir():
+    """The shared libpython directory a child of this interpreter needs, or None.
+
+    run() scrubs the environment, LD_LIBRARY_PATH included. A shared build that finds libpython only through that
+    variable (setup-python's tool cache on a self-hosted runner, installed under _work/_tool) then fails in the child
+    with "libpython3.12.so.1.0: cannot open shared object file", so the child gets this interpreter's own LIBDIR back.
+    """
+    if platform.system() != "Linux" or not sysconfig.get_config_var("Py_ENABLE_SHARED"):
+        return None
+    return Path(sysconfig.get_config_var("LIBDIR"))
+
+
+def vendor_check(root, work):
+    return run([sys.executable, str(root / "scripts/validate_rust_vendor.py")], root, work, "vendor", 120, library_dir=interpreter_library_dir())
+
+
 def scan(root, tools, work, language):
     require(language in (*LANGUAGES, "all"), "unknown language")
     require(not work.is_relative_to(root) and not tools.is_relative_to(root), "scanner work/tools must be outside source tree")
@@ -477,7 +497,7 @@ def scan(root, tools, work, language):
     save(work / "evidence.json", receipt)
     try:
         receipt["source"] = {"commit": git(root, "rev-parse", "HEAD").decode().strip(), "tree": git(root, "rev-parse", "HEAD^{tree}").decode().strip(), "qualification": "working-tree hashes, not a clean-commit attestation"}
-        vendor = run([sys.executable, str(root / "scripts/validate_rust_vendor.py")], root, work, "vendor", 120)
+        vendor = vendor_check(root, work)
         receipt["commands"].append(vendor)
         require(vendor["exit_code"] == 0, "vendor boundary validation failed")
         inv = inventory(root)
