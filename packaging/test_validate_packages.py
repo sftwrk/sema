@@ -36,8 +36,8 @@ class SdistVendorTests(unittest.TestCase):
         self.assertEqual(
             trees, {Path(path).name for path in validator.vendored_packages().values()}
         )
-        self.assertIn("vendor/gemm-0.18.2/Cargo.toml", files)
-        self.assertIn("vendor/gemm-0.18.2/.cargo_vcs_info.json", files)
+        self.assertIn("vendor/gemm-0.19.0/Cargo.toml", files)
+        self.assertIn("vendor/gemm-0.19.0/.cargo_vcs_info.json", files)
         self.assertFalse(any("/.github/" in name or name.endswith("/.gitignore") for name in files))
 
     def test_archive_vendor_members_must_match_pinned_digests_exactly(self) -> None:
@@ -65,27 +65,27 @@ class SdistVendorTests(unittest.TestCase):
 
 class SdistGraphTests(unittest.TestCase):
     source = Path(tempfile.gettempdir()) / "sdist-graph-test"
-    valid = [("gemm", "0.18.2", None), ("pastey", "0.2.3", REGISTRY), ("metal", "0.29.0", None)]
+    valid = [("gemm", "0.19.0", None), ("pastey", "0.2.3", REGISTRY), ("metal", "0.29.0", None)]
 
     def test_patched_graph_reports_vendored_paths_and_absent_paste(self) -> None:
         report = validator.check_sdist_graph(
             validator.synthetic_graph(self.source, self.valid), self.source, "fixture"
         )
-        self.assertIn("gemm 0.18.2 -> path vendor/gemm-0.18.2", report)
+        self.assertIn("gemm 0.19.0 -> path vendor/gemm-0.19.0", report)
         self.assertIn(f"pastey 0.2.3 -> {REGISTRY}", report)
         self.assertEqual(report[-1], "paste absent")
 
     def test_unpatched_graphs_are_rejected(self) -> None:
         outside = validator.synthetic_graph(self.source, self.valid)
         outside["packages"][0]["manifest_path"] = str(
-            validator.ROOT / "vendor/gemm-0.18.2/Cargo.toml"
+            validator.ROOT / "vendor/gemm-0.19.0/Cargo.toml"
         )
         cases = {
             "paste": validator.synthetic_graph(
                 self.source, [*self.valid, ("paste", "1.0.15", REGISTRY)]
             ),
             "registry gemm": validator.synthetic_graph(
-                self.source, [("gemm", "0.18.2", REGISTRY), *self.valid[1:]]
+                self.source, [("gemm", "0.19.0", REGISTRY), *self.valid[1:]]
             ),
             "unvendored version": validator.synthetic_graph(
                 self.source, [*self.valid, ("tokenizers", "0.21.0", REGISTRY)]

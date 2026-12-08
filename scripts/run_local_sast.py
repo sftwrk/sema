@@ -474,11 +474,18 @@ def interpreter_library_dir():
 
     run() scrubs the environment, LD_LIBRARY_PATH included. A shared build that finds libpython only through that
     variable (setup-python's tool cache on a self-hosted runner, installed under _work/_tool) then fails in the child
-    with "libpython3.12.so.1.0: cannot open shared object file", so the child gets this interpreter's own LIBDIR back.
+    with "libpython3.12.so.1.0: cannot open shared object file", so the child gets this interpreter's library back.
+    sysconfig's LIBDIR is the build host's configure prefix (/opt/hostedtoolcache/... for setup-python's builds), not
+    where a relocated tool cache put the library, so the running installation's own lib directory is tried first.
     """
     if platform.system() != "Linux" or not sysconfig.get_config_var("Py_ENABLE_SHARED"):
         return None
-    return Path(sysconfig.get_config_var("LIBDIR"))
+    library = sysconfig.get_config_var("INSTSONAME") or sysconfig.get_config_var("LDLIBRARY")
+    for directory in (Path(sys.base_prefix) / "lib", Path(sysconfig.get_config_var("LIBDIR"))):
+        if (directory / library).is_file():
+            return directory
+    # Neither: the loader finds it some other way (RUNPATH, ld.so.conf), or the child fails and its log says so.
+    return None
 
 
 def vendor_check(root, work):

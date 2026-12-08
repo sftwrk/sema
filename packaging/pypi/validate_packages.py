@@ -830,13 +830,13 @@ def synthetic_graph(source: Path, packages: list[tuple[str, str, str | None]]) -
 def sdist_graph_negative_test() -> None:
     source = Path(tempfile.gettempdir()) / "sema-sdist-graph-self-test"
     registry = "registry+https://github.com/rust-lang/crates.io-index"
-    valid = [("gemm", "0.18.2", None), ("pastey", "0.2.3", registry), ("metal", "0.29.0", None)]
+    valid = [("gemm", "0.19.0", None), ("pastey", "0.2.3", registry), ("metal", "0.29.0", None)]
     check_sdist_graph(synthetic_graph(source, valid), source, "self-test")
     outside = synthetic_graph(source, valid)
-    outside["packages"][0]["manifest_path"] = str(ROOT / "vendor/gemm-0.18.2/Cargo.toml")
+    outside["packages"][0]["manifest_path"] = str(ROOT / "vendor/gemm-0.19.0/Cargo.toml")
     negatives = {
         "paste": synthetic_graph(source, [*valid, ("paste", "1.0.15", registry)]),
-        "registry gemm": synthetic_graph(source, [("gemm", "0.18.2", registry), *valid[1:]]),
+        "registry gemm": synthetic_graph(source, [("gemm", "0.19.0", registry), *valid[1:]]),
         "unvendored metal": synthetic_graph(source, [*valid, ("metal", "0.28.0", registry)]),
         "vendor outside sdist": outside,
         "gemm without pastey": synthetic_graph(source, [valid[0]]),

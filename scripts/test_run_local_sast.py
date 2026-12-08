@@ -259,17 +259,36 @@ class SourceInventory(unittest.TestCase):
 class InterpreterLibrary(unittest.TestCase):
     """The scrubbed child environment drops LD_LIBRARY_PATH; a shared libpython must still load in the vendor child."""
 
-    def library_dir(self, system, shared):
-        config = {"Py_ENABLE_SHARED": shared, "LIBDIR": "/runner/_work/_tool/Python/3.12.12/x64/lib"}
-        with mock.patch.object(sast.platform, "system", return_value=system), mock.patch.object(sast.sysconfig, "get_config_var", config.get):
-            return sast.interpreter_library_dir()
+    def library_dir(self, system, shared, present=(), libdir="/opt/hostedtoolcache/Python/3.12.12/x64/lib"):
+        """`present`: directories (under a temporary root) that hold libpython; the base prefix is <root>/tool."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in present:
+                (root / name).mkdir(parents=True)
+                (root / name / "libpython3.12.so.1.0").write_bytes(b"")
+            config = {"Py_ENABLE_SHARED": shared, "INSTSONAME": "libpython3.12.so.1.0",
+                      "LIBDIR": str(root / libdir.lstrip("/"))}
+            with mock.patch.object(sast.platform, "system", return_value=system), \
+                    mock.patch.object(sast.sysconfig, "get_config_var", config.get), \
+                    mock.patch.object(sast.sys, "base_prefix", str(root / "tool")):
+                found = sast.interpreter_library_dir()
+            return None if found is None else found.relative_to(root)
 
-    def test_a_shared_linux_build_hands_its_libdir_to_the_child(self):
-        self.assertEqual(self.library_dir("Linux", 1), Path("/runner/_work/_tool/Python/3.12.12/x64/lib"))
+    def test_a_relocated_tool_cache_hands_its_own_lib_to_the_child(self):
+        # setup-python's builds are configured for /opt/hostedtoolcache; a self-hosted runner unpacks them under
+        # _work/_tool, where the build-time LIBDIR does not exist.
+        self.assertEqual(self.library_dir("Linux", 1, present=["tool/lib"]), Path("tool/lib"))
+
+    def test_a_library_only_at_the_build_libdir_is_found_there(self):
+        self.assertEqual(self.library_dir("Linux", 1, present=["opt/hostedtoolcache/Python/3.12.12/x64/lib"]),
+                         Path("opt/hostedtoolcache/Python/3.12.12/x64/lib"))
+
+    def test_no_known_location_sets_no_override(self):
+        self.assertIsNone(self.library_dir("Linux", 1))
 
     def test_static_or_non_linux_builds_need_no_override(self):
-        self.assertIsNone(self.library_dir("Linux", 0))
-        self.assertIsNone(self.library_dir("Darwin", 1))
+        self.assertIsNone(self.library_dir("Linux", 0, present=["tool/lib"]))
+        self.assertIsNone(self.library_dir("Darwin", 1, present=["tool/lib"]))
 
     def test_the_vendor_check_runs_with_the_interpreter_library(self):
         with mock.patch.object(sast, "interpreter_library_dir", return_value=Path("/lib/python")), mock.patch.object(sast, "run", return_value={"exit_code": 0}) as run:

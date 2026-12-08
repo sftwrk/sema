@@ -48,8 +48,8 @@ This record is technical provenance, not legal advice or legal clearance.
 
 `security/rust-vendor.json` records the exact registry archive URL/SHA-256,
 complete original and modified file hashes, original manifest, upstream license
-expression and unchanged license files for seventeen narrowly scoped crates:
-the GEMM 0.17.1/0.18.2 families, Metal 0.27.0/0.29.0 and tokenizers 0.20.4.
+expression and unchanged license files for eleven narrowly scoped crates:
+the GEMM 0.19.0 family, pulp 0.22.3, Metal 0.27.0/0.29.0 and tokenizers 0.23.2.
 Only each normalized `Cargo.toml` changes: the crate-facing dependency name
 `paste` aliases maintained `pastey =0.2.3`. Source code, public APIs and complete
 upstream notices remain unchanged. `Cargo.toml.orig` and upstream Cargo.lock
