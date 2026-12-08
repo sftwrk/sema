@@ -36,7 +36,7 @@ LANES = {
     "runtime-tracing-v3-performance": None,
     "scientific-modular-performance": None,
 }
-PIN = "6ec748e25c00d89a2a66ff4d6228a0cb333c32c1"
+PIN = "6ee2b2c9745e44a5fd3fdeb5209fea87561ba457"
 SCENARIOS = ["happy_path", "redrive_after_invalidation", "snapshot_restart_rehydrate", "best_effort_budget_exhausted", "best_effort_no_target"]
 QUARKS_TESTS = ["default_profile_matches_the_executed_pinned_upstream_engine", "snapshot_restart_rehydrates_without_duplicating_committed_phases", "strict_profile_fails_closed_where_upstream_settles_best_effort", "durable_checkpoint_fork_replays_the_whole_suite_without_reexecution"]
 LEAN_SOURCE = "\n".join([

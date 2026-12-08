@@ -31,17 +31,27 @@ commit c615fadadff2 (deployed 2026-08-10) on cortex-worker-1.
       `state/batches/` with different schemas; give supervised records a path.
 - [ ] Local SAST lane (CodeQL replacement) is not yet green: rust has 244
       untriaged `panic-in-function-returning-result` (unwrap/expect in Result fns,
-      132 in tests) and actions has 18 zizmor hardening notes (job names,
-      permission comments, concurrency, self-repository syntax, ad-hoc npm).
+      132 in tests). (2026-12-08: actions PASS after the zizmor fixes in sema#11:
+      job names, permission comments, concurrency, `$/` self-repository calls,
+      npm from a lockfile; on self-hosted runners every lane had failed first on
+      the vendor child's missing libpython, now fixed.)
       javascript-typescript and python PASS. The 8 security-relevant findings
       (4 zeroed POD structs, 1 test shell, tar extract, 2 cargo-dist templates)
       are reviewed false positives in security/sast/dispositions.json.
-- [ ] Quarks parity pin 6ec748e (QUARKS_SHA) exists only as an orphaned local
+- [x] (2026-12-08, owner go "sema: löse ja": re-pinned to the served
+      6ee2b2c9745e (2026-07-10, last commit of the orphan's day); the oracle's
+      five scenario lines are byte-identical at every served commit from
+      2026-07-10 08:40 to 2026-07-11 08:00, so the pinned engine semantics did
+      not move; the parity suite re-verifies it in CI.) Quarks parity pin 6ec748e (QUARKS_SHA) exists only as an orphaned local
       commit in ~/workspace/omegaXiv-v3; github.com/flnzba/omegaXiv-v3 does not
       serve it, so the canonical `workflow_gate.py verify` cannot bootstrap the
       Quarks oracle in a fresh checkout. Owner decision: publish a ref for that
       commit upstream or re-pin to a served commit and re-verify parity.
-- [ ] Dentate oracle in CI: `workflow_gate.py oracles()` now clones the pinned
+- [x] (2026-12-08: read-only deploy keys on sftwrk/dentate and sftwrk/omegaXiv-v3,
+      secrets SEMA_ORACLE_KEY_DENTATE/_QUARKS, read only by
+      scripts/ci-oracle-sources.sh right before the verify phase, which fetches
+      exactly the gate's pinned commits; validate_workflow_structure.py enforces
+      it.) Dentate oracle in CI: `workflow_gate.py oracles()` now clones the pinned
       Dentate (2084188) and binds DENTATE_M6_ROOT, verified from a fresh clone
       on a developer-authenticated host. github.com/sftwrk/dentate is private
       and the release workflow supplies no cross-repository read credential

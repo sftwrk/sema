@@ -63,7 +63,7 @@ Generated from `scripts/examples-manifest.json`; a portable PASS is not full-rel
 
 ## External and lifecycle lanes
 
-- **quarks-upstream-oracle**: authorized access to https://github.com/flnzba/omegaXiv-v3.git exact6ec748e25c00d89a2a66ff4d6228a0cb333c32c1; separate managed CPython3.14.7 environment; pydantic2.13.0,pydantic-settings2.14.0,PyYAML6.0.3,Jinja2 3.1.6,structlog25.5.0,pydantic-ai-slim1.14.1 plus hash-locked full transitive env. Missing/unexercised prerequisites remain BLOCKED/INCOMPLETE, not PASS.
+- **quarks-upstream-oracle**: authorized access to https://github.com/sftwrk/omegaXiv-v3.git exact6ee2b2c9745e44a5fd3fdeb5209fea87561ba457; separate managed CPython3.14.7 environment; pydantic2.13.0,pydantic-settings2.14.0,PyYAML6.0.3,Jinja2 3.1.6,structlog25.5.0,pydantic-ai-slim1.14.1 plus hash-locked full transitive env. Missing/unexercised prerequisites remain BLOCKED/INCOMPLETE, not PASS.
 - **lean-development**: real Lean4.10.0 PATH; development profile not immutable confined production acceptance. Missing/unexercised prerequisites remain BLOCKED/INCOMPLETE, not PASS.
 - **lean-production**: root-owned immutable Lean4.10.0 installation and digest-bound production sandbox fixture not configured. Missing/unexercised prerequisites remain BLOCKED/INCOMPLETE, not PASS.
 - **robotics-hardware**: real admitted vendor motion/plc/vision drivers implementations; commissioned controller/interlocks/PLC endpoint. Missing/unexercised prerequisites remain BLOCKED/INCOMPLETE, not PASS.

@@ -31,7 +31,7 @@ Scenarios (the wave-1 acceptance matrix):
                                settles best-effort immediately.
 
 Pinned upstream revision (verified against ``git rev-parse HEAD``):
-    6ec748e25c00d89a2a66ff4d6228a0cb333c32c1
+    6ee2b2c9745e44a5fd3fdeb5209fea87561ba457
 
 Oracle toolchain: the locked uv project `.github/quarks-oracle` — python 3.14,
     pydantic 2.13.0, pydantic-settings 2.15.0, pyyaml 6.0.3, jinja2 3.1.6,
@@ -48,7 +48,7 @@ import subprocess
 import sys
 from typing import Any
 
-PINNED_SHA = "6ec748e25c00d89a2a66ff4d6228a0cb333c32c1"
+PINNED_SHA = "6ee2b2c9745e44a5fd3fdeb5209fea87561ba457"
 DEFAULT_QUARKS_ROOT = "/Users/xpitfire/workspace/omegaXiv-v3/quarks"
 
 SCENARIOS = (

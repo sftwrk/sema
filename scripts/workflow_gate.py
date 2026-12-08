@@ -26,7 +26,7 @@ SOFTWARE_EVIDENCE = 'examples-software-qualification.json'
 TARGETS = {'aarch64-apple-darwin': 'macos-arm64', 'x86_64-unknown-linux-gnu': 'linux-x86_64', 'x86_64-pc-windows-msvc': 'windows-x86_64'}
 ANALYSIS_LANGUAGES = ('rust', 'javascript-typescript', 'python', 'actions')
 PHASES = ('plan', 'security', 'verify', 'tooling', 'windows-installers', 'native-artifacts', 'scientific-merge', 'global-artifacts', 'prehost-assembly', 'security-analysis', 'final-software-qualification', 'full')
-QUARKS_SHA = '6ec748e25c00d89a2a66ff4d6228a0cb333c32c1'
+QUARKS_SHA = '6ee2b2c9745e44a5fd3fdeb5209fea87561ba457'
 DENTATE_SHA = '2084188481321255ba417ddb1852a961f5342760'
 
 class Incomplete(RuntimeError):
@@ -439,7 +439,7 @@ class Gate:
         self.env['DENTATE_M6_ROOT'] = str(dentate)
         upstream = self.work / 'quarks-source'
         if not upstream.exists():
-            self.run('quarks-clone', ['git', 'clone', '--no-checkout', 'https://github.com/flnzba/omegaXiv-v3.git', upstream])
+            self.run('quarks-clone', ['git', 'clone', '--no-checkout', 'https://github.com/sftwrk/omegaXiv-v3.git', upstream])
         self.run('quarks-checkout', ['git', '-C', upstream, 'checkout', '--detach', QUARKS_SHA])
         self.run('quarks-submodules', ['git', '-C', upstream, 'submodule', 'update', '--init', '--recursive'])
         require(git(upstream, 'rev-parse', 'HEAD') == QUARKS_SHA and not git(upstream, 'status', '--porcelain'), 'Quarks immutable checkout is not clean')
