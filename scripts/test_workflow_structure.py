@@ -37,6 +37,11 @@ class WorkflowBoundaryTests(unittest.TestCase):
             self.assertFalse(policy.publishing_intent(event,ref,requested))
         self.assertTrue(policy.publishing_intent('workflow_dispatch','refs/tags/v0.1.0',True))
 
+    def test_reusable_gates_use_the_self_repository_syntax(self):
+        # `$/` pins the call to the running commit with no checkout; `./` is what zizmor's self-repository audit flags.
+        self.rejected(lambda w: w['release.yml']['jobs']['custom-release-gate'].update(uses='./.github/workflows/release-gate.yml'))
+        self.rejected(lambda w: w['release.yml']['jobs']['custom-security-analysis'].update(uses='./.github/workflows/security-analysis.yml'))
+
     def test_cannot_grant_write_to_native_jobs(self):
         self.rejected(lambda w: w['release.yml']['jobs']['build-local-artifacts'].update(permissions={'contents':'write'}))
 
@@ -65,6 +70,20 @@ class WorkflowBoundaryTests(unittest.TestCase):
         self.rejected(lambda w: steps(w).insert(1, {'run': 'true'}))
         self.rejected(lambda w: steps(w)[-1].update(env={'KEY': '${{ secrets.SEMA_SUBMODULE_KEY_MAGNA_EV }}'}))
         self.rejected(lambda w: steps(w).append(copy.deepcopy(steps(w)[1])))
+
+    def test_oracle_sources_are_read_only_by_the_deploy_key_step_before_verify(self):
+        def steps(workflows):
+            return workflows['release-gate.yml']['jobs']['verify']['steps']
+        def index(workflows):
+            return next(i for i, s in enumerate(steps(workflows)) if policy.oracle_step(s))
+        self.assertEqual(policy.phase_steps({'steps': [steps(self.workflows)[index(self.workflows) + 1]]}), ['verify'])
+        self.rejected(lambda w: steps(w).pop(index(w)))
+        self.rejected(lambda w: steps(w)[index(w)]['env'].pop('SEMA_ORACLE_KEY_QUARKS'))
+        self.rejected(lambda w: steps(w)[index(w)]['env'].update(GH_TOKEN='${{ github.token }}'))
+        self.rejected(lambda w: steps(w)[index(w)].update({'working-directory': '${{ github.workspace }}'}))
+        self.rejected(lambda w: steps(w).insert(index(w) + 1, {'run': 'true'}))
+        self.rejected(lambda w: steps(w)[index(w) + 1].setdefault('env', {}).update(KEY='${{ secrets.SEMA_ORACLE_KEY_DENTATE }}'))
+        self.rejected(lambda w: w['release-gate.yml']['jobs']['security']['steps'].append(copy.deepcopy(steps(w)[index(w)])))
 
     def test_cannot_cancel_active_tag_publication_or_regenerate_bundles(self):
         self.rejected(lambda w: w['release.yml']['concurrency'].update({'cancel-in-progress':True}))

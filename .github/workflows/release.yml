@@ -29,7 +29,7 @@ name: Release
         description: Existing same-run artifact containing caller-selected lane-subjects.json for all fourteen actual lane CLIs
 permissions:
   contents: read
-  actions: read
+  actions: read  # workflow_artifacts.py reads this run's artifact list to bind each consumer to its producer
 defaults:
   run:
     working-directory: qualification/source
@@ -42,6 +42,7 @@ env:
   GIT_CONFIG_VALUE_1: 'false'
 jobs:
   plan:
+    name: plan
     runs-on: ${{ startsWith(github.ref, 'refs/tags/') && 'ubuntu-22.04' || vars.CI_RUNNER || 'ubuntu-22.04' }}
     timeout-minutes: 30
     steps:
@@ -118,12 +119,15 @@ jobs:
       tag: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
       publishing: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && startsWith(github.ref, 'refs/tags/') }}
   custom-release-gate:
-    uses: ./.github/workflows/release-gate.yml
+    name: custom-release-gate
+    uses: $/.github/workflows/release-gate.yml
     secrets:
       HARNESS_SUBMODULE_SSH_KEY: ${{ secrets.HARNESS_SUBMODULE_SSH_KEY }}
       SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER: ${{ secrets.SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER }}
       SEMA_SUBMODULE_KEY_MAGNA_EV: ${{ secrets.SEMA_SUBMODULE_KEY_MAGNA_EV }}
       SEMA_SUBMODULE_KEY_FLYMATTER: ${{ secrets.SEMA_SUBMODULE_KEY_FLYMATTER }}
+      SEMA_ORACLE_KEY_DENTATE: ${{ secrets.SEMA_ORACLE_KEY_DENTATE }}
+      SEMA_ORACLE_KEY_QUARKS: ${{ secrets.SEMA_ORACLE_KEY_QUARKS }}
   build-local-artifacts:
     name: build-local-artifacts (${{ matrix.targets[0] }})
     runs-on: ${{ matrix.runner }}
@@ -229,6 +233,7 @@ jobs:
       matrix: ${{ fromJson(needs.plan.outputs.val).ci.github.artifacts_matrix }}
     container: ${{ matrix.container && matrix.container.image || null }}
   scientific-machine-evidence:
+    name: scientific-machine-evidence
     runs-on: ${{ startsWith(github.ref, 'refs/tags/') && 'ubuntu-22.04' || vars.CI_RUNNER || 'ubuntu-22.04' }}
     timeout-minutes: 20
     needs:
@@ -295,6 +300,7 @@ jobs:
         if-no-files-found: error
         retention-days: 7
   build-global-artifacts:
+    name: build-global-artifacts
     runs-on: ${{ startsWith(github.ref, 'refs/tags/') && 'ubuntu-22.04' || vars.CI_RUNNER || 'ubuntu-22.04' }}
     timeout-minutes: 30
     needs:
@@ -375,6 +381,7 @@ jobs:
         if-no-files-found: error
         retention-days: 7
   prehost:
+    name: prehost
     runs-on: ${{ startsWith(github.ref, 'refs/tags/') && 'ubuntu-22.04' || vars.CI_RUNNER || 'ubuntu-22.04' }}
     timeout-minutes: 30
     needs:
@@ -445,6 +452,7 @@ jobs:
         retention-days: 7
     if: ${{ needs.plan.outputs.tag != '' }}
   qualification:
+    name: qualification
     runs-on: ${{ startsWith(github.ref, 'refs/tags/') && 'ubuntu-22.04' || vars.CI_RUNNER || 'ubuntu-22.04' }}
     timeout-minutes: 30
     needs:
@@ -531,6 +539,7 @@ jobs:
         if-no-files-found: error
         retention-days: 1
   host:
+    name: host
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     needs:
@@ -623,23 +632,25 @@ jobs:
     if: ${{ needs.plan.outputs.publishing == 'true' && needs.qualification.result == 'success' && needs.scientific-machine-evidence.result
       == 'success' }}
     permissions:
-      contents: write
-      actions: read
-      id-token: write
-      attestations: write
-      artifact-metadata: write
+      contents: write  # publish_release.py creates the release and uploads its assets
+      actions: read  # workflow_artifacts.py resolves the qualified producer artifacts
+      id-token: write  # actions/attest signs the release subjects with this run's OIDC identity
+      attestations: write  # and stores those attestations
+      artifact-metadata: write  # records the attested artifacts' metadata
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       RELEASE_TAG: ${{ needs.plan.outputs.tag }}
       RELEASE_COMMIT: ${{ github.sha }}
   custom-security-analysis:
-    uses: ./.github/workflows/security-analysis.yml
+    name: custom-security-analysis
+    uses: $/.github/workflows/security-analysis.yml
     secrets:
       HARNESS_SUBMODULE_SSH_KEY: ${{ secrets.HARNESS_SUBMODULE_SSH_KEY }}
       SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER: ${{ secrets.SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER }}
       SEMA_SUBMODULE_KEY_MAGNA_EV: ${{ secrets.SEMA_SUBMODULE_KEY_MAGNA_EV }}
       SEMA_SUBMODULE_KEY_FLYMATTER: ${{ secrets.SEMA_SUBMODULE_KEY_FLYMATTER }}
   final-software-qualification:
+    name: final-software-qualification
     runs-on: ${{ startsWith(github.ref, 'refs/tags/') && 'ubuntu-22.04' || vars.CI_RUNNER || 'ubuntu-22.04' }}
     timeout-minutes: 30
     needs:

@@ -56,22 +56,40 @@
       "expires": "2027-01-10"
     },
     {
-      "fingerprint": "fef69afdf9cb7be4988812655e93c7ba1e9a305d95f17d91572d13211c6243bb",
+      "fingerprint": "108dc4634e02073111c34f02b5172b2039e0cc1d8e7c8865a1acf64d8177edaa",
       "language": "actions",
       "status": "false-positive",
-      "reviewer": "agent:Claude-2026-12-07",
+      "reviewer": "agent:sema11-gates-2026-12-08",
       "rationale": "cargo-dist generated step: matrix.packages_install comes from the plan job's dist plan over this repository's own dist configuration. On a tag ref, the only ref that can publish, the plan job runs on the pinned GitHub-hosted image (validate_workflow_structure.py VARIABLE_RUNNER); on pull requests and on a manual run of a branch it may run on the organization's own runner, in runs that have read-only permissions, no secrets and never publish. Publishing jobs run only on maintainer workflow_dispatch of a tag.",
-      "reviewed": "2026-12-07",
-      "expires": "2027-01-10"
+      "reviewed": "2026-12-08",
+      "expires": "2027-03-08"
     },
     {
-      "fingerprint": "01fb8402af45ad92e1fee6715bfa13a90a9567cd115bea343c9dc524a51ad25e",
+      "fingerprint": "6cf86d9a70119290a6636696248b1699d2ef56c3a4df87ab4c2169fb587d65ed",
       "language": "actions",
       "status": "false-positive",
-      "reviewer": "agent:Claude-2026-12-07",
+      "reviewer": "agent:sema11-gates-2026-12-08",
       "rationale": "cargo-dist generated container expression: the repository's dist configuration declares no build container for any target, so matrix.container is null and the job runs without a container on the runner the dist plan names, a pinned GitHub-hosted image. The plan that supplies the matrix is itself produced on the pinned GitHub-hosted image for every tag ref (validate_workflow_structure.py VARIABLE_RUNNER); off a tag it may be produced on the organization's own runner, in runs that cannot publish.",
-      "reviewed": "2026-12-07",
-      "expires": "2027-01-10"
+      "reviewed": "2026-12-08",
+      "expires": "2027-03-08"
+    },
+    {
+      "fingerprint": "c169e4640f8ae81841448a0906a8576863293e9d58b4023f7b2a915881c80723",
+      "language": "actions",
+      "status": "false-positive",
+      "reviewer": "agent:sema11-gates-2026-12-08",
+      "rationale": "Harness-generated workflow (minimal-coding-harness installer; make harness-update rewrites it and its drift check rejects local edits). The job id `check` is the check name GitHub shows; zizmor pedantic anonymous-definition flags only the missing display name. No trigger, permission, credential or execution boundary depends on it, so it is not a security weakness.",
+      "reviewed": "2026-12-08",
+      "expires": "2027-03-08"
+    },
+    {
+      "fingerprint": "dd9d66bfd2f26afa3897960b0cb27d205798126bf9cb5aa04542e457a557d810",
+      "language": "actions",
+      "status": "false-positive",
+      "reviewer": "agent:sema11-gates-2026-12-08",
+      "rationale": "Harness-generated workflow (minimal-coding-harness installer; make harness-update rewrites it and its drift check rejects local edits). The job id `gitleaks` is the check name GitHub shows; zizmor pedantic anonymous-definition flags only the missing display name. No trigger, permission, credential or execution boundary depends on it, so it is not a security weakness.",
+      "reviewed": "2026-12-08",
+      "expires": "2027-03-08"
     }
   ]
 }

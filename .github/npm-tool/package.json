@@ -1,0 +1,8 @@
+{
+  "name": "sema-qualification-npm-tool",
+  "private": true,
+  "description": "The exact npm the release gate's tooling phase runs, installed with npm ci from the lockfile beside it.",
+  "dependencies": {
+    "npm": "11.13.0"
+  }
+}

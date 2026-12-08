@@ -11,10 +11,14 @@ name: Sema implementation gates (partial qualification)
         required: false
       SEMA_SUBMODULE_KEY_FLYMATTER:
         required: false
+      SEMA_ORACLE_KEY_DENTATE:
+        required: false
+      SEMA_ORACLE_KEY_QUARKS:
+        required: false
   workflow_dispatch: {}
 permissions:
   contents: read
-  actions: read
+  actions: read  # workflow_artifacts.py reads this run's artifact list to bind each consumer to its producer
 defaults:
   run:
     working-directory: qualification/source
@@ -25,8 +29,14 @@ env:
   GIT_CONFIG_VALUE_0: 'true'
   GIT_CONFIG_KEY_1: core.autocrlf
   GIT_CONFIG_VALUE_1: 'false'
+concurrency:
+  # Called from release.yml, github.workflow names the caller; the literal prefix keeps the group apart from it.
+  # A tag run, the only one that can publish, is never cancelled.
+  group: sema-release-gate-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 jobs:
   security:
+    name: security
     runs-on: ${{ startsWith(github.ref, 'refs/tags/') && 'ubuntu-22.04' || vars.CI_RUNNER || 'ubuntu-22.04' }}
     timeout-minutes: 30
     steps:
@@ -159,6 +169,12 @@ jobs:
         tar --zstd --extract --file "$archive" --directory "$root" --strip-components=1
 
         echo "$root/bin" >> "$GITHUB_PATH"'
+    - name: Private oracle sources over read-only deploy keys
+      shell: bash
+      env:
+        SEMA_ORACLE_KEY_DENTATE: ${{ secrets.SEMA_ORACLE_KEY_DENTATE }}
+        SEMA_ORACLE_KEY_QUARKS: ${{ secrets.SEMA_ORACLE_KEY_QUARKS }}
+      run: bash scripts/ci-oracle-sources.sh "$GITHUB_WORKSPACE/qualification"
     - name: Canonical verify
       shell: bash
       run: >-
@@ -199,6 +215,7 @@ jobs:
         retention-days: 7
     name: Rust/scientific/formal implementation proof (not final software qualification)
   tooling:
+    name: tooling
     runs-on: ${{ startsWith(github.ref, 'refs/tags/') && 'ubuntu-22.04' || vars.CI_RUNNER || 'ubuntu-22.04' }}
     timeout-minutes: 30
     needs: verify
@@ -242,7 +259,11 @@ jobs:
         node-version: 24.21.0
     - name: Provision private npm 11.13.0
       shell: bash
-      run: npm install --prefix "$GITHUB_WORKSPACE/qualification/npm-tool" --no-audit --no-fund --package-lock=false npm@11.13.0
+      # npm ci from the committed lockfile: the exact npm and its integrity hash, never an ad-hoc install.
+      run: |
+        mkdir -p "$GITHUB_WORKSPACE/qualification/npm-tool"
+        cp .github/npm-tool/package.json .github/npm-tool/package-lock.json "$GITHUB_WORKSPACE/qualification/npm-tool/"
+        npm ci --prefix "$GITHUB_WORKSPACE/qualification/npm-tool" --no-audit --no-fund
     - name: Fetch actual verify producer artifacts
       shell: bash
       run: >-
@@ -268,6 +289,7 @@ jobs:
         if-no-files-found: error
         retention-days: 7
   windows-installer:
+    name: windows-installer
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
@@ -291,18 +313,17 @@ jobs:
       run: |
         echo "RUSTUP_HOME=$RUNNER_TEMP/sema-rustup" >> "$GITHUB_ENV"
         echo "CARGO_HOME=$RUNNER_TEMP/sema-cargo" >> "$GITHUB_ENV"
-    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+    # python.org publishes no Windows binaries for 3.12 security releases after 3.12.10, so
+    # setup-python has no 3.12.12 here; the pinned uv installs its managed CPython 3.12.12.
+    - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
       with:
-        python-version: 3.12.12
-        architecture: x64
+        version: 0.9.17
+        enable-cache: false
     - name: Create job venv
       shell: bash
       run: |
-        python -m venv "$RUNNER_TEMP/venv"
-        case "$RUNNER_OS" in
-          Windows) venv_python="$RUNNER_TEMP/venv/Scripts/python.exe" ;;
-          *) venv_python="$RUNNER_TEMP/venv/bin/python" ;;
-        esac
+        uv venv --managed-python --python 3.12.12 "$RUNNER_TEMP/venv"
+        venv_python="$RUNNER_TEMP/venv/Scripts/python.exe"
         "$venv_python" --version
         echo "SEMA_WORKFLOW_PYTHON=$venv_python" >> "$GITHUB_ENV"
     - name: Provision private pinned Rust

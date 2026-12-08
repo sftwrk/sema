@@ -40,8 +40,21 @@ SUBMODULE_STEP_ENV = {
     'SEMA_SUBMODULE_KEY_FLYMATTER': '${{ secrets.SEMA_SUBMODULE_KEY_FLYMATTER }}',
 }
 
+# The verify phase reads two private oracle sources, the pinned Dentate and the pinned Quarks
+# upstream. Their read-only deploy keys reach one step only: scripts/ci-oracle-sources.sh, right
+# before the verify phase of release-gate.yml's verify job, which fetches exactly the commits the
+# gate pins; the gate then checks them out offline.
+ORACLE_STEP_RUN = 'bash scripts/ci-oracle-sources.sh "$GITHUB_WORKSPACE/qualification"'
+ORACLE_STEP_ENV = {
+    'SEMA_ORACLE_KEY_DENTATE': '${{ secrets.SEMA_ORACLE_KEY_DENTATE }}',
+    'SEMA_ORACLE_KEY_QUARKS': '${{ secrets.SEMA_ORACLE_KEY_QUARKS }}',
+}
+
 def submodule_step(step):
     return step.get('run', '').strip() == SUBMODULE_STEP_RUN and step.get('shell') == 'bash' and step.get('env') == SUBMODULE_STEP_ENV and 'working-directory' not in step
+
+def oracle_step(step):
+    return step.get('run', '').strip() == ORACLE_STEP_RUN and step.get('shell') == 'bash' and step.get('env') == ORACLE_STEP_ENV and 'working-directory' not in step
 
 def require(condition, message):
     if not condition:
@@ -93,6 +106,8 @@ def validate(workflows):
                     require(index > 0 and steps[index - 1].get('uses', '').startswith('actions/checkout@') and submodule_step(step), name + ': deploy keys reach only the step right after a qualification checkout')
                 if name != HARNESS_WORKFLOW and not submodule_step(step):
                     require(not re.search(r'secrets\.(?:HARNESS_SUBMODULE_SSH_KEY|SEMA_SUBMODULE_KEY_)', str(step)), name + ': a submodule deploy key reaches a step other than scripts/ci-submodules.sh')
+                if 'ci-oracle-sources.sh' in step.get('run', '') or re.search(r'secrets\.SEMA_ORACLE_KEY_', str(step)):
+                    require((name, job_name) == ('release-gate.yml', 'verify') and oracle_step(step) and index + 1 < len(steps) and phase_steps({'steps': [steps[index + 1]]}) == ['verify'], name + ': oracle deploy keys reach only scripts/ci-oracle-sources.sh, right before the verify phase')
                 command = step.get('run', '')
                 if name == HARNESS_WORKFLOW:
                     command = HARNESS_SSH_REWRITE.sub('', command)
@@ -112,13 +127,14 @@ def validate(workflows):
     for job_name, phase in expected.items():
         require(phase_steps(gate['jobs'][job_name]) == [phase], 'missing or duplicated canonical reusable phase: ' + phase)
     require(gate['jobs']['tooling']['needs'] == 'verify', 'tooling must depend on source-bound verify')
+    require(any(oracle_step(step) for step in gate['jobs']['verify']['steps']), 'verify must fetch its private oracle sources over their deploy keys')
     for job_name, phase in {'plan':'plan', 'build-local-artifacts':'native-artifacts', 'scientific-machine-evidence':'scientific-merge', 'build-global-artifacts':'global-artifacts', 'prehost':'prehost-assembly', 'final-software-qualification':'final-software-qualification', 'qualification':'full'}.items():
         require(phase_steps(jobs[job_name]) == [phase], 'missing canonical release phase: ' + phase)
     require(set(jobs['build-local-artifacts']['needs']) == {'plan', 'custom-release-gate'}, 'native builds bypass reusable gates')
     require('build-local-artifacts' in jobs['scientific-machine-evidence']['needs'], 'scientific merge bypasses native shards')
     require({'custom-release-gate', 'custom-security-analysis', 'prehost', 'scientific-machine-evidence', 'final-software-qualification'} <= set(jobs['qualification']['needs']), 'full qualification has missing prerequisites')
-    require(jobs['custom-release-gate']['uses'] == './.github/workflows/release-gate.yml', 'duplicate reusable implementation')
-    require(jobs['custom-security-analysis']['uses'] == './.github/workflows/security-analysis.yml', 'all source analyses must be qualification prerequisites')
+    require(jobs['custom-release-gate']['uses'] == '$/.github/workflows/release-gate.yml', 'duplicate reusable implementation')
+    require(jobs['custom-security-analysis']['uses'] == '$/.github/workflows/security-analysis.yml', 'all source analyses must be qualification prerequisites')
     final = jobs['final-software-qualification']
     require('if' not in final, 'final software qualification must also run for pull requests')
     require({'custom-release-gate', 'custom-security-analysis', 'build-local-artifacts', 'build-global-artifacts', 'scientific-machine-evidence'} <= set(final['needs']), 'final software qualification must follow its implementation producers')
