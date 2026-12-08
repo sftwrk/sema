@@ -48,9 +48,15 @@ jobs:
     - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
       with:
         persist-credentials: false
-        submodules: recursive
-        token: ${{ secrets.SEMA_SUBMODULES_TOKEN || github.token }}
         path: qualification/source
+    - name: Private submodules over read-only deploy keys
+      shell: bash
+      env:
+        SEMA_SUBMODULE_KEY_HARNESS: ${{ secrets.HARNESS_SUBMODULE_SSH_KEY }}
+        SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER: ${{ secrets.SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER }}
+        SEMA_SUBMODULE_KEY_MAGNA_EV: ${{ secrets.SEMA_SUBMODULE_KEY_MAGNA_EV }}
+        SEMA_SUBMODULE_KEY_FLYMATTER: ${{ secrets.SEMA_SUBMODULE_KEY_FLYMATTER }}
+      run: bash scripts/ci-submodules.sh
     - name: Toolchain homes under the runner temp directory
       # runner.temp is not available in workflow-level env (the file was
       # rejected as invalid on every event); set the homes per job instead.
@@ -114,7 +120,10 @@ jobs:
   custom-release-gate:
     uses: ./.github/workflows/release-gate.yml
     secrets:
-      SEMA_SUBMODULES_TOKEN: ${{ secrets.SEMA_SUBMODULES_TOKEN }}
+      HARNESS_SUBMODULE_SSH_KEY: ${{ secrets.HARNESS_SUBMODULE_SSH_KEY }}
+      SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER: ${{ secrets.SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER }}
+      SEMA_SUBMODULE_KEY_MAGNA_EV: ${{ secrets.SEMA_SUBMODULE_KEY_MAGNA_EV }}
+      SEMA_SUBMODULE_KEY_FLYMATTER: ${{ secrets.SEMA_SUBMODULE_KEY_FLYMATTER }}
   build-local-artifacts:
     name: build-local-artifacts (${{ matrix.targets[0] }})
     runs-on: ${{ matrix.runner }}
@@ -126,9 +135,15 @@ jobs:
     - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
       with:
         persist-credentials: false
-        submodules: recursive
-        token: ${{ secrets.SEMA_SUBMODULES_TOKEN || github.token }}
         path: qualification/source
+    - name: Private submodules over read-only deploy keys
+      shell: bash
+      env:
+        SEMA_SUBMODULE_KEY_HARNESS: ${{ secrets.HARNESS_SUBMODULE_SSH_KEY }}
+        SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER: ${{ secrets.SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER }}
+        SEMA_SUBMODULE_KEY_MAGNA_EV: ${{ secrets.SEMA_SUBMODULE_KEY_MAGNA_EV }}
+        SEMA_SUBMODULE_KEY_FLYMATTER: ${{ secrets.SEMA_SUBMODULE_KEY_FLYMATTER }}
+      run: bash scripts/ci-submodules.sh
     - name: Toolchain homes under the runner temp directory
       # runner.temp is not available in workflow-level env (the file was
       # rejected as invalid on every event); set the homes per job instead.
@@ -223,9 +238,15 @@ jobs:
     - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
       with:
         persist-credentials: false
-        submodules: recursive
-        token: ${{ secrets.SEMA_SUBMODULES_TOKEN || github.token }}
         path: qualification/source
+    - name: Private submodules over read-only deploy keys
+      shell: bash
+      env:
+        SEMA_SUBMODULE_KEY_HARNESS: ${{ secrets.HARNESS_SUBMODULE_SSH_KEY }}
+        SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER: ${{ secrets.SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER }}
+        SEMA_SUBMODULE_KEY_MAGNA_EV: ${{ secrets.SEMA_SUBMODULE_KEY_MAGNA_EV }}
+        SEMA_SUBMODULE_KEY_FLYMATTER: ${{ secrets.SEMA_SUBMODULE_KEY_FLYMATTER }}
+      run: bash scripts/ci-submodules.sh
     - name: Toolchain homes under the runner temp directory
       # runner.temp is not available in workflow-level env (the file was
       # rejected as invalid on every event); set the homes per job instead.
@@ -283,9 +304,15 @@ jobs:
     - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
       with:
         persist-credentials: false
-        submodules: recursive
-        token: ${{ secrets.SEMA_SUBMODULES_TOKEN || github.token }}
         path: qualification/source
+    - name: Private submodules over read-only deploy keys
+      shell: bash
+      env:
+        SEMA_SUBMODULE_KEY_HARNESS: ${{ secrets.HARNESS_SUBMODULE_SSH_KEY }}
+        SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER: ${{ secrets.SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER }}
+        SEMA_SUBMODULE_KEY_MAGNA_EV: ${{ secrets.SEMA_SUBMODULE_KEY_MAGNA_EV }}
+        SEMA_SUBMODULE_KEY_FLYMATTER: ${{ secrets.SEMA_SUBMODULE_KEY_FLYMATTER }}
+      run: bash scripts/ci-submodules.sh
     - name: Toolchain homes under the runner temp directory
       # runner.temp is not available in workflow-level env (the file was
       # rejected as invalid on every event); set the homes per job instead.
@@ -359,9 +386,15 @@ jobs:
     - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
       with:
         persist-credentials: false
-        submodules: recursive
-        token: ${{ secrets.SEMA_SUBMODULES_TOKEN || github.token }}
         path: qualification/source
+    - name: Private submodules over read-only deploy keys
+      shell: bash
+      env:
+        SEMA_SUBMODULE_KEY_HARNESS: ${{ secrets.HARNESS_SUBMODULE_SSH_KEY }}
+        SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER: ${{ secrets.SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER }}
+        SEMA_SUBMODULE_KEY_MAGNA_EV: ${{ secrets.SEMA_SUBMODULE_KEY_MAGNA_EV }}
+        SEMA_SUBMODULE_KEY_FLYMATTER: ${{ secrets.SEMA_SUBMODULE_KEY_FLYMATTER }}
+      run: bash scripts/ci-submodules.sh
     - name: Toolchain homes under the runner temp directory
       # runner.temp is not available in workflow-level env (the file was
       # rejected as invalid on every event); set the homes per job instead.
@@ -427,9 +460,15 @@ jobs:
     - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
       with:
         persist-credentials: false
-        submodules: recursive
-        token: ${{ secrets.SEMA_SUBMODULES_TOKEN || github.token }}
         path: qualification/source
+    - name: Private submodules over read-only deploy keys
+      shell: bash
+      env:
+        SEMA_SUBMODULE_KEY_HARNESS: ${{ secrets.HARNESS_SUBMODULE_SSH_KEY }}
+        SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER: ${{ secrets.SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER }}
+        SEMA_SUBMODULE_KEY_MAGNA_EV: ${{ secrets.SEMA_SUBMODULE_KEY_MAGNA_EV }}
+        SEMA_SUBMODULE_KEY_FLYMATTER: ${{ secrets.SEMA_SUBMODULE_KEY_FLYMATTER }}
+      run: bash scripts/ci-submodules.sh
     - name: Toolchain homes under the runner temp directory
       # runner.temp is not available in workflow-level env (the file was
       # rejected as invalid on every event); set the homes per job instead.
@@ -503,9 +542,15 @@ jobs:
     - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
       with:
         persist-credentials: false
-        submodules: recursive
-        token: ${{ secrets.SEMA_SUBMODULES_TOKEN || github.token }}
         path: qualification/source
+    - name: Private submodules over read-only deploy keys
+      shell: bash
+      env:
+        SEMA_SUBMODULE_KEY_HARNESS: ${{ secrets.HARNESS_SUBMODULE_SSH_KEY }}
+        SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER: ${{ secrets.SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER }}
+        SEMA_SUBMODULE_KEY_MAGNA_EV: ${{ secrets.SEMA_SUBMODULE_KEY_MAGNA_EV }}
+        SEMA_SUBMODULE_KEY_FLYMATTER: ${{ secrets.SEMA_SUBMODULE_KEY_FLYMATTER }}
+      run: bash scripts/ci-submodules.sh
     - name: Toolchain homes under the runner temp directory
       # runner.temp is not available in workflow-level env (the file was
       # rejected as invalid on every event); set the homes per job instead.
@@ -590,7 +635,10 @@ jobs:
   custom-security-analysis:
     uses: ./.github/workflows/security-analysis.yml
     secrets:
-      SEMA_SUBMODULES_TOKEN: ${{ secrets.SEMA_SUBMODULES_TOKEN }}
+      HARNESS_SUBMODULE_SSH_KEY: ${{ secrets.HARNESS_SUBMODULE_SSH_KEY }}
+      SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER: ${{ secrets.SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER }}
+      SEMA_SUBMODULE_KEY_MAGNA_EV: ${{ secrets.SEMA_SUBMODULE_KEY_MAGNA_EV }}
+      SEMA_SUBMODULE_KEY_FLYMATTER: ${{ secrets.SEMA_SUBMODULE_KEY_FLYMATTER }}
   final-software-qualification:
     runs-on: ${{ startsWith(github.ref, 'refs/tags/') && 'ubuntu-22.04' || vars.CI_RUNNER || 'ubuntu-22.04' }}
     timeout-minutes: 30
@@ -604,9 +652,15 @@ jobs:
     - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
       with:
         persist-credentials: false
-        submodules: recursive
-        token: ${{ secrets.SEMA_SUBMODULES_TOKEN || github.token }}
         path: qualification/source
+    - name: Private submodules over read-only deploy keys
+      shell: bash
+      env:
+        SEMA_SUBMODULE_KEY_HARNESS: ${{ secrets.HARNESS_SUBMODULE_SSH_KEY }}
+        SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER: ${{ secrets.SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER }}
+        SEMA_SUBMODULE_KEY_MAGNA_EV: ${{ secrets.SEMA_SUBMODULE_KEY_MAGNA_EV }}
+        SEMA_SUBMODULE_KEY_FLYMATTER: ${{ secrets.SEMA_SUBMODULE_KEY_FLYMATTER }}
+      run: bash scripts/ci-submodules.sh
     - name: Toolchain homes under the runner temp directory
       # runner.temp is not available in workflow-level env (the file was
       # rejected as invalid on every event); set the homes per job instead.

@@ -28,6 +28,20 @@ VARIABLE_RUNNER = "${{ startsWith(github.ref, 'refs/tags/') && 'ubuntu-22.04' ||
 HOSTED_RUNNERS = {'ubuntu-22.04', 'windows-2025'}
 HARNESS_RUNNERS = {'ubuntu-latest', "${{ vars.CI_RUNNER || 'ubuntu-latest' }}"}
 PLAN_MATRIX_RUNNER = ('release.yml', 'build-local-artifacts', '${{ matrix.runner }}')
+# A qualification checkout carries no credential of its own and initializes no submodule: the
+# step right after it runs scripts/ci-submodules.sh, which reads every private gitlink over that
+# repository's own read-only deploy key and fails unless all gitlinks, nested ones included, sit
+# at their recorded commits. The keys reach that one step only, and only from these secrets.
+SUBMODULE_STEP_RUN = 'bash scripts/ci-submodules.sh'
+SUBMODULE_STEP_ENV = {
+    'SEMA_SUBMODULE_KEY_HARNESS': '${{ secrets.HARNESS_SUBMODULE_SSH_KEY }}',
+    'SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER': '${{ secrets.SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER }}',
+    'SEMA_SUBMODULE_KEY_MAGNA_EV': '${{ secrets.SEMA_SUBMODULE_KEY_MAGNA_EV }}',
+    'SEMA_SUBMODULE_KEY_FLYMATTER': '${{ secrets.SEMA_SUBMODULE_KEY_FLYMATTER }}',
+}
+
+def submodule_step(step):
+    return step.get('run', '').strip() == SUBMODULE_STEP_RUN and step.get('shell') == 'bash' and step.get('env') == SUBMODULE_STEP_ENV and 'working-directory' not in step
 
 def require(condition, message):
     if not condition:
@@ -61,17 +75,24 @@ def validate(workflows):
         require(workflow.get('permissions') == expected_permissions, name + ': unsafe default permissions')
         for job_name, job in workflow['jobs'].items():
             require(runner_allowed(name, job_name, job), name + ': ' + job_name + ' runs on a runner outside the reviewed set; tag runs stay on the pinned GitHub-hosted image')
-            for step in job.get('steps', []):
+            steps = job.get('steps', [])
+            for index, step in enumerate(steps):
                 action = step.get('uses')
                 if action:
                     require(action.startswith('./') or PIN.fullmatch(action), name + ': unpinned action')
                     if action.startswith('actions/checkout@'):
                         require(step.get('with', {}).get('persist-credentials') is False, name + ': credentials persisted')
                         if name != HARNESS_WORKFLOW:
-                            require(step['with'].get('submodules') == 'recursive', name + ': required gitlinks not recursive')
+                            require(not {'submodules', 'token', 'ssh-key'} & set(step['with']), name + ': a qualification checkout carries no credential and no submodule mode; scripts/ci-submodules.sh reads the gitlinks')
+                            require(step['with'].get('path') == 'qualification/source', name + ': qualification checkout outside qualification/source')
+                            require(index + 1 < len(steps) and submodule_step(steps[index + 1]), name + ': required gitlinks not initialized by scripts/ci-submodules.sh right after the checkout')
                     if action.startswith('actions/download-artifact@'):
                         selection = step.get('with', {})
                         require('github.run_attempt' not in str(selection) and 'pattern' not in selection, name + ': consumer attempt/wildcard is not a producing artifact identity')
+                elif name != HARNESS_WORKFLOW and 'ci-submodules.sh' in step.get('run', ''):
+                    require(index > 0 and steps[index - 1].get('uses', '').startswith('actions/checkout@') and submodule_step(step), name + ': deploy keys reach only the step right after a qualification checkout')
+                if name != HARNESS_WORKFLOW and not submodule_step(step):
+                    require(not re.search(r'secrets\.(?:HARNESS_SUBMODULE_SSH_KEY|SEMA_SUBMODULE_KEY_)', str(step)), name + ': a submodule deploy key reaches a step other than scripts/ci-submodules.sh')
                 command = step.get('run', '')
                 if name == HARNESS_WORKFLOW:
                     command = HARNESS_SSH_REWRITE.sub('', command)

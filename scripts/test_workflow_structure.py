@@ -51,6 +51,21 @@ class WorkflowBoundaryTests(unittest.TestCase):
         self.rejected(lambda w: w['release-gate.yml']['jobs']['security']['steps'][0].update(uses='actions/checkout@main'))
         self.rejected(lambda w: w['release-gate.yml']['jobs']['security']['steps'][0]['with'].update(submodules=False))
 
+    def test_gitlinks_are_read_only_by_the_deploy_key_step_after_the_checkout(self):
+        def steps(workflows):
+            return workflows['release-gate.yml']['jobs']['security']['steps']
+        self.assertEqual(steps(self.workflows)[1]['run'].strip(), policy.SUBMODULE_STEP_RUN)
+        self.rejected(lambda w: steps(w).pop(1))
+        self.rejected(lambda w: steps(w)[0]['with'].update(submodules='recursive'))
+        self.rejected(lambda w: steps(w)[0]['with'].update(token='${{ secrets.SEMA_SUBMODULE_KEY_FLYMATTER }}'))
+        self.rejected(lambda w: steps(w)[0]['with'].update(path='elsewhere'))
+        self.rejected(lambda w: steps(w)[1]['env'].pop('SEMA_SUBMODULE_KEY_FLYMATTER'))
+        self.rejected(lambda w: steps(w)[1]['env'].update(GH_TOKEN='${{ github.token }}'))
+        self.rejected(lambda w: steps(w)[1].update({'working-directory': '${{ github.workspace }}'}))
+        self.rejected(lambda w: steps(w).insert(1, {'run': 'true'}))
+        self.rejected(lambda w: steps(w)[-1].update(env={'KEY': '${{ secrets.SEMA_SUBMODULE_KEY_MAGNA_EV }}'}))
+        self.rejected(lambda w: steps(w).append(copy.deepcopy(steps(w)[1])))
+
     def test_cannot_cancel_active_tag_publication_or_regenerate_bundles(self):
         self.rejected(lambda w: w['release.yml']['concurrency'].update({'cancel-in-progress':True}))
         def resign(workflows):
