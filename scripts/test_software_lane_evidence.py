@@ -286,6 +286,26 @@ class ReceiptBoundaries(unittest.TestCase):
         with self.assertRaises(evidence.Incomplete):
             admit("dependency-manifest", {**original, "links": [{"path": str(source), "target": None}]})
 
+    def test_published_dependency_module_names_are_not_credentials(self):
+        # winnow ships src/token/, windows-sys src/Windows/Win32/Security/Credentials/: public module directories.
+        package = self.directory / "cargo-home/registry/src/index/winnow-0.7.15"
+        (package / "src/token").mkdir(parents=True)
+        (package / "Cargo.toml").write_text("[package]\nname = \"winnow\"\n")
+        (package / "src/token/mod.rs").write_text("// public module\n")
+        file = {"path": "src/token/mod.rs", "bytes": 16, "sha256": "0" * 64}
+        dependency = {"id": "winnow", "manifest": evidence.identity(package / "Cargo.toml"), "files": [file]}
+        origins = evidence.retained_origins({}, [dependency], {}, {}, [], Path)
+        self.assertIn(str(package / "src/token/mod.rs"), origins)
+        evidence.identity(package / "src/token/mod.rs", public_within=package)
+        # Only the inside of the package is exempt: a credential name on the way to it, or outside it, still fails.
+        private = self.directory / "credentials/registry/winnow-0.7.15"
+        with self.assertRaisesRegex(evidence.Incomplete, "invalid/private retained input origin"):
+            evidence.retained_origins({}, [{**dependency, "manifest": {**dependency["manifest"], "path": str(private / "Cargo.toml"), "resolved": str(private / "Cargo.toml")}}], {}, {}, [], Path)
+        with self.assertRaisesRegex(evidence.Incomplete, "credential-like input refused"):
+            evidence.identity(package / "src/token/mod.rs")
+        with self.assertRaisesRegex(evidence.Incomplete, "outside its published package"):
+            evidence.identity(package / "src/token/mod.rs", public_within=self.directory / "elsewhere")
+
     def test_retained_byte_counts_are_not_pass_booleans(self):
         item = {"path": "/source/tool", "resolved": "/source/tool", "links": [], "bytes": True, "sha256": "0" * 64}
         with self.assertRaisesRegex(evidence.Incomplete, "typed retained byte count"):
