@@ -407,16 +407,10 @@ pub fn histogram(values: &[f64], bins: i64) -> Result<(Vec<i64>, Vec<f64>), Math
         .ok_or_else(|| MathError::ResourceLimit {
             msg: "histogram bin count must be in 1..=65,536".into(),
         })?;
-    let minimum = values
-        .iter()
-        .copied()
-        .reduce(f64::min)
-        .expect("checked nonempty");
-    let maximum = values
-        .iter()
-        .copied()
-        .reduce(f64::max)
-        .expect("checked nonempty");
+    // `checked_series` admits only non-empty finite samples, so neither
+    // infinite identity survives its fold.
+    let minimum = values.iter().copied().fold(f64::INFINITY, f64::min);
+    let maximum = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     let (lower, upper) = if minimum == maximum {
         let padding = minimum.abs().max(1.0) * 0.5;
         (minimum - padding, maximum + padding)

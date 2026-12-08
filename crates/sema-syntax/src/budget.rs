@@ -139,18 +139,18 @@ pub fn retired_key(name: &str) -> Option<BudgetKey> {
     })
 }
 
-/// The one diagnostic for a key that is not legal at `site`: a retired
-/// spelling gets its exact replacement, a key the site can never consume says
-/// why, anything else lists the vocabulary.
-pub fn key_error(site: BudgetSite, name: &str) -> Option<String> {
+/// The key `name` spells when it is legal at `site`; otherwise the one
+/// diagnostic for it: a retired spelling gets its exact replacement, a key the
+/// site can never consume says why, anything else lists the vocabulary.
+pub fn site_key(site: BudgetSite, name: &str) -> Result<BudgetKey, String> {
     match BudgetKey::parse(name) {
-        Some(key) if site.allows(key) => None,
-        Some(key) => Some(format!(
+        Some(key) if site.allows(key) => Ok(key),
+        Some(key) => Err(format!(
             "`{key}` can never be consumed by a {} — it neither spawns nor invokes agents; remove it (allowed here: {})",
             site.label(),
             allowed_keys(site)
         )),
-        None => Some(match retired_key(name) {
+        None => Err(match retired_key(name) {
             Some(key) if site.allows(key) => {
                 format!("budget key `{name}` was renamed: write `{key}=` (LANGUAGE §5.54 Budgets)")
             }
@@ -161,6 +161,12 @@ pub fn key_error(site: BudgetSite, name: &str) -> Option<String> {
             ),
         }),
     }
+}
+
+/// The one diagnostic for a key that is not legal at `site` ([`site_key`]'s
+/// error), or `None` when the key is legal there.
+pub fn key_error(site: BudgetSite, name: &str) -> Option<String> {
+    site_key(site, name).err()
 }
 
 /// `model_calls, tokens, time` — the keys legal at `site`, in schema order.

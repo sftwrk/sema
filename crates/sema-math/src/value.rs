@@ -836,23 +836,24 @@ pub(crate) fn exact_decimal_literal(text: &str) -> Result<BigRational, MathError
             "carries an exponent beyond the exact-scalar resource ceiling".into(),
         )
     })?;
-    if power > MAX_EXACT_LITERAL_SCALE_UP || power < -MAX_EXACT_LITERAL_SCALE_DOWN {
-        return Err(literal_resource_error(
-            text,
-            format!(
-                "scales by 10^{power}, provably exceeding the {}-bit exact-scalar ceiling",
-                crate::symbolic::MAX_EXACT_SCALAR_BITS
-            ),
-        ));
-    }
+    // Both literal ceilings fit u32, so the in-range check yields the exponent.
+    let magnitude = u32::try_from(power.unsigned_abs())
+        .ok()
+        .filter(|_| (-MAX_EXACT_LITERAL_SCALE_DOWN..=MAX_EXACT_LITERAL_SCALE_UP).contains(&power))
+        .ok_or_else(|| {
+            literal_resource_error(
+                text,
+                format!(
+                    "scales by 10^{power}, provably exceeding the {}-bit exact-scalar ceiling",
+                    crate::symbolic::MAX_EXACT_SCALAR_BITS
+                ),
+            )
+        })?;
     let mut numerator = digits.parse::<BigInt>().map_err(|_| malformed())?;
     if negative {
         numerator = -numerator;
     }
-    let scale_factor = BigInt::from(10).pow(
-        u32::try_from(power.unsigned_abs())
-            .expect("scale magnitude is bounded by the literal ceilings and always fits u32"),
-    );
+    let scale_factor = BigInt::from(10).pow(magnitude);
     let value = if power >= 0 {
         BigRational::from_integer(numerator * scale_factor)
     } else {

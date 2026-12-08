@@ -363,23 +363,31 @@ impl<'a> Reader<'a> {
         self.pos = end;
         Ok(s)
     }
+    /// The next `N` bytes as an array, so fixed-width reads need no length check.
+    fn array<const N: usize>(&mut self) -> Result<[u8; N], FrameError> {
+        let Some((bytes, _)) = self.buf.get(self.pos..).and_then(<[u8]>::split_first_chunk) else {
+            return err(format!("frame truncated at byte {}", self.pos));
+        };
+        self.pos += N;
+        Ok(*bytes)
+    }
     fn u8(&mut self) -> Result<u8, FrameError> {
         Ok(self.take(1)?[0])
     }
     fn u16(&mut self) -> Result<u16, FrameError> {
-        Ok(u16::from_le_bytes(self.take(2)?.try_into().expect("2")))
+        Ok(u16::from_le_bytes(self.array()?))
     }
     fn u32(&mut self) -> Result<u32, FrameError> {
-        Ok(u32::from_le_bytes(self.take(4)?.try_into().expect("4")))
+        Ok(u32::from_le_bytes(self.array()?))
     }
     fn u64(&mut self) -> Result<u64, FrameError> {
-        Ok(u64::from_le_bytes(self.take(8)?.try_into().expect("8")))
+        Ok(u64::from_le_bytes(self.array()?))
     }
     fn f32(&mut self) -> Result<f32, FrameError> {
-        Ok(f32::from_le_bytes(self.take(4)?.try_into().expect("4")))
+        Ok(f32::from_le_bytes(self.array()?))
     }
     fn f64(&mut self) -> Result<f64, FrameError> {
-        Ok(f64::from_le_bytes(self.take(8)?.try_into().expect("8")))
+        Ok(f64::from_le_bytes(self.array()?))
     }
     fn str(&mut self) -> Result<String, FrameError> {
         let n = self.u8()? as usize;
@@ -463,20 +471,26 @@ pub fn decode(buf: &[u8]) -> Result<Frame, FrameError> {
             ),
             DType::U32 => ChannelData::U32(
                 bytes
-                    .chunks_exact(4)
-                    .map(|b| u32::from_le_bytes(b.try_into().expect("4")))
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|b| u32::from_le_bytes(*b))
                     .collect(),
             ),
             DType::F32 => ChannelData::F32(
                 bytes
-                    .chunks_exact(4)
-                    .map(|b| f32::from_le_bytes(b.try_into().expect("4")))
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|b| f32::from_le_bytes(*b))
                     .collect(),
             ),
             DType::F64 => ChannelData::F64(
                 bytes
-                    .chunks_exact(8)
-                    .map(|b| f64::from_le_bytes(b.try_into().expect("8")))
+                    .as_chunks::<8>()
+                    .0
+                    .iter()
+                    .map(|b| f64::from_le_bytes(*b))
                     .collect(),
             ),
         };
@@ -543,7 +557,8 @@ pub fn decode(buf: &[u8]) -> Result<Frame, FrameError> {
 pub fn bundle(frames: &[&[u8]]) -> Result<Vec<u8>, FrameError> {
     let mut out = vec![0u8; BUNDLE_HEADER_LEN];
     for f in frames {
-        if f.len() < HEADER_LEN || u32::from_le_bytes(f[0..4].try_into().expect("4")) != FRAME_MAGIC
+        if f.len() < HEADER_LEN
+            || f.first_chunk().map(|magic| u32::from_le_bytes(*magic)) != Some(FRAME_MAGIC)
         {
             return err("bundle: every element must be an encoded physics frame");
         }
@@ -560,7 +575,7 @@ pub fn bundle(frames: &[&[u8]]) -> Result<Vec<u8>, FrameError> {
 
 /// Split a container (or a single frame) into decoded frames.
 pub fn decode_bundle(buf: &[u8]) -> Result<Vec<Frame>, FrameError> {
-    if buf.len() >= 4 && u32::from_le_bytes(buf[0..4].try_into().expect("4")) == FRAME_MAGIC {
+    if buf.first_chunk().map(|magic| u32::from_le_bytes(*magic)) == Some(FRAME_MAGIC) {
         return decode(buf).map(|f| vec![f]);
     }
     let mut r = Reader { buf, pos: 0 };
@@ -586,7 +601,11 @@ pub fn decode_bundle(buf: &[u8]) -> Result<Vec<Frame>, FrameError> {
         let header = buf
             .get(pos..pos + HEADER_LEN)
             .ok_or_else(|| FrameError("bundle truncated".into()))?;
-        let len = u32::from_le_bytes(header[20..24].try_into().expect("4")) as usize;
+        let len = Reader {
+            buf: header,
+            pos: 20,
+        }
+        .u32()? as usize;
         let frame = buf
             .get(pos..pos + len)
             .ok_or_else(|| FrameError("bundle truncated".into()))?;

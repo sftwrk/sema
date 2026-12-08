@@ -49,7 +49,10 @@ struct Lexer<'a> {
     bytes: &'a [u8],
     pos: usize,
     tokens: Vec<Token>,
-    indents: Vec<u32>,
+    /// Width of the current indentation level. The enclosing levels live in
+    /// `outer_indents` (outermost first), so a current level always exists.
+    indent: u32,
+    outer_indents: Vec<u32>,
     bracket_depth: u32,
     at_line_start: bool,
     capture_maps: bool,
@@ -63,7 +66,8 @@ impl<'a> Lexer<'a> {
             bytes: src.as_bytes(),
             pos: 0,
             tokens: Vec::new(),
-            indents: vec![0],
+            indent: 0,
+            outer_indents: Vec::new(),
             bracket_depth: 0,
             at_line_start: true,
             capture_maps: false,
@@ -103,6 +107,31 @@ impl<'a> Lexer<'a> {
         });
     }
 
+    /// Emits the `Indent`/`Dedent` tokens that move the indentation stack to a
+    /// line whose first token starts at column `width`.
+    fn indent_line(&mut self, width: u32, line_pos: usize) -> Result<(), LexError> {
+        if width > self.indent {
+            self.outer_indents.push(self.indent);
+            self.indent = width;
+            self.push(Tok::Indent, line_pos);
+            return Ok(());
+        }
+        while width < self.indent {
+            let Some(outer) = self.outer_indents.pop() else {
+                break;
+            };
+            self.indent = outer;
+            self.push(Tok::Dedent, line_pos);
+        }
+        if width != self.indent {
+            return Err(self.err(
+                "dedent does not match any outer indentation level",
+                line_pos,
+            ));
+        }
+        Ok(())
+    }
+
     fn run(mut self) -> Result<Lexed, LexError> {
         loop {
             if self.at_line_start && self.bracket_depth == 0 {
@@ -126,8 +155,8 @@ impl<'a> Lexer<'a> {
             let p = self.pos;
             self.push(Tok::Newline, p);
         }
-        while self.indents.len() > 1 {
-            self.indents.pop();
+        while let Some(outer) = self.outer_indents.pop() {
+            self.indent = outer;
             let p = self.pos;
             self.push(Tok::Dedent, p);
             self.ensure_token_limit()?;
@@ -194,22 +223,7 @@ impl<'a> Lexer<'a> {
                         self.lex_foreign_block(line_pos, width, &lang)?;
                         continue;
                     }
-                    let current = *self.indents.last().unwrap();
-                    if width > current {
-                        self.indents.push(width);
-                        self.push(Tok::Indent, line_pos);
-                    } else if width < current {
-                        while width < *self.indents.last().unwrap() {
-                            self.indents.pop();
-                            self.push(Tok::Dedent, line_pos);
-                        }
-                        if width != *self.indents.last().unwrap() {
-                            return Err(self.err(
-                                "dedent does not match any outer indentation level",
-                                line_pos,
-                            ));
-                        }
-                    }
+                    self.indent_line(width, line_pos)?;
                     self.at_line_start = false;
                     return Ok(true);
                 }
@@ -242,22 +256,7 @@ impl<'a> Lexer<'a> {
         lang: &str,
     ) -> Result<(), LexError> {
         // Emit indentation bookkeeping for the `begin` line itself.
-        let current = *self.indents.last().unwrap();
-        if width > current {
-            self.indents.push(width);
-            self.push(Tok::Indent, line_pos);
-        } else if width < current {
-            while width < *self.indents.last().unwrap() {
-                self.indents.pop();
-                self.push(Tok::Dedent, line_pos);
-            }
-            if width != *self.indents.last().unwrap() {
-                return Err(self.err(
-                    "dedent does not match any outer indentation level",
-                    line_pos,
-                ));
-            }
-        }
+        self.indent_line(width, line_pos)?;
         // Skip past the `begin <lang>` line.
         let rest = &self.src[self.pos..];
         let nl = rest
@@ -373,11 +372,7 @@ impl<'a> Lexer<'a> {
     }
 
     fn lex_word(&mut self, start: usize) -> Result<(), LexError> {
-        while self.pos < self.src.len() {
-            let ch = self.src[self.pos..]
-                .chars()
-                .next()
-                .expect("position remains on a UTF-8 boundary");
+        while let Some(ch) = self.src[self.pos..].chars().next() {
             let accepted = if self.pos == start {
                 ch == '_' || is_xid_start(ch)
             } else {

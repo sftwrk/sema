@@ -403,7 +403,9 @@ pub fn bspline(control_points: &[f64], degree: i64, parameter: f64) -> Result<f6
     } else {
         (degree..=last_control)
             .find(|index| knots[*index] <= parameter && parameter < knots[*index + 1])
-            .expect("validated open-uniform parameter has a span")
+            .ok_or_else(|| MathError::DomainError {
+                msg: format!("bspline parameter {parameter} has no open-uniform knot span"),
+            })?
     };
     let mut work = (0..=degree)
         .map(|index| control_points[span - degree + index])

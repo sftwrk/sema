@@ -671,8 +671,12 @@ pub fn condition_number(rows: usize, cols: usize, matrix: &[f64]) -> Result<f64,
     let factor = svd(rows, cols, matrix)?;
     let (_, singular_values) = normalized_singular_values(rows, cols, matrix, &factor)?;
     let threshold = singular_threshold(rows, cols, &singular_values);
-    let largest = singular_values[0];
-    let smallest = *singular_values.last().expect("SVD is nonempty");
+    let (Some(&largest), Some(&smallest)) = (singular_values.first(), singular_values.last())
+    else {
+        return Err(LinalgError::Shape {
+            detail: "SVD requires a nonempty rank-2 matrix".into(),
+        });
+    };
     if largest == 0.0 || smallest <= threshold {
         return Ok(f64::INFINITY);
     }
