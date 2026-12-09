@@ -15,11 +15,12 @@ document's data plane (§6) for Sema-to-Sema bulk payloads.
 > JavaScript/TypeScript bridges and a bounded declaration-derived C ABI. The JS
 > worker executes an exact dependency-free source snapshot in a code-generation-
 > disabled realm; imports/re-exports and asynchronous returns fail typed. Qualified
-> macOS C source builds bind the direct compiler, linker, SDK settings, resource
-> closure, preprocessed translation, and artifact across discovery, preparation,
-> and execution approvals. Signed Unix prebuilt libraries remain available under
-> the documented host-loader TCB; Linux source compilation and every Windows C
-> path fail before compiler discovery or loading. Missing or unsupported adapters
+> macOS and Linux (GCC) C source builds bind the driver, linker, assembler,
+> resource, specs, and sysroot closure, the preprocessed translation, and the
+> artifact across discovery, preparation, and execution approvals. Signed Unix
+> prebuilt libraries remain available under the documented host-loader TCB; other
+> Unix source compilation and every Windows C path fail before compiler discovery
+> or loading. Missing or unsupported adapters
 > and unadmitted plain ports fail typed; the runtime never fabricates a foreign
 > result. The Python and Node host addons and the historical serve-mode bridge
 > (§0) cover host→Sema. Isolation breadth, the general porting pipeline, public
@@ -158,15 +159,35 @@ The current runtime boundary is deliberately narrower than the target design:
   identity; and execution approval bound to the exact preprocessed translation
   and compiled artifact. On macOS only the direct Command Line Tools clang path
   is qualified; xcrun launchers are rejected, and compiler, linker, canonical SDK
-  settings, `libLTO`, and the bounded Clang resource tree are hashed. Compiler
-  subprocesses have cleared environments plus CPU, memory, file, output, process-
-  group, and wall-time bounds.
+  settings, `libLTO`, and the bounded Clang resource tree are hashed. On Linux
+  only a native GCC driver without a sysroot is qualified, and the driver must be
+  root-owned and not writable by the runtime user before identity discovery runs
+  it. Discovery runs only side-effect-free driver queries (`-dumpmachine`,
+  `-dumpspecs`, `-print-*`) under the compiler environment below; the source
+  reaches no toolchain program before preparation approval. The preparation
+  identity hashes the driver (with its built-in specs), the PATH-resolved assembler
+  and linker, the whole `cc1`/`collect2`/LTO directory, the whole GCC install
+  directory, and the startfiles and libraries a shared link resolves outside them
+  (`crti.o`, `crtn.o`, `libc.so`, `libc_nonshared.a`, `libgcc_s.so.1`). Every
+  program and library search directory must stay root-owned and unwritable, with
+  no dangling link on the way. Refused: linker indirections (`real-ld`,
+  `collect-ld`), internal programs, the LTO plugin, or a specs file outside the
+  hashed directories, and startfiles the driver cannot locate. Before and after
+  every compiler run the recorded files are re-hashed, their root immutability
+  and the PATH resolution of assembler and linker re-checked; discovery is not
+  repeated, so a root-level install that adds a new file earlier on a search path
+  between approval and use is not detected. Clang on Linux is not yet qualified.
+  Compiler subprocesses have cleared environments, run in their private scratch
+  directory (never the project), and have CPU, memory, file, output, process-group,
+  and wall-time bounds.
 - C artifacts use unique private directories and are unlinked immediately after
   successful or failed `dlopen` on Unix; handles are interpreter-local. Signed
   Unix prebuilt libraries bind the primary image bytes, while transitive dynamic
-  dependencies remain part of the host loader/system-runtime TCB. Linux source
-  compilation is disabled until the full driver/linker/assembler/specs/resource/
-  sysroot closure is bound. Windows source and prebuilt execution are disabled
+  dependencies remain part of the host loader/system-runtime TCB, as do the shared
+  libraries the qualified toolchain programs themselves load and the C runtime
+  (`libc.so.6`, the dynamic loader) that `libc.so` names. Source compilation on
+  Unix hosts other than macOS and Linux stays disabled until its toolchain closure
+  is bound. Windows source and prebuilt execution are disabled
   until safe dependency search, private ACLs, cleanup, and toolchain identity are
   implemented. Governed and DAP C calls reject before discovery on every host.
 
@@ -201,12 +222,12 @@ out-of-process `node.host` tier. C and C++ enter through stable C ABI wrappers;
 raw C++ ABI binding is not a Sema surface.
 
 The current `c.abi` slice is intentionally narrower than that target. It accepts
-only declaration-derived homogeneous scalar/vector signatures. Qualified macOS
-source is compiled from the admitted translation; signed Unix prebuilt bytes are
+only declaration-derived homogeneous scalar/vector signatures. Qualified macOS and
+Linux (GCC) source is compiled from the admitted translation; signed Unix prebuilt bytes are
 copied into a private unique artifact. Unix loads immediately unlink the image and
 keep the handle only for the interpreter lifetime. It never trusts a persistent
-`.sema/native` cache. Linux source and Windows C execution fail before toolchain or
-loader entry. Governed runs and DAP sessions reject in-process C even earlier,
+`.sema/native` cache. Source on other Unix hosts and all Windows C execution fail
+before toolchain or loader entry. Governed runs and DAP sessions reject in-process C even earlier,
 until an isolated worker can provide a real policy boundary and keep native stdout
 away from framed debug traffic.
 

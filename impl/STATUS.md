@@ -5,6 +5,34 @@
 > editor tooling, end-to-end, all examples functional). Update this file after
 > every milestone step — it is the durable thread across work sessions.
 
+## 2026-12-09 Linux GCC C source qualification
+
+- `c.abi` source bridges now compile on Linux with a native GCC driver. Before any
+  query runs, the driver must be root-owned and unwritable; discovery then asks it
+  only side-effect-free questions (`-dumpmachine`, `-dumpspecs`, `-print-*`).
+  Preparation approval binds the driver (with its built-in specs), the PATH-resolved
+  assembler and linker, the whole `cc1`/`collect2`/LTO and install directories, and
+  the startfiles and libraries a shared link resolves outside them. Every search
+  directory must stay root-immutable, with no dangling link on the way.
+- Before and after each compiler run the recorded files are re-hashed and the
+  assembler/linker PATH resolution re-checked. Discovery is not repeated, so a
+  root-level install that adds an earlier file on a search path mid-session is not
+  detected. Compiler children now run in their private scratch directory, so ld
+  never opens bare linker-script members from the project.
+- Refused: Clang on Linux, sysroot or cross GCC, `real-ld`/`collect-ld` indirection,
+  internal programs, the LTO plugin, or a specs file outside the bound directories,
+  and startfiles the driver cannot locate. Shared libraries of the toolchain programs
+  and the C runtime `libc.so` names stay in the host-loader TCB.
+- `hybrid-interop` (portable lane) therefore runs its real C bridge on Linux, which
+  the release gate's Linux corpus run requires.
+- Verification (aarch64 Ubuntu 24.04, GCC 13.3): 14 `cabi` units, 8 of them new
+  (identity binding, post-approval change detection, root-immutable driver, link
+  inputs and search directories, a refusal per closure escape through substituted
+  driver answers, working directory); 14 `c_abi` integration tests now enabled on
+  Linux; the manifest gate for `hybrid-interop` in tree and VM-parity mode. Each
+  new guard was broken once and its test went red. The x86_64 release-gate runner
+  is exercised by this change's release-gate run, not yet locally.
+
 ## 2026-10-12 Shared language intelligence and compiler lint
 
 - One bounded, non-executing source catalog/index now serves project-aware
