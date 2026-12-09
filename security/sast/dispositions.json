@@ -2,31 +2,31 @@
   "schema": "sema.sast-dispositions/v1",
   "reviews": [
     {
-      "fingerprint": "2749280b1689fdbc4c977efdaacba33db617aab06edcf3a026d95a2d678465d1",
+      "fingerprint": "549b545af2e92cf125adf9f245f7d31196aa0e23a74c541fcbc8b4abc2651156",
       "language": "rust",
       "status": "false-positive",
       "reviewer": "agent:sema11-gates-2026-12-08",
       "rationale": "std::mem::zeroed() builds a libc::rlimit, a plain C struct of two integer fields for which all-zero is a valid value; getrlimit overwrites it before any read and failure returns early, so no uninitialized or invalid value is ever observed.",
-      "reviewed": "2026-12-08",
-      "expires": "2027-03-08"
+      "reviewed": "2026-12-09",
+      "expires": "2027-03-09"
     },
     {
-      "fingerprint": "a63b0654a9a945b7752b7036e758cc9c7ca02c70634cfcdd28708cd688d79aa5",
+      "fingerprint": "62393eb7b098189d722e0c278459e1e28f922ddab2909d615ea426f891e402a0",
       "language": "rust",
       "status": "false-positive",
       "reviewer": "agent:sema11-gates-2026-12-08",
       "rationale": "std::mem::zeroed() builds a libc::rlimit, a plain C struct of two integer fields for which all-zero is a valid value; getrlimit overwrites it before any read and failure returns early, so no uninitialized or invalid value is ever observed.",
-      "reviewed": "2026-12-08",
-      "expires": "2027-03-08"
+      "reviewed": "2026-12-09",
+      "expires": "2027-03-09"
     },
     {
-      "fingerprint": "291582a557779cdc1fe8706695d01aef174a655adf3df18e0b5e4e523dcaa861",
+      "fingerprint": "f5e411183cb4a247b5d5719886c81190f4f63305050e0d750ff39cffbdbcd4ed",
       "language": "rust",
       "status": "false-positive",
       "reviewer": "agent:sema11-gates-2026-12-08",
       "rationale": "std::mem::zeroed() builds a libc::rlimit, a plain C struct of two integer fields for which all-zero is a valid value; getrlimit overwrites it before any read and failure returns early, so no uninitialized or invalid value is ever observed.",
-      "reviewed": "2026-12-08",
-      "expires": "2027-03-08"
+      "reviewed": "2026-12-09",
+      "expires": "2027-03-09"
     },
     {
       "fingerprint": "06be87956ad980ede72a4b16c8f344656e4bac782186fc894adf3a51aa41f559",
