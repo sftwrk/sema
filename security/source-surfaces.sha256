@@ -3,7 +3,7 @@
 # workflow downloads. Any set or content change requires security review.
 # Format: SHA-256, two spaces, repository-relative path.
 949a710d7b1875605fb1c1c63331d2fe239a025d0c382d04a851f3da11ef2713  .github/workflows/harness.yml
-a77739b92aecce893f98b47e29aa3403e0b266828677f9ee95a4a7579c52897d  .github/workflows/release-gate.yml
+6f9489ef6b3b38fcbd7ebe1dc8ff3a7e65056659a190e47a356283b6bdc526c4  .github/workflows/release-gate.yml
 1b201c10a54c967e29e8c861b869c4d93dc2c49bb975cb8627adfb9635fe129d  .github/workflows/release.yml
 ee861e9b97c82b4912388aaf5929f6de7fb5e9a8e9237cc5dc1af4f1d95795e2  .github/workflows/security-analysis.yml
 3f254732043b3a84e453801367088e808b30b3cc72790692a24e970f62dda5b8  Cargo.toml
