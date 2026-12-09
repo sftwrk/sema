@@ -852,19 +852,7 @@ fn gcc_toolchain_digests(
     let linker = native_tool_digest(Path::new(linker_path), "C linker")?;
     entries.push((format!("linker:{linker_path}"), linker.clone()));
     let mut budget = ToolchainBudget::default();
-    // A tree inside the other (`--libexecdir=/usr/lib`) is walked once, as part of the outer one.
-    let (libexec, install) = (
-        Path::new(&layout.libexec_dir),
-        Path::new(&layout.install_dir),
-    );
-    let trees: Vec<&String> = if install.starts_with(libexec) {
-        vec![&layout.libexec_dir]
-    } else if libexec.starts_with(install) {
-        vec![&layout.install_dir]
-    } else {
-        vec![&layout.libexec_dir, &layout.install_dir]
-    };
-    for directory in trees {
+    for directory in gcc_manifest_trees(&layout.libexec_dir, &layout.install_dir) {
         let root = Path::new(directory);
         let mut tree = Vec::new();
         collect_toolchain_manifest_entries(root, root, &mut tree, &mut budget)?;
@@ -932,7 +920,13 @@ fn gcc_query(identity: &CCompilerIdentity, query: &str) -> Result<String, String
 
 #[cfg(target_os = "linux")]
 fn require_gcc_driver(version: &str, path: &str) -> Result<(), String> {
-    if version.to_ascii_lowercase().contains("clang")
+    // GCC opens with `<program> (<package version>) <version>`; other GNU tools (ccache) do not.
+    let banner = version.lines().next().unwrap_or_default();
+    let gcc_banner = banner.split_once(") ").is_some_and(|(program, rest)| {
+        program.contains(" (") && rest.starts_with(|c: char| c.is_ascii_digit())
+    });
+    if !gcc_banner
+        || version.to_ascii_lowercase().contains("clang")
         || !version.contains("Free Software Foundation")
     {
         return Err(format!(
@@ -1043,11 +1037,25 @@ fn native_tool_digest(path: &Path, label: &str) -> Result<String, String> {
     Ok(digest)
 }
 
+/// The hashed toolchain trees. One inside the other (`--libexecdir=/usr/lib`, as in GCC 11 on
+/// Ubuntu 22.04, where `cc1` sits in the install directory) is walked once, as part of the outer.
+#[cfg(target_os = "linux")]
+fn gcc_manifest_trees<'a>(libexec: &'a str, install: &'a str) -> Vec<&'a str> {
+    if Path::new(install).starts_with(libexec) {
+        vec![libexec]
+    } else if Path::new(libexec).starts_with(install) {
+        vec![install]
+    } else {
+        vec![libexec, install]
+    }
+}
+
 /// A search directory may not exist; then its nearest existing ancestor must be root-immutable,
 /// so only root could create it ahead of the bound files.
 #[cfg(target_os = "linux")]
 fn verify_toolchain_search_dir(raw: &str) -> Result<(), String> {
-    let mut candidate = PathBuf::from(raw);
+    // Components drop a trailing `/`, through which lstat would follow a dangling last link.
+    let mut candidate: PathBuf = Path::new(raw).components().collect();
     loop {
         match candidate.canonicalize() {
             Ok(existing) => {
@@ -1908,7 +1916,15 @@ fn read_verified_sha256(path: &Path, want: &str) -> Result<Vec<u8>, String> {
 }
 
 fn private_artifact_dir() -> Result<PathBuf, String> {
+    // Compiler children run inside this directory, so a relative TMPDIR must not stay relative.
     let base = std::env::temp_dir();
+    let base = if base.is_absolute() {
+        base
+    } else {
+        std::env::current_dir()
+            .map_err(|error| format!("resolve the temporary directory: {error}"))?
+            .join(base)
+    };
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -2394,7 +2410,11 @@ mod tests {
         let dangling =
             verify_toolchain_search_dir(root.join("dangling/lib").to_str().unwrap()).unwrap_err();
         assert!(writable.contains("must be root-owned"), "{writable}");
+        let trailing =
+            verify_toolchain_search_dir(&format!("{}/", root.join("dangling").display()))
+                .unwrap_err();
         assert!(dangling.contains("dangling entry"), "{dangling}");
+        assert!(trailing.contains("dangling entry"), "{trailing}");
         verify_toolchain_search_dir("/usr/sema-absent-search-dir/lib/").unwrap();
         if let Some(identity) = system_gcc_identity() {
             let mut extended = identity;
@@ -2579,6 +2599,45 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn gcc_manifest_walks_nested_toolchain_trees_once() {
+        let (libexec, install) = ("/usr/libexec/gcc/t/13", "/usr/lib/gcc/t/13");
+        assert_eq!(gcc_manifest_trees(libexec, install), vec![libexec, install]);
+        assert_eq!(gcc_manifest_trees(install, install), vec![install]);
+        assert_eq!(gcc_manifest_trees("/usr/lib", install), vec!["/usr/lib"]);
+        assert_eq!(
+            gcc_manifest_trees(install, "/usr/lib/gcc"),
+            vec!["/usr/lib/gcc"]
+        );
+        assert_eq!(
+            gcc_manifest_trees("/usr/lib/gcc/t/1", "/usr/lib/gcc/t/13"),
+            vec!["/usr/lib/gcc/t/1", "/usr/lib/gcc/t/13"]
+        );
+        // GCC 11 on Ubuntu 22.04: cc1, collect2 and the LTO programs live in the install directory.
+        let lib = "/usr/lib/gcc/t/13";
+        let plan = plan_gcc_toolchain(
+            &FakeGcc::ubuntu()
+                .with("-print-prog-name=cc1", &format!("{lib}/cc1"))
+                .with("-print-prog-name=collect2", &format!("{lib}/collect2"))
+                .with(
+                    "-print-prog-name=lto-wrapper",
+                    &format!("{lib}/lto-wrapper"),
+                )
+                .with(
+                    "readable:liblto_plugin.so",
+                    &format!("{lib}/liblto_plugin.so"),
+                ),
+            "/usr/bin/gcc",
+        )
+        .unwrap();
+        assert_eq!(plan.layout.libexec_dir, lib);
+        assert_eq!(
+            gcc_manifest_trees(&plan.layout.libexec_dir, &plan.layout.install_dir),
+            vec![lib]
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn gcc_driver_answers_are_parsed_strictly() {
         let gcc = "cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0\nCopyright (C) 2023 Free Software Foundation, Inc.\n";
         assert!(require_gcc_driver(gcc, "/usr/bin/gcc").is_ok());
@@ -2587,6 +2646,10 @@ mod tests {
             .unwrap_err()
             .contains("qualified only for the GCC driver"));
         let arch = std::env::consts::ARCH;
+        let red_hat = "gcc (GCC) 13.2.1 20231205 (Red Hat 13.2.1-6)\nCopyright (C) 2023 Free Software Foundation, Inc.\n";
+        assert!(require_gcc_driver(red_hat, "/usr/bin/gcc").is_ok());
+        let ccache = "ccache version 4.9.1\nCopyright (C) 2002-2007 Andrew Tridgell\nThis program is free software; see the GNU General Public License (Free Software Foundation).\n";
+        assert!(require_gcc_driver(ccache, "/usr/bin/cc").is_err());
         assert!(require_native_machine(&format!("{arch}-linux-gnu")).is_ok());
         assert!(require_native_machine(&format!("{arch}-redhat-linux")).is_ok());
         assert!(require_native_machine(&format!("{arch}-suse-linux")).is_ok());

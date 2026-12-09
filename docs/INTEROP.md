@@ -175,8 +175,9 @@ The current runtime boundary is deliberately narrower than the target design:
   hashed directories, and startfiles the driver cannot locate. Before and after
   every compiler run the recorded files are re-hashed, their root immutability
   and the PATH resolution of assembler and linker re-checked; discovery is not
-  repeated, so a root-level install that adds a new file earlier on a search path
-  between approval and use is not detected. Clang on Linux is not yet qualified.
+  repeated while an interpreter session reuses the approved identity, so a
+  root-level install that adds a new file earlier on a search path in that time
+  is not detected. Clang on Linux is not yet qualified.
   Compiler subprocesses have cleared environments, run in their private scratch
   directory (never the project), and have CPU, memory, file, output, process-group,
   and wall-time bounds.

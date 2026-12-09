@@ -25,13 +25,16 @@
   and the C runtime `libc.so` names stay in the host-loader TCB.
 - `hybrid-interop` (portable lane) therefore runs its real C bridge on Linux, which
   the release gate's Linux corpus run requires.
-- Verification (aarch64 Ubuntu 24.04, GCC 13.3): 14 `cabi` units, 8 of them new
+- Verification (aarch64 Ubuntu 24.04, GCC 13.3): 15 `cabi` units, 9 of them new
   (identity binding, post-approval change detection, root-immutable driver, link
   inputs and search directories, a refusal per closure escape through substituted
-  driver answers, working directory); 14 `c_abi` integration tests now enabled on
-  Linux; the manifest gate for `hybrid-interop` in tree and VM-parity mode. Each
-  new guard was broken once and its test went red. The x86_64 release-gate runner
-  is exercised by this change's release-gate run, not yet locally.
+  driver answers, nested toolchain trees, working directory); 14 `c_abi`
+  integration tests now enabled on Linux; the manifest gate for `hybrid-interop`
+  in tree and VM-parity mode. Each new guard was broken once and its test went
+  red. In an Ubuntu 22.04 container (GCC 11.4, `cc1` inside the install
+  directory, the layout of the release gate's hosted `ubuntu-22.04` image) the 15
+  `cabi` units and 14 `c_abi` tests also pass; that run was aarch64, so x86_64 is
+  exercised first by the release-gate runs.
 
 ## 2026-10-12 Shared language intelligence and compiler lint
 
