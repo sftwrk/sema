@@ -166,7 +166,7 @@ A real Actions executor additionally records `server_url`, `repository`,
 `run_id`, `run_attempt`, `job`, `runner_name`, `runner_os`, and `runner_arch`
 from its execution context. This is provenance, not cryptographic attestation.
 For example Darwin 25 records Darwin 25 and its actual macOS product version;
-it does not claim to be `macos-14` or prove macOS 14 compatibility.
+it does not claim to be `macos-15` or prove macOS 15 compatibility.
 
 Shard, raw-report, and final contracts are respectively
 `sema.scientific-platform-evidence-shard/v3`,

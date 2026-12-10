@@ -157,16 +157,31 @@ jobs:
         echo "RUSTUP_HOME=$RUNNER_TEMP/sema-rustup" >> "$GITHUB_ENV"
         echo "CARGO_HOME=$RUNNER_TEMP/sema-cargo" >> "$GITHUB_ENV"
     - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      if: runner.os == 'Linux'
       with:
         python-version: 3.12.12
-        architecture: ${{ contains(matrix.targets, 'aarch64-apple-darwin') && 'arm64' || 'x64' }}
+        architecture: x64
+    # python.org publishes no macOS or Windows binaries for 3.12 security releases after
+    # 3.12.10, so setup-python has 3.12.12 only for Linux; elsewhere the pinned uv installs
+    # its managed CPython 3.12.12.
+    - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
+      if: runner.os != 'Linux'
+      with:
+        version: 0.9.17
+        enable-cache: false
     - name: Create job venv
       shell: bash
       run: |
-        python -m venv "$RUNNER_TEMP/venv"
         case "$RUNNER_OS" in
-          Windows) venv_python="$RUNNER_TEMP/venv/Scripts/python.exe" ;;
-          *) venv_python="$RUNNER_TEMP/venv/bin/python" ;;
+          Linux)
+            python -m venv "$RUNNER_TEMP/venv"
+            venv_python="$RUNNER_TEMP/venv/bin/python" ;;
+          Windows)
+            uv venv --managed-python --python 3.12.12 "$RUNNER_TEMP/venv"
+            venv_python="$RUNNER_TEMP/venv/Scripts/python.exe" ;;
+          *)
+            uv venv --managed-python --python 3.12.12 "$RUNNER_TEMP/venv"
+            venv_python="$RUNNER_TEMP/venv/bin/python" ;;
         esac
         "$venv_python" --version
         echo "SEMA_WORKFLOW_PYTHON=$venv_python" >> "$GITHUB_ENV"

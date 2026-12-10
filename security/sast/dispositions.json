@@ -56,22 +56,22 @@
       "expires": "2027-03-08"
     },
     {
-      "fingerprint": "108dc4634e02073111c34f02b5172b2039e0cc1d8e7c8865a1acf64d8177edaa",
+      "fingerprint": "d0312a4c902e04d4f6d03978abd0d9c8c499261122112703720866154d5ff5e9",
       "language": "actions",
       "status": "false-positive",
       "reviewer": "agent:sema11-gates-2026-12-08",
       "rationale": "cargo-dist generated step: matrix.packages_install comes from the plan job's dist plan over this repository's own dist configuration. On a tag ref, the only ref that can publish, the plan job runs on the pinned GitHub-hosted image (validate_workflow_structure.py VARIABLE_RUNNER); on pull requests and on a manual run of a branch it may run on the organization's own runner, in runs that have read-only permissions, no secrets and never publish. Publishing jobs run only on maintainer workflow_dispatch of a tag.",
-      "reviewed": "2026-12-08",
-      "expires": "2027-03-08"
+      "reviewed": "2026-12-10",
+      "expires": "2027-03-10"
     },
     {
-      "fingerprint": "6cf86d9a70119290a6636696248b1699d2ef56c3a4df87ab4c2169fb587d65ed",
+      "fingerprint": "42ec7c1b07d2271b6835ae3707a3cb4310662a12a6fa57816861e2376cb9a8d3",
       "language": "actions",
       "status": "false-positive",
       "reviewer": "agent:sema11-gates-2026-12-08",
       "rationale": "cargo-dist generated container expression: the repository's dist configuration declares no build container for any target, so matrix.container is null and the job runs without a container on the runner the dist plan names, a pinned GitHub-hosted image. The plan that supplies the matrix is itself produced on the pinned GitHub-hosted image for every tag ref (validate_workflow_structure.py VARIABLE_RUNNER); off a tag it may be produced on the organization's own runner, in runs that cannot publish.",
-      "reviewed": "2026-12-08",
-      "expires": "2027-03-08"
+      "reviewed": "2026-12-10",
+      "expires": "2027-03-10"
     },
     {
       "fingerprint": "c169e4640f8ae81841448a0906a8576863293e9d58b4023f7b2a915881c80723",
