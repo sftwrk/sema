@@ -85,7 +85,7 @@ def required_commands(key):
     }
     require(phase in fixed, 'unknown phase identity')
     if phase == 'verify':
-        fixed[phase] |= {'validate_conformance', 'test_validate_conformance', 'validate_scientific_conformance', 'test_validate_scientific_conformance', 'test_scientific_machine_evidence', 'test_workflow_gate', 'test_workflow_artifacts', 'test_publish_release', 'test_workflow_structure', 'test_run_local_sast'}
+        fixed[phase] |= {'validate_conformance', 'test_validate_conformance', 'validate_scientific_conformance', 'test_validate_scientific_conformance', 'test_scientific_machine_evidence', 'test_workflow_gate', 'test_workflow_artifacts', 'test_publish_release', 'test_workflow_structure', 'test_run_local_sast', 'test_install_cargo_dist'}
         for project in ('science-oracles', 'framework-oracles', 'quarks-oracle'):
             fixed[phase] |= {'python-' + project, 'sync-' + project, project + '-python-version'}
     if key == 'security-analysis:actions':
@@ -506,7 +506,7 @@ class Gate:
         require(portable_report['schema'] == CORPUS_SCHEMA, 'implementation producer requires current corpus schema')
         self.qualification = implementation_qualification(portable_report)
         self.run('scientific', ['bash', 'scripts/run_scientific_release_gates.sh'], env={'CARGO_TARGET_DIR': str(self.work / 'scientific-target')})
-        for name in ('validate_conformance', 'test_validate_conformance', 'validate_scientific_conformance', 'test_validate_scientific_conformance', 'test_scientific_machine_evidence', 'test_workflow_gate', 'test_workflow_artifacts', 'test_publish_release', 'test_workflow_structure', 'test_run_local_sast'):
+        for name in ('validate_conformance', 'test_validate_conformance', 'validate_scientific_conformance', 'test_validate_scientific_conformance', 'test_scientific_machine_evidence', 'test_workflow_gate', 'test_workflow_artifacts', 'test_publish_release', 'test_workflow_structure', 'test_run_local_sast', 'test_install_cargo_dist'):
             interpreter = self.env['SEMA_AUTOGEN_PYTHON'] if name == 'test_workflow_structure' else self.python
             self.run(name, [interpreter, 'scripts/' + name + '.py'])
         self.run('rustfmt', [cargo, 'fmt', '--all', '--', '--check'])

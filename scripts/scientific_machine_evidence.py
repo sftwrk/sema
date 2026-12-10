@@ -79,7 +79,7 @@ PLATFORMS = {
 }
 REQUIRED_PLATFORMS = tuple(PLATFORMS)
 
-SUCCESS_SOURCE = """def main() -> any !{}:
+SUCCESS_SOURCE = """def main() -> any !{observe.record}:
     a = modint(-3, 7)
     b = Modular(5, 7)
     print(a.value)
