@@ -8681,23 +8681,24 @@
       "lock": "docs-site/package-lock.json",
       "package_key": "node_modules/css-what",
       "name": "css-what",
-      "version": "7.0.0",
-      "previous_version": "6.2.2",
-      "source": "https://registry.npmjs.org/css-what/-/css-what-7.0.0.tgz",
-      "sri": "sha512-wD5oz5xibMOPHzy13CyGmogB3phdvcDaB5t0W/Nr5Z2O/agcB8YwOz6e2Lsp10pNDzBoDO9nVa3RGs/2BttpHQ==",
+      "version": "8.1.0",
+      "previous_version": "7.0.0",
+      "source": "https://registry.npmjs.org/css-what/-/css-what-8.1.0.tgz",
+      "sri": "sha512-P7VMq265N8+Qgb8o6dPpyGgq4oPa8kLaLKOadQva5Tk+JwPALXRh9TIqN3U4moxXJIUFrMFbgqg9D54FuWpGgQ==",
       "declared_license": "BSD-2-Clause",
       "changed": true,
-      "tarball_sha256": "e731ee3fe56f196edd6dc46e8ad25d4e19a7fb1e350f5b99195334318f86df2c",
-      "tarball_bytes": 34289,
+      "tarball_sha256": "4875cfe1d74d81e3b1a0efeaa4407b099410ff7ffbabb1adc163d989bf71b33c",
+      "tarball_bytes": 40655,
       "metadata": {
         "name": "css-what",
-        "version": "7.0.0",
+        "version": "8.1.0",
         "description": "a CSS selector parser",
         "repository": {
           "type": "git",
           "url": "https://github.com/fb55/css-what"
         },
         "funding": {
+          "type": "github",
           "url": "https://github.com/sponsors/fb55"
         },
         "license": "BSD-2-Clause",
@@ -8705,72 +8706,47 @@
         "sideEffects": false,
         "type": "module",
         "exports": {
-          "./package.json": "./package.json",
           ".": {
-            "import": {
-              "types": "./dist/esm/index.d.ts",
-              "default": "./dist/esm/index.js"
-            },
-            "require": {
-              "types": "./dist/commonjs/index.d.ts",
-              "default": "./dist/commonjs/index.js"
-            }
-          }
+            "types": "./dist/index.d.ts",
+            "default": "./dist/index.js"
+          },
+          "./package.json": "./package.json"
         },
-        "main": "./dist/commonjs/index.js",
-        "module": "./dist/esm/index.js",
-        "types": "./dist/commonjs/index.d.ts",
+        "main": "./dist/index.js",
+        "types": "./dist/index.d.ts",
         "files": [
           "dist",
           "src"
         ],
         "scripts": {
-          "format": "npm run format:es && npm run format:prettier",
+          "build": "tsc",
+          "format": "npm run format:es && npm run format:biome",
+          "format:biome": "biome check --write .",
           "format:es": "npm run lint:es -- --fix",
-          "format:prettier": "npm run prettier -- --write",
-          "lint": "npm run lint:tsc && npm run lint:es && npm run lint:prettier",
+          "lint": "npm run lint:es && npm run lint:ts && npm run lint:biome",
+          "lint:biome": "biome check .",
           "lint:es": "eslint src",
-          "lint:prettier": "npm run prettier -- --check",
-          "lint:tsc": "tsc --noEmit",
-          "prepublishOnly": "tshy",
-          "prettier": "prettier '**/*.{ts,md,json,yml}'",
+          "lint:ts": "tsc --noEmit -p tsconfig.eslint.json",
+          "prepublishOnly": "npm run build",
           "test": "npm run test:vi && npm run lint",
           "test:vi": "vitest run"
         },
-        "prettier": {
-          "tabWidth": 4
-        },
         "devDependencies": {
-          "@types/node": "^22.15.30",
-          "@typescript-eslint/eslint-plugin": "^7.18.0",
-          "@typescript-eslint/parser": "^7.18.0",
-          "@vitest/coverage-v8": "^3.2.4",
-          "eslint": "^8.57.1",
-          "eslint-config-prettier": "^10.1.5",
-          "eslint-plugin-n": "^17.20.0",
-          "eslint-plugin-unicorn": "^55.0.0",
-          "prettier": "^3.6.2",
-          "tshy": "^3.0.2",
-          "typescript": "^5.8.3",
-          "vitest": "^3.2.4"
+          "@biomejs/biome": "^2.6.9",
+          "@eslint/compat": "^2.1.1",
+          "@feedic/eslint-config": "^0.5.0",
+          "@types/node": "^26.6.11",
+          "eslint": "^10.16.0",
+          "eslint-config-biome": "^2.1.3",
+          "typescript": "^6.0.3",
+          "typescript-eslint": "^8.74.0",
+          "vitest": "^5.1.2"
         },
         "engines": {
-          "node": ">= 6"
-        },
-        "tshy": {
-          "exclude": [
-            "**/*.spec.ts",
-            "**/__fixtures__/*",
-            "**/__tests__/*",
-            "**/__snapshots__/*"
-          ],
-          "exports": {
-            "./package.json": "./package.json",
-            ".": "./src/index.ts"
-          }
+          "node": ">=20.19.0"
         }
       },
-      "metadata_sha256": "84e94951ab88b87e519f27e080acd5173e05810662503589726d709451876b61",
+      "metadata_sha256": "83b6d85f0eeacc9891723c911d27f8b4c53583b193813a754e542112e8e361ab",
       "notices": [
         {
           "path": "package/LICENSE",
@@ -8779,12 +8755,12 @@
           "text": "Copyright (c) Felix Böhm\nAll rights reserved.\n\nRedistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:\n\nRedistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.\n\nRedistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.\n\nTHIS IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS \"AS IS\" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS,\nEVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.\n"
         }
       ],
-      "member_count": 38,
-      "readme": "# css-what\n\n[![Node.js CI](https://github.com/fb55/css-what/actions/workflows/nodejs-test.yml/badge.svg)](https://github.com/fb55/css-what/actions/workflows/nodejs-test.yml)\n[![Coverage](https://img.shields.io/coveralls/github/fb55/css-what/master)](https://coveralls.io/github/fb55/css-what?branch=master)\n\nA CSS selector parser.\n\n## Example\n\n```js\nimport * as CSSwhat from \"css-what\";\n\nCSSwhat.parse(\"foo[bar]:baz\")\n\n~> [\n    [\n        { type: \"tag\", name: \"foo\" },\n        {\n            type: \"attribute\",\n            name: \"bar\",\n            action: \"exists\",\n            value: \"\",\n            ignoreCase: null\n        },\n        { type: \"pseudo\", name: \"baz\", data: null }\n    ]\n]\n```\n\n## API\n\n**`CSSwhat.parse(selector)` - Parses `selector`.**\n\nThe function returns a two-dimensional array. The first array represents selectors separated by commas (eg. `sub1, sub2`), the second contains the relevant tokens for that selector. Possible token types are:\n\n| name                | properties                              | example       | output                                                                                   |\n| ------------------- | --------------------------------------- | ------------- | ---------------------------------------------------------------------------------------- |\n| `tag`               | `name`                                  | `div`         | `{ type: 'tag', name: 'div' }`                                                           |\n| `universal`         | -                                       | `*`           | `{ type: 'universal' }`                                                                  |\n| `pseudo`            | `name`, `data`                          | `:name(data)` | `{ type: 'pseudo', name: 'name', data: 'data' }`                                         |\n| `pseudo`            | `name`, `data`                          | `:name`       | `{ type: 'pseudo', name: 'name', data: null }`                                           |\n| `pseudo-element`    | `name`                                  | `::name`      | `{ type: 'pseudo-element', name: 'name' }`                                               |\n| `attribute`         | `name`, `action`, `value`, `ignoreCase` | `[attr]`      | `{ type: 'attribute', name: 'attr', action: 'exists', value: '', ignoreCase: false }`    |\n| `attribute`         | `name`, `action`, `value`, `ignoreCase` | `[attr=val]`  | `{ type: 'attribute', name: 'attr', action: 'equals', value: 'val', ignoreCase: false }` |\n| `attribute`         | `name`, `action`, `value`, `ignoreCase` | `[attr^=val]` | `{ type: 'attribute', name: 'attr', action: 'start', value: 'val', ignoreCase: false }`  |\n| `attribute`         | `name`, `action`, `value`, `ignoreCase` | `[attr$=val]` | `{ type: 'attribute', name: 'attr', action: 'end', value: 'val', ignoreCase: false }`    |\n| `child`             | -                                       | `>`           | `{ type: 'child' }`                                                                      |\n| `parent`            | -                                       | `<`           | `{ type: 'parent' }`                                                                     |\n| `sibling`           | -                                       | `~`           | `{ type: 'sibling' }`                                                                    |\n| `adjacent`          | -                                       | `+`           | `{ type: 'adjacent' }`                                                                   |\n| `descendant`        | -                                       |               | `{ type: 'descendant' }`                                                                 |\n| `column-combinator` | -                                       | `\\|\\|`        | `{ type: 'column-combinator' }`                                                          |\n\n**`CSSwhat.stringify(selector)` - Turns `selector` back into a string.**\n\n---\n\nLicense: BSD-2-Clause\n\n## Security contact information\n\nTo report a security vulnerability, please use the [Tidelift security contact](https://tidelift.com/security).\nTidelift will coordinate the fix and disclosure.\n\n## `css-what` for enterprise\n\nAvailable as part of the Tidelift Subscription\n\nThe maintainers of `css-what` and thousands of other packages are working with Tidelift to deliver commercial support and maintenance for the open source dependencies you use to build your applications. Save time, reduce risk, and improve code health, while paying the maintainers of the exact dependencies you use. [Learn more.](https://tidelift.com/subscription/pkg/npm-css-what?utm_source=npm-css-what&utm_medium=referral&utm_campaign=enterprise&utm_term=repo)\n",
+      "member_count": 28,
+      "readme": "# css-what\n\n[![Node.js CI](https://github.com/fb55/css-what/actions/workflows/nodejs-test.yml/badge.svg)](https://github.com/fb55/css-what/actions/workflows/nodejs-test.yml)\n[![Coverage](https://img.shields.io/coveralls/github/fb55/css-what/master)](https://coveralls.io/github/fb55/css-what?branch=master)\n\nA CSS selector parser.\n\n## Example\n\n```js\nimport * as CSSwhat from \"css-what\";\n\nCSSwhat.parse(\"foo[bar]:baz\");\n\n~> [\n    [\n        { type: \"tag\", name: \"foo\" },\n        {\n            type: \"attribute\",\n            name: \"bar\",\n            action: \"exists\",\n            value: \"\",\n            ignoreCase: null\n        },\n        { type: \"pseudo\", name: \"baz\", data: null }\n    ]\n]\n```\n\n## API\n\n**`CSSwhat.parse(selector)` - Parses `selector`.**\n\nThe function returns a two-dimensional array. The first array represents selectors separated by commas (eg. `sub1, sub2`), the second contains the relevant tokens for that selector. Possible token types are:\n\n| name                | properties                              | example       | output                                                                                   |\n| ------------------- | --------------------------------------- | ------------- | ---------------------------------------------------------------------------------------- |\n| `tag`               | `name`                                  | `div`         | `{ type: 'tag', name: 'div' }`                                                           |\n| `universal`         | -                                       | `*`           | `{ type: 'universal' }`                                                                  |\n| `pseudo`            | `name`, `data`                          | `:name(data)` | `{ type: 'pseudo', name: 'name', data: 'data' }`                                         |\n| `pseudo`            | `name`, `data`                          | `:name`       | `{ type: 'pseudo', name: 'name', data: null }`                                           |\n| `pseudo-element`    | `name`                                  | `::name`      | `{ type: 'pseudo-element', name: 'name' }`                                               |\n| `attribute`         | `name`, `action`, `value`, `ignoreCase` | `[attr]`      | `{ type: 'attribute', name: 'attr', action: 'exists', value: '', ignoreCase: false }`    |\n| `attribute`         | `name`, `action`, `value`, `ignoreCase` | `[attr=val]`  | `{ type: 'attribute', name: 'attr', action: 'equals', value: 'val', ignoreCase: false }` |\n| `attribute`         | `name`, `action`, `value`, `ignoreCase` | `[attr^=val]` | `{ type: 'attribute', name: 'attr', action: 'start', value: 'val', ignoreCase: false }`  |\n| `attribute`         | `name`, `action`, `value`, `ignoreCase` | `[attr$=val]` | `{ type: 'attribute', name: 'attr', action: 'end', value: 'val', ignoreCase: false }`    |\n| `child`             | -                                       | `>`           | `{ type: 'child' }`                                                                      |\n| `parent`            | -                                       | `<`           | `{ type: 'parent' }`                                                                     |\n| `sibling`           | -                                       | `~`           | `{ type: 'sibling' }`                                                                    |\n| `adjacent`          | -                                       | `+`           | `{ type: 'adjacent' }`                                                                   |\n| `descendant`        | -                                       |               | `{ type: 'descendant' }`                                                                 |\n| `column-combinator` | -                                       | `\\|\\|`        | `{ type: 'column-combinator' }`                                                          |\n\n**`CSSwhat.stringify(selector)` - Turns `selector` back into a string.**\n\n---\n\nLicense: BSD-2-Clause\n\n## Security contact information\n\nTo report a security vulnerability, please use the [Tidelift security contact](https://tidelift.com/security).\nTidelift will coordinate the fix and disclosure.\n",
       "installed": {
         "path": "docs-site/node_modules/css-what",
-        "version": "7.0.0",
-        "metadata_sha256": "84e94951ab88b87e519f27e080acd5173e05810662503589726d709451876b61",
+        "version": "8.1.0",
+        "metadata_sha256": "83b6d85f0eeacc9891723c911d27f8b4c53583b193813a754e542112e8e361ab",
         "matches_tarball_metadata": true,
         "notices": [
           {
@@ -8796,7 +8772,7 @@
       },
       "sri_authenticated": true,
       "identity_matches_primary": true,
-      "readme_sha256": "b30c5f889529c4085817f56812b00a596eca59b4a8ea2c671a737a273600c8ad",
+      "readme_sha256": "7344c430e70213b4cc58d4aee3ea45c2d6acf82a060ebc1019298677ab7cea82",
       "candidate": {
         "decision": "primary-text-supported-conditional-notice-retention",
         "scope": "Docs build/browser graph; excluded from declared cargo-dist only; final site/image distribution scope pending",
