@@ -133,13 +133,24 @@ def unpack(raw, destination, expected_digest):
                 with path.open('xb') as stream:
                     stream.write(data)
 
-def source_context(run, source_sha, event=None):
-    # PR artifacts identify the run's head commit; checkout uses its merge SHA.
-    # Neither is substituted for canonical receipt source validation.
+def commit_parents(sha, root=Path(__file__).resolve().parents[1]):
+    """Parents from the raw commit object (a shallow checkout grafts them away from rev-list)."""
+    need(re.fullmatch(r'[0-9a-f]{40}', sha), 'invalid source commit')
+    raw = subprocess.run(['git', '-C', str(root), 'cat-file', 'commit', sha], check=True, capture_output=True, text=True).stdout
+    return [line.split(' ', 1)[1] for line in raw.split('\n\n', 1)[0].splitlines() if line.startswith('parent ')]
+
+def source_context(run, source_sha, event=None, parents=None):
+    # PR artifacts identify the run's head commit; checkout uses GitHub's test
+    # merge of it (GITHUB_SHA). Neither is substituted for canonical receipt
+    # source validation. After a push the event's merge_commit_sha can still
+    # name the previous test merge, so the checked-out merge commit's own
+    # parents prove that it merges the run's head commit.
     if run['head_sha'] == source_sha:
         return
     pull = (event or {}).get('pull_request', {})
-    need(run.get('event') == 'pull_request' and pull.get('head', {}).get('sha') == run['head_sha'] and pull.get('merge_commit_sha') == source_sha, 'current run source context mismatch')
+    need(run.get('event') == 'pull_request' and pull.get('head', {}).get('sha') == run['head_sha'], 'current run source context mismatch')
+    parents = commit_parents(source_sha) if parents is None else parents
+    need(len(parents) == 2 and parents[1] == run['head_sha'], 'current run source context mismatch')
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
