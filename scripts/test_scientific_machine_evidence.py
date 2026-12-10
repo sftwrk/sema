@@ -222,7 +222,6 @@ class ScientificMachineEvidenceTest(unittest.TestCase):
         extra_entries: list[tuple[str, bytes, int]] | None = None,
         duplicate_cli: bool = False,
         checksum: str | None = None,
-        absolute_path: bool = False,
         binary_bytes: bytes | None = None,
     ) -> tuple[Path, Path, bytes]:
         directory = Path(tempfile.mkdtemp(dir=self.base))
@@ -271,7 +270,6 @@ class ScientificMachineEvidenceTest(unittest.TestCase):
             "name": archive_name,
             "kind": "executable-zip",
             "target_triples": [spec.target_triple],
-            "path": str(archive.resolve()) if absolute_path else f"target/distrib/{archive_name}",
             "assets": [
                 {
                     "id": "sema-cli",
@@ -307,7 +305,9 @@ class ScientificMachineEvidenceTest(unittest.TestCase):
                 {
                     "dist_version": "0.32.0",
                     "artifacts": artifacts,
-                    "upload_files": [archive_name],
+                    # cargo-dist 0.32.0 records no per-artifact path: upload_files
+                    # names every built file, absolute under target/distrib.
+                    "upload_files": [str(archive.resolve())],
                 }
             ),
             encoding="utf-8",
@@ -378,7 +378,7 @@ class ScientificMachineEvidenceTest(unittest.TestCase):
         self.assertEqual(json.loads(metadata.read_text(encoding="utf-8"))["schema"], EXTRACTION_SCHEMA)
 
     def test_extract_allows_absolute_archive_only_inside_manifest_target_distrib(self) -> None:
-        manifest, _archive, binary = self.cargo_dist_bundle(absolute_path=True)
+        manifest, _archive, binary = self.cargo_dist_bundle()
         output = manifest.parent / "sema"
         extract_packaged_binary(
             manifest_path=manifest,
@@ -387,14 +387,39 @@ class ScientificMachineEvidenceTest(unittest.TestCase):
         )
         self.assertEqual(output.read_bytes(), binary)
 
+        # workflow_gate keeps the manifest beside the archives and names the directory.
+        manifest, archive, binary = self.cargo_dist_bundle()
+        beside = archive.parent / "x86_64-unknown-linux-gnu-dist-manifest.json"
+        shutil.move(manifest, beside)
+        output = manifest.parent / "beside" / "sema"
+        output.parent.mkdir()
+        extract_packaged_binary(
+            manifest_path=beside,
+            target_triple=PLATFORMS["linux-x86_64"].target_triple,
+            output=output,
+            distrib_dir=archive.parent,
+        )
+        self.assertEqual(output.read_bytes(), binary)
+
         manifest, archive, _binary = self.cargo_dist_bundle()
         document = json.loads(manifest.read_text(encoding="utf-8"))
-        artifact = document["artifacts"][
-            f"sema-cli-{PLATFORMS['linux-x86_64'].target_triple}"
-        ]
+        for uploads, error in (
+            ([], "listed exactly once in upload_files"),
+            ([str(archive.resolve())] * 2, "listed exactly once in upload_files"),
+            ([f"target/distrib/{archive.name}"], "unsafe local path"),
+        ):
+            with self.subTest(uploads=uploads):
+                manifest.write_text(json.dumps({**document, "upload_files": uploads}), encoding="utf-8")
+                with self.assertRaisesRegex(EvidenceError, error):
+                    extract_packaged_binary(
+                        manifest_path=manifest,
+                        target_triple=PLATFORMS["linux-x86_64"].target_triple,
+                        output=manifest.parent / "rejected" / "sema",
+                    )
+
         outside = manifest.parent / archive.name
         shutil.copyfile(archive, outside)
-        artifact["path"] = str(outside.resolve())
+        document["upload_files"] = [str(outside.resolve())]
         manifest.write_text(json.dumps(document), encoding="utf-8")
         output = manifest.parent / "out" / "sema"
         output.parent.mkdir()
@@ -608,7 +633,7 @@ class ScientificMachineEvidenceTest(unittest.TestCase):
         document = json.loads(manifest.read_text(encoding="utf-8"))
         cli = document["artifacts"][f"sema-cli-{PLATFORMS['linux-x86_64'].target_triple}"]
         cases = (
-            ("path", f"../{archive.name}"),
+            ("upload", f"{archive.parent}/../{archive.name}"),
             ("dist_version", "0.31.0"),
             ("binary", "not-sema"),
         )
@@ -618,8 +643,8 @@ class ScientificMachineEvidenceTest(unittest.TestCase):
                 artifact = candidate["artifacts"][
                     f"sema-cli-{PLATFORMS['linux-x86_64'].target_triple}"
                 ]
-                if field == "path":
-                    artifact["path"] = value
+                if field == "upload":
+                    candidate["upload_files"] = [value]
                 elif field == "dist_version":
                     candidate["dist_version"] = value
                 else:
@@ -640,7 +665,7 @@ class ScientificMachineEvidenceTest(unittest.TestCase):
         linked = manifest.parent / "target" / "distrib" / "linked.zip"
         os.symlink(archive, linked)
         cli["name"] = linked.name
-        cli["path"] = f"target/distrib/{linked.name}"
+        document["upload_files"] = [str(linked)]
         manifest.write_text(json.dumps(document), encoding="utf-8")
         output = manifest.parent / "out" / "sema"
         output.write_text("stale", encoding="utf-8")

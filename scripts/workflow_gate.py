@@ -564,7 +564,7 @@ class Gate:
         evidence.mkdir(parents=True, exist_ok=True)
         binary = evidence / ('sema.exe' if platform_name.startswith('windows') else 'sema')
         archive = evidence / 'archive.json'
-        self.py('extract', 'scripts/scientific_machine_evidence.py', 'extract', '--manifest', manifest, '--target-triple', self.a.target, '--out', binary, '--metadata', archive)
+        self.py('extract', 'scripts/scientific_machine_evidence.py', 'extract', '--manifest', manifest, '--target-triple', self.a.target, '--out', binary, '--metadata', archive, '--distrib-dir', self.source / 'target/distrib')
         self.py('packaged-install', 'packaging/validate_installed_cli.py', '--root', '.', '--binary', binary, '--expected-sha256', load(archive)['binary_sha256'])
         self.py('native-shard', 'scripts/scientific_machine_evidence.py', 'shard', '--root', '.', '--binary', binary, '--python', self.python, '--platform', platform_name, '--target-triple', self.a.target, '--executor-provenance', self.a.executor_provenance, '--rustc', self.tools['rustc']['path'], '--cargo', cargo, '--out', evidence / 'shard.json', '--report', evidence / 'report.json', '--archive-metadata', archive)
         uploads = self.run('dist-upload-paths', [self.dist(), 'print-upload-files-from-manifest', '--manifest', manifest])
