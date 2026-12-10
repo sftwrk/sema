@@ -256,7 +256,12 @@ Use an isolated recursive checkout at `WORK/source`, checked out at the exact
 candidate commit. `WORK` contains private temp, UV, npm, source-analysis, scientific
 Cargo-target, and evidence roots; the checkout's own `target` is private to that
 work root. Never point a phase at a shared developer checkout or an active
-build's target directory. Materialize every declared submodule recursively
+build's target directory. On GitHub, a branch run's `verify` restores the
+previous run's test builds of the same pull request (`target/debug`, the
+scientific target, the Cargo registry) into its own work root, so a push
+recompiles only the workspace crates; every test still runs. A tag never
+restores a cache, and the compiled subjects always build in empty directories
+(`validate_workflow_structure.py` enforces both). Materialize every declared submodule recursively
 using existing authorized read authentication. The dispatcher never reads a
 credential store, embeds credentials, modifies global Git/npm/rustup defaults,
 or uses an allow-missing oracle switch.

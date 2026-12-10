@@ -85,6 +85,17 @@ class WorkflowBoundaryTests(unittest.TestCase):
         self.rejected(lambda w: steps(w)[index(w) + 1].setdefault('env', {}).update(KEY='${{ secrets.SEMA_ORACLE_KEY_DENTATE }}'))
         self.rejected(lambda w: w['release-gate.yml']['jobs']['security']['steps'].append(copy.deepcopy(steps(w)[index(w)])))
 
+    def test_build_cache_is_branch_only_and_never_reaches_shipped_subjects(self):
+        def caches(workflows):
+            return [s for s in workflows['release-gate.yml']['jobs']['verify']['steps'] if s.get('uses', '').startswith('actions/cache/')]
+        self.assertEqual(len(caches(self.workflows)), 2)
+        self.rejected(lambda w: caches(w)[0].pop('if'))
+        self.rejected(lambda w: caches(w)[1].update({'if': 'always()'}))
+        self.rejected(lambda w: caches(w)[0]['with'].update(path='qualification/source/target'))
+        self.rejected(lambda w: caches(w)[1]['with'].update(path='qualification/build-targets'))
+        self.rejected(lambda w: w['release.yml']['jobs']['build-local-artifacts']['steps'].insert(0, copy.deepcopy(caches(w)[0])))
+        self.rejected(lambda w: w['release-gate.yml']['jobs']['verify']['steps'].insert(0, dict(caches(w)[0], uses='actions/cache@' + 'a' * 40)))
+
     def test_cannot_cancel_active_tag_publication_or_regenerate_bundles(self):
         self.rejected(lambda w: w['release.yml']['concurrency'].update({'cancel-in-progress':True}))
         def resign(workflows):
