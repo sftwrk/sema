@@ -171,24 +171,6 @@ jobs:
         tar --zstd --extract --file "$archive" --directory "$root" --strip-components=1
 
         echo "$root/bin" >> "$GITHUB_PATH"'
-    # Branch runs reuse the compiled dependencies of the workspace and scientific
-    # test builds, so a push rebuilds only the workspace crates; every test still
-    # runs. The shipped subjects (cli-build, examples-probe-build) always build in
-    # empty target directories. A pull request's cache is visible only to that
-    # pull request, and a tag, the only ref that publishes, never restores one.
-    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-      id: build-cache
-      if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-      with:
-        path: |
-          qualification/source/target/debug
-          !qualification/source/target/debug/incremental
-          qualification/scientific-target
-          !qualification/scientific-target/debug/incremental
-          qualification/cargo-home/registry/index
-          qualification/cargo-home/registry/cache
-        key: sema-verify-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('qualification/source/Cargo.lock') }}-${{ github.run_id }}-${{ github.run_attempt }}
-        restore-keys: sema-verify-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('qualification/source/Cargo.lock') }}-
     - name: Private oracle sources over read-only deploy keys
       shell: bash
       env:
@@ -233,18 +215,6 @@ jobs:
         if-no-files-found: error
         include-hidden-files: true
         retention-days: 7
-    # Saved after a failed verify too: the next push needs the compiled dependencies most then.
-    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-      if: ${{ always() && !startsWith(github.ref, 'refs/tags/') && steps.build-cache.outcome == 'success' }}
-      with:
-        path: |
-          qualification/source/target/debug
-          !qualification/source/target/debug/incremental
-          qualification/scientific-target
-          !qualification/scientific-target/debug/incremental
-          qualification/cargo-home/registry/index
-          qualification/cargo-home/registry/cache
-        key: ${{ steps.build-cache.outputs.cache-primary-key }}
     name: Rust/scientific/formal implementation proof (not final software qualification)
   tooling:
     name: tooling

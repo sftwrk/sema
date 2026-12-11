@@ -13,13 +13,6 @@ import yaml
 PIN = re.compile(r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$')
 ATTEST = 'actions/attest@c32b4b8b198b65d0bd9d63490e847ff7b53989d4'
 LANGUAGES = {'rust', 'javascript-typescript', 'python', 'actions'}
-# Branch verify runs may reuse the compiled dependencies of the test builds, nothing else:
-# a tag, the only ref that publishes, and the shipped subjects always build from scratch.
-CACHE_GUARD = "!startsWith(github.ref, 'refs/tags/')"
-CACHE_PATHS = ''.join(line + '\n' for line in (
-    'qualification/source/target/debug', '!qualification/source/target/debug/incremental',
-    'qualification/scientific-target', '!qualification/scientific-target/debug/incremental',
-    'qualification/cargo-home/registry/index', 'qualification/cargo-home/registry/cache'))
 # The minimal-coding-harness workflow is generated, not a qualification adapter. Its checkout
 # initializes only the private .harness submodule, over a read-only deploy key whose ssh URL
 # rewrite it sets and unsets on the ephemeral runner. That checkout and that one rewrite are its
@@ -106,8 +99,6 @@ def validate(workflows):
                             require(not {'submodules', 'token', 'ssh-key'} & set(step['with']), name + ': a qualification checkout carries no credential and no submodule mode; scripts/ci-submodules.sh reads the gitlinks')
                             require(step['with'].get('path') == 'qualification/source', name + ': qualification checkout outside qualification/source')
                             require(index + 1 < len(steps) and submodule_step(steps[index + 1]), name + ': required gitlinks not initialized by scripts/ci-submodules.sh right after the checkout')
-                    if action.startswith('actions/cache'):
-                        require((name, job_name) == ('release-gate.yml', 'verify') and action.split('@')[0] in ('actions/cache/restore', 'actions/cache/save') and CACHE_GUARD in step.get('if', '') and step.get('with', {}).get('path') == CACHE_PATHS, name + ': a build cache serves only branch verify runs and only the test builds; tags and shipped subjects build from scratch')
                     if action.startswith('actions/download-artifact@'):
                         selection = step.get('with', {})
                         require('github.run_attempt' not in str(selection) and 'pattern' not in selection, name + ': consumer attempt/wildcard is not a producing artifact identity')

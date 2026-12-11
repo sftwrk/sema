@@ -28,6 +28,15 @@ ANALYSIS_LANGUAGES = ('rust', 'javascript-typescript', 'python', 'actions')
 PHASES = ('plan', 'security', 'verify', 'tooling', 'windows-installers', 'native-artifacts', 'scientific-merge', 'global-artifacts', 'prehost-assembly', 'security-analysis', 'final-software-qualification', 'full')
 QUARKS_SHA = '6ee2b2c9745e44a5fd3fdeb5209fea87561ba457'
 DENTATE_SHA = '2084188481321255ba417ddb1852a961f5342760'
+# run_scientific_release_gates.sh runs these packages' test targets with the Python-parity,
+# science-oracle and W2 lanes required. The workspace run skips them: it would run the same
+# test binaries a second time with those lanes optional (about an hour on the CI runner).
+SCIENTIFIC_PACKAGES = ('sema-math', 'sema-runtime')
+
+
+def workspace_test_args():
+    excluded = [arg for package in SCIENTIFIC_PACKAGES for arg in ('--exclude', package)]
+    return ['test', '--locked', '--workspace', *excluded, '--all-targets', '--no-fail-fast']
 
 class Incomplete(RuntimeError):
     pass
@@ -497,7 +506,7 @@ class Gate:
         save(subjects, {'schema':'sema.workflow-subjects/v1', 'source':self.before, **{name:{'path':Path(path).resolve().relative_to(self.source).as_posix(), 'sha256':digest(path)} for name, path in (('binary',cli), ('runtime_probe',probe), ('docs_receipt',receipt))}})
         self.retain(subjects)
         # Every failing test target in one run, not only the first (the run still fails).
-        self.run('workspace', [cargo, 'test', '--locked', '--workspace', '--all-targets', '--no-fail-fast'])
+        self.run('workspace', [cargo, *workspace_test_args()])
         # This implementation phase can unblock real downstream producers, but
         # it can never constitute final software qualification.
         self.env['SEMA_EXAMPLES_EVIDENCE'] = str(self.source / 'target/examples-gate-evidence.json')
