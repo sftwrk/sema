@@ -109,28 +109,26 @@ fn execute_in_pool(
             },
         );
     }
-    let plan = plans.get_mut(&key).expect("inserted pipeline");
+    let plan = plans
+        .get_mut(&key)
+        .ok_or_else(|| backend("Metal kernel cache lost the pipeline it just inserted"))?;
     let input_bytes = std::mem::size_of_val(input) as u64;
     let output_bytes = (output_len * std::mem::size_of::<f32>()) as u64;
     if input_bytes.max(output_bytes) > plan.device.max_buffer_length() {
         return Err(backend("Metal batch exceeds device buffer length"));
     }
-    if plan
-        .input
-        .as_ref()
-        .is_none_or(|buffer| buffer.length() < input_bytes)
-    {
-        plan.input = Some(allocate_buffer(&plan.device, input_bytes)?);
-    }
-    if plan
-        .output
-        .as_ref()
-        .is_none_or(|buffer| buffer.length() < output_bytes)
-    {
-        plan.output = Some(allocate_buffer(&plan.device, output_bytes)?);
-    }
-    let input_buffer = plan.input.as_ref().expect("allocated input");
-    let output_buffer = plan.output.as_ref().expect("allocated output");
+    let input_buffer: &Buffer = match plan.input.take() {
+        Some(buffer) if buffer.length() >= input_bytes => plan.input.insert(buffer),
+        _ => plan
+            .input
+            .insert(allocate_buffer(&plan.device, input_bytes)?),
+    };
+    let output_buffer: &Buffer = match plan.output.take() {
+        Some(buffer) if buffer.length() >= output_bytes => plan.output.insert(buffer),
+        _ => plan
+            .output
+            .insert(allocate_buffer(&plan.device, output_bytes)?),
+    };
     // SAFETY: shared storage has checked sufficient capacity; the cache lock
     // owns both buffers until this synchronous command completes/readback ends.
     unsafe {

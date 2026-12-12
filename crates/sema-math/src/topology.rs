@@ -149,11 +149,12 @@ pub struct TopologySummary {
 
 pub fn simplicial_topology(facets: &[Vec<usize>]) -> Result<TopologySummary, TopologyError> {
     let simplices = downward_closure(facets)?;
+    // The closure of at least one non-empty facet is non-empty, and every
+    // dimension is at least the fold's starting 0.
     let max_dimension = simplices
         .iter()
         .map(|simplex| simplex.len() - 1)
-        .max()
-        .unwrap();
+        .fold(0, usize::max);
     let mut by_dimension = vec![Vec::new(); max_dimension + 1];
     for simplex in simplices {
         let dimension = simplex.len() - 1;

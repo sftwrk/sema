@@ -90,6 +90,11 @@ fn run_with_files_and_env(
     cmd.env_remove("SEMA_LEAN_BINARY");
     cmd.env_remove("SEMA_LEAN_SHA256");
     cmd.env_remove("SEMA_LEAN_TOOLCHAIN_SHA256");
+    // A HOME of its own: the runtime refuses governed executables inside HOME but outside the project,
+    // and the fixtures' executables live in the temp directory, which CI places under the runner's HOME.
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    cmd.env("HOME", &home);
     for (name, value) in environment {
         cmd.env(name, value);
     }

@@ -96,6 +96,26 @@ pub fn named_fixture_root(label: &str, name: &str) -> PathBuf {
         .join(name)
 }
 
+/// Writes fixture `files` — `(path relative to root, contents)` — under `root`,
+/// creating every missing parent directory (so `src/` for `src/main.sema`).
+///
+/// Panics, naming the path, when the filesystem refuses. A fixture that cannot
+/// be written is a broken test environment, not an outcome of the code under
+/// test: run helpers return the project's `Result`, and tests that expect a run
+/// to fail assert on that `Err`, so a setup failure must never travel through it.
+pub fn write_project<C: AsRef<[u8]>>(root: &Path, files: &[(&str, C)]) {
+    for (relative, contents) in files {
+        let path = root.join(relative);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap_or_else(|error| {
+                panic!("create fixture directory {}: {error}", parent.display())
+            });
+        }
+        std::fs::write(&path, contents)
+            .unwrap_or_else(|error| panic!("write fixture {}: {error}", path.display()));
+    }
+}
+
 /// Interpreter override consulted for every area, after the area's own variable.
 pub const FALLBACK_PYTHON_VAR: &str = "SEMA_PYTHON";
 

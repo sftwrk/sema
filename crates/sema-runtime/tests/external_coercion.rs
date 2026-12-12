@@ -25,10 +25,13 @@ fn reject(input: &str) -> String {
     call("value", input).unwrap_err()
 }
 
+/// A session over the fixture project; panics when the fixture fails to load.
+fn session() -> sema_runtime::Session {
+    sema_runtime::Session::load(&project()).unwrap()
+}
+
 fn call(function: &str, input: &str) -> Result<String, String> {
-    let root = project();
-    let mut session = sema_runtime::Session::load(&root).unwrap();
-    session
+    session()
         .call_json("main", function, input)
         .map(|call| call.value_json)
 }

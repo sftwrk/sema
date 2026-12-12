@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import json
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -113,6 +114,17 @@ class PhaseEvidenceTests(unittest.TestCase):
         self.assertEqual((self.root / record['stdout']['path']).read_text(), 'diagnostic-out')
         self.assertEqual((self.root / record['stderr']['path']).read_text(), 'diagnostic-error')
         self.assertEqual(gate.digest(self.root / record['stderr']['path']), record['stderr']['sha256'])
+
+class ScientificSplitTests(unittest.TestCase):
+    def test_workspace_skips_exactly_the_packages_the_scientific_gate_tests(self):
+        # The scientific gate runs these packages' test targets with the oracle lanes
+        # required. Excluding a package it does not test would drop that package's tests.
+        script = (Path(__file__).resolve().parent / 'run_scientific_release_gates.sh').read_text(encoding='utf-8')
+        tested = re.findall(r'^"\$\{CARGO\}" test --offline -p (\S+) --all-targets', script, re.M)
+        self.assertTrue(tested)
+        self.assertEqual(sorted(tested), sorted(gate.SCIENTIFIC_PACKAGES))
+        self.assertEqual(gate.workspace_test_args(), ['test', '--locked', '--workspace', '--exclude', 'sema-math', '--exclude', 'sema-runtime', '--all-targets', '--no-fail-fast'])
+
 
 class RetainedGraphTests(unittest.TestCase):
     setUp = PhaseEvidenceTests.setUp

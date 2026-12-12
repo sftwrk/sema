@@ -536,11 +536,7 @@ pub(crate) fn run_loaded_project(mut interp: Interp) -> Result<RunOutcome, Strin
     Ok(RunOutcome {
         project: interp.pkg.clone(),
         #[cfg(not(feature = "no-journal"))]
-        journal_path: interp
-            .journal
-            .path()
-            .expect("journal path is present when journaling is compiled in")
-            .to_path_buf(),
+        journal_path: interp.journal.file_path().to_path_buf(),
         main_result: result,
         execution_coverage,
     })

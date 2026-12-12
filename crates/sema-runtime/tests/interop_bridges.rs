@@ -65,7 +65,7 @@ fn load_err(root: &PathBuf) -> String {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn failed_run_journals(root: &PathBuf) -> String {
     fs::read_dir(root.join(".sema/runs"))
         .unwrap()
@@ -827,7 +827,7 @@ fn javascript_bridge_fails_loudly_for_over_limit_returns() {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn c_abi_bridge_runs_real() {
     if !tool_present("cc", "--version") {
@@ -846,7 +846,7 @@ def main() -> f64 !{ffi.call}:\n\
     assert_eq!(run(&root), "42.0");
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn c_abi_session_executes_the_load_time_local_header_snapshot() {
     if !tool_present("cc", "--version") {
@@ -873,7 +873,7 @@ fn c_abi_session_executes_the_load_time_local_header_snapshot() {
     session.close().unwrap();
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn c_abi_reuses_library_only_in_memory() {
     if !tool_present("cc", "--version") {
@@ -898,7 +898,7 @@ def main() -> f64 !{ffi.call}:\n\
     assert!(!root.join(".sema/native").exists());
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn c_abi_vector_f32_return_runs_exact_trampoline() {
     if !tool_present("cc", "--version") {
@@ -918,7 +918,7 @@ def main() -> f32 !{ffi.call}:\n\
     assert_eq!(run(&root), "6.5");
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn c_abi_vector_f64_return_runs_exact_trampoline() {
     if !tool_present("cc", "--version") {
@@ -938,7 +938,7 @@ def main() -> f64 !{ffi.call}:\n\
     assert_eq!(run(&root), "10.0");
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn c_abi_embedding_uses_rank_one_tensor_representation() {
     if !tool_present("cc", "--version") {
@@ -958,7 +958,7 @@ def main() -> f32 !{ffi.call, model.embed}:\n\
     assert_eq!(run(&root), "16.0");
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn c_abi_i64_never_round_trips_through_f64() {
     if !tool_present("cc", "--version") {
@@ -1129,7 +1129,7 @@ fn c_abi_unsigned_prebuilt_is_rejected_before_dlopen() {
     assert!(run_err(&root).contains("prebuilt C libraries require an explicit sha256"));
 }
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "linux"))))]
 #[test]
 fn c_abi_source_fails_closed_on_unqualified_unix_platforms() {
     let source_main = "bridge c.abi native from \"foreign/value.c\":\n    expose def value(input: f64) -> f64 !{ffi.call}:\n        symbol \"value\"\n\ndef main() -> f64 !{ffi.call}:\n    return native.value(42.0)\n";
@@ -1145,7 +1145,7 @@ fn c_abi_source_fails_closed_on_unqualified_unix_platforms() {
     );
     let source_error = run_err(&source_root);
     assert!(
-        source_error.contains("C source compilation is only qualified on macOS"),
+        source_error.contains("C source compilation is qualified only on macOS and Linux"),
         "{source_error}"
     );
     let source_journal = failed_run_journals(&source_root);
@@ -1202,7 +1202,7 @@ fn c_abi_source_and_prebuilt_fail_closed_on_windows() {
 }
 
 #[cfg(unix)]
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn c_abi_does_not_trust_legacy_native_cache_path() {
     use std::os::unix::fs::{symlink, DirBuilderExt};

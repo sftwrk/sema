@@ -127,8 +127,15 @@ def save_new(path, value):
         stream.write(data)
 
 
-def nonsecret(path, *, public_source=False):
-    need(not any(part.lower() in SECRET_NAMES for part in Path(path).parts) and (public_source or Path(path).suffix.lower() not in {".pem", ".key"}), f"credential-like input refused: {path}")
+def nonsecret(path, *, public_source=False, public_within=None):
+    # A published package (public_within: its root in the offline Cargo cache) is public source; its module
+    # directories (winnow's src/token, windows-sys's Security/Credentials) are not credentials, so only the
+    # path up to that root is checked against credential names.
+    checked = Path(path).parts
+    if public_within is not None:
+        need(Path(path).is_relative_to(public_within), f"input outside its published package: {path}")
+        checked = Path(public_within).parts
+    need(not any(part.lower() in SECRET_NAMES for part in checked) and (public_source or Path(path).suffix.lower() not in {".pem", ".key"}), f"credential-like input refused: {path}")
 
 
 def absolute(path):
@@ -148,9 +155,9 @@ def no_links(path):
     return path.resolve(strict=False)
 
 
-def identity(path, *, allow_link=False, confined=None, public_source=False):
+def identity(path, *, allow_link=False, confined=None, public_source=False, public_within=None):
     path = absolute(path)
-    nonsecret(path, public_source=public_source)
+    nonsecret(path, public_source=public_source, public_within=public_within)
     if not allow_link:
         no_links(path)
     resolved = path.resolve(strict=True)
@@ -245,6 +252,13 @@ def source_identity(root, tools):
                 tree = git_output("rev-parse", "HEAD^{tree}", directory=path).decode().strip()
                 gitlinks.append({"path": label, "index": object_id, "commit": head, "tree": tree})
                 collect(path, label + "/", depth + 1)
+            elif mode == "120000":
+                # A committed link (the harness materializes skills as links into its gitlink) is a git blob holding
+                # its target path: bind those bytes, never the target, and admit only targets inside the source root.
+                need(path.is_symlink(), f"tracked link is not a link: {label}")
+                need(path.resolve().is_relative_to(root.resolve()), f"tracked link escapes the source root: {label}")
+                target = os.readlink(path).encode("utf-8")
+                records.append({"path": label, "mode": mode, "sha256": hashlib.sha256(target).hexdigest(), "bytes": len(target)})
             else:
                 need(path.exists(), f"tracked source missing: {label}")
                 item = identity(path, public_source=True)
@@ -818,8 +832,8 @@ def native_input_identity(native_environment):
     return result
 
 
-def retain(work, records, path):
-    item = identity(path, allow_link=True, public_source=True)
+def retain(work, records, path, public_within=None):
+    item = identity(path, allow_link=True, public_source=True, public_within=public_within)
     name = "retained/" + item["sha256"]
     destination = work / name
     destination.parent.mkdir(exist_ok=True)
@@ -854,11 +868,13 @@ def validate_identity_row(item, paths, label):
 
 def retained_origins(tools, dependencies, tool_payloads, native_inputs, subjects, paths):
     result = {}
-    def add(path, item):
+    def add(path, item, public_within=None):
         need(type(item["bytes"]) is int and 0 <= item["bytes"] <= 128 * 1024**3, "invalid typed retained byte count")
         need(type(item["sha256"]) is str and re.fullmatch(r"[0-9a-f]{64}", item["sha256"]), "invalid retained SHA256")
         parsed = paths(str(path))
-        need(parsed.is_absolute() and ".." not in parsed.parts and not any(part.lower() in SECRET_NAMES for part in parsed.parts), "invalid/private retained input origin")
+        # Inside a published dependency only the path to its package root is checked (see nonsecret).
+        checked = parsed.parts if public_within is None else paths(str(public_within)).parts
+        need(parsed.is_absolute() and ".." not in parsed.parts and not any(part.lower() in SECRET_NAMES for part in checked), "invalid/private retained input origin")
         value = {"bytes": item["bytes"], "sha256": item["sha256"], "artifact": "retained/" + item["sha256"]}
         if str(path) in result:
             equal(result[str(path)], value, "conflicting retained input identity")
@@ -875,7 +891,7 @@ def retained_origins(tools, dependencies, tool_payloads, native_inputs, subjects
             exact(item, {"path", "bytes", "sha256"}, "external dependency file")
             name = PurePosixPath(item["path"])
             need(not name.is_absolute() and ".." not in name.parts, "dependency path escape")
-            add(base.joinpath(*name.parts), item)
+            add(base.joinpath(*name.parts), item, public_within=base)
     for payload in tool_payloads.values():
         exact(payload, {"version", "files"}, "packaging tool payload")
         need(type(payload["version"]) is str and payload["version"], "invalid packaging tool version")
@@ -946,8 +962,10 @@ def build(kind, root: Path, work: Path, receipt: Path, tools: dict, target_dir: 
                     retain(work, retained, Path(origin))
             elif label == "metadata":
                 dependencies = dependency_identity(work, root, cargo_home)
+                packages = [Path(row["manifest"]["path"]).parent for row in dependencies]
                 for origin in retained_origins({}, dependencies, {}, {}, [], Path):
-                    retain(work, retained, Path(origin))
+                    package = next((base for base in packages if Path(origin).is_relative_to(base)), None)
+                    retain(work, retained, Path(origin), public_within=package)
             elif label == "cargo":
                 _, initial_compiled = cargo_subject(kind, cargo_rows(work), root)
                 retain(work, retained, initial_compiled)

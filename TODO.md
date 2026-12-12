@@ -29,19 +29,45 @@ commit c615fadadff2 (deployed 2026-08-10) on cortex-worker-1.
       (`@memoize` needs `memory.read, memory.write`, §5.53); only run denies.
 - [ ] finops-ledger: supervised `persist_batch` and offline batch records share
       `state/batches/` with different schemas; give supervised records a path.
-- [ ] Local SAST lane (CodeQL replacement) is not yet green: rust has 244
+- [ ] candle 0.11 pulls gemm 0.19, whose gemm-common f16 inline asm needs the
+      `fullfp16` target feature: on aarch64 Linux (not a release target) the
+      workspace builds only with `RUSTFLAGS="-C target-feature=+fp16"`.
+      x86_64 Linux, macOS arm64 and Windows x64 build as before (2026-12-08).
+- [ ] security/native-notices (THIRD-PARTY-NOTICES.txt, provenance.json) predates
+      the 2026-12-08 advisory batch: it still lists gemm 0.17/0.18, tokenizers
+      0.20.4, rusqlite 0.32.1, zip 1.1.4 (and rustls 0.23.41, already behind
+      before the batch). No gate compares it to Cargo.lock and its generator
+      is not in this repository; regenerate it for the current graph before
+      the next tagged release ships it in the archives.
+- [x] (2026-12-08, sema#11: all four lanes PASS locally. The 244 rust
+      `panic-in-function-returning-result` findings are fixed in code, not
+      dispositioned: test setup panics moved into non-Result helpers such as
+      tests/common `write_project`, production invariants made structural or
+      propagated as each function's own error. The 5 reviewed rust findings were
+      re-keyed after their files changed; their code is unchanged.)
+      Local SAST lane (CodeQL replacement) was not yet green: rust had 244
       untriaged `panic-in-function-returning-result` (unwrap/expect in Result fns,
-      132 in tests) and actions has 18 zizmor hardening notes (job names,
-      permission comments, concurrency, self-repository syntax, ad-hoc npm).
+      132 in tests). (2026-12-08: actions PASS after the zizmor fixes in sema#11:
+      job names, permission comments, concurrency, `$/` self-repository calls,
+      npm unpacked from its sha512-verified registry tarball; on self-hosted runners every lane had failed first on
+      the vendor child's missing libpython, now fixed.)
       javascript-typescript and python PASS. The 8 security-relevant findings
       (4 zeroed POD structs, 1 test shell, tar extract, 2 cargo-dist templates)
       are reviewed false positives in security/sast/dispositions.json.
-- [ ] Quarks parity pin 6ec748e (QUARKS_SHA) exists only as an orphaned local
+- [x] (2026-12-08, owner go "sema: löse ja": re-pinned to the served
+      6ee2b2c9745e (2026-07-10, last commit of the orphan's day); the oracle's
+      five scenario lines are byte-identical at every served commit from
+      2026-07-10 08:40 to 2026-07-11 08:00, so the pinned engine semantics did
+      not move; the parity suite re-verifies it in CI.) Quarks parity pin 6ec748e (QUARKS_SHA) exists only as an orphaned local
       commit in ~/workspace/omegaXiv-v3; github.com/flnzba/omegaXiv-v3 does not
       serve it, so the canonical `workflow_gate.py verify` cannot bootstrap the
       Quarks oracle in a fresh checkout. Owner decision: publish a ref for that
       commit upstream or re-pin to a served commit and re-verify parity.
-- [ ] Dentate oracle in CI: `workflow_gate.py oracles()` now clones the pinned
+- [x] (2026-12-08: read-only deploy keys on sftwrk/dentate and sftwrk/omegaXiv-v3,
+      secrets SEMA_ORACLE_KEY_DENTATE/_QUARKS, read only by
+      scripts/ci-oracle-sources.sh right before the verify phase, which fetches
+      exactly the gate's pinned commits; validate_workflow_structure.py enforces
+      it.) Dentate oracle in CI: `workflow_gate.py oracles()` now clones the pinned
       Dentate (2084188) and binds DENTATE_M6_ROOT, verified from a fresh clone
       on a developer-authenticated host. github.com/sftwrk/dentate is private
       and the release workflow supplies no cross-repository read credential
@@ -50,6 +76,15 @@ commit c615fadadff2 (deployed 2026-08-10) on cortex-worker-1.
 
 ### Completed
 
+- [x] (2026-12-08, sema#11) Security gate advisories: candle 0.11.1 (zip 9.9,
+      paste→pastey for gemm 0.19 ×7, pulp 0.22.3, tokenizers 0.23.2 re-vendored,
+      0.17/0.18/0.20 vendors dropped; Metal kernels compiled on macOS only),
+      rusqlite 0.43 (libsqlite3-sys 0.40; authorizer errors surface as DbError),
+      rustls 0.23.48, rustls-webpki 0.103.17, url 2.5.9, serde_json 1.0.157,
+      rustix 1.1.6 in all three Cargo locks; astro 7.4.14, undici 8.14.1, zod
+      4.6.7, hono 4.13.24 and five intelligence npm fixes; pillow 13.0.0,
+      setuptools 84.1.0, langgraph 1.2.14 (parity re-verified), certifi/filelock/
+      opentelemetry-api refreshes. License ledgers updated by exact upsert.
 - [x] Template heads: Rust parser now requires `(params) -> Prompt[T]` like the
       EBNF/tree-sitter grammars (LANGUAGE §5.14); trial-safety templates typed;
       regression test `templates_declare_parameters_and_prompt_result_type`.

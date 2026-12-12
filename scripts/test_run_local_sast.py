@@ -96,6 +96,14 @@ class ReportAdapters(unittest.TestCase):
         with self.assertRaises(sast.Incomplete):
             sast.adapt_zizmor(report, {row["path"]: row}, Path("/work/snapshot"), "1.30.1")
 
+    def test_zizmor_clean_file_sarif_has_no_rules(self):
+        row = {"path": ".github/workflows/build.yml", "scan_path": ".github/workflows/build.yml", "sha256": "b" * 64, "language": "actions"}
+        report = {"version": "2.1.0", "runs": [{"tool": {"driver": {"name": "zizmor", "version": "1.30.1"}}, "invocations": [{"executionSuccessful": True}], "results": []}]}
+        self.assertEqual(sast.adapt_zizmor(report, {row["path"]: row}, Path("/work/snapshot"), "1.30.1"), [])
+        report["runs"][0]["results"] = [{"ruleId": "zizmor/template-injection", "level": "error", "message": {"text": "Untrusted input"}, "locations": [{"physicalLocation": {"artifactLocation": {"uri": row["path"]}, "region": {"startLine": 11}}}]}]
+        with self.assertRaises(sast.Incomplete):
+            sast.adapt_zizmor(report, {row["path"]: row}, Path("/work/snapshot"), "1.30.1")
+
 
 class WheelPayload(unittest.TestCase):
     PREFIX = "semgrep-1.180.0.data/purelib/semgrep/bin/"
@@ -241,11 +249,78 @@ class SourceInventory(unittest.TestCase):
         with self.assertRaises(sast.Incomplete):
             sast.inventory(self.root)
 
+    def test_committed_link_into_the_source_root_is_recorded_not_traversed(self):
+        # The harness materializes skills as committed links into its gitlink (.claude/skills/x -> ../../.harness/...).
+        (self.root / ".harness/skill").mkdir()
+        (self.root / ".harness/skill/hidden.py").write_text("eval(input())\n")
+        (self.root / ".claude/skills").mkdir(parents=True)
+        link = self.root / ".claude/skills/skill"
+        link.symlink_to("../../.harness/skill", target_is_directory=True)
+        self.git("add", ".claude/skills/skill")
+        result = sast.inventory(self.root)
+        self.assertNotIn(".claude/skills/skill/hidden.py", {row["path"] for row in result["sources"]})
+        recorded = next(row for row in result["excluded"] if row["path"] == ".claude/skills/skill")
+        self.assertIn("committed link to ../../.harness/skill", recorded["reason"])
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        link.unlink()
+        link.symlink_to(outside.name, target_is_directory=True)
+        self.git("add", ".claude/skills/skill")
+        with self.assertRaises(sast.Incomplete):
+            sast.inventory(self.root)
+
     def test_artifact_traversal_and_symlink_rejected(self):
         (self.root / "link.py").symlink_to(self.root / "scripts/tool.py")
         for name in ("../outside.py", "/etc/passwd", "link.py"):
             with self.subTest(name=name), self.assertRaises(sast.Incomplete):
                 sast.relative_file(self.root, name)
+
+
+class InterpreterLibrary(unittest.TestCase):
+    """The scrubbed child environment drops LD_LIBRARY_PATH; a shared libpython must still load in the vendor child."""
+
+    def library_dir(self, system, shared, present=(), libdir="/opt/hostedtoolcache/Python/3.12.12/x64/lib"):
+        """`present`: directories (under a temporary root) that hold libpython; the base prefix is <root>/tool."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in present:
+                (root / name).mkdir(parents=True)
+                (root / name / "libpython3.12.so.1.0").write_bytes(b"")
+            config = {"Py_ENABLE_SHARED": shared, "INSTSONAME": "libpython3.12.so.1.0",
+                      "LIBDIR": str(root / libdir.lstrip("/"))}
+            with mock.patch.object(sast.platform, "system", return_value=system), \
+                    mock.patch.object(sast.sysconfig, "get_config_var", config.get), \
+                    mock.patch.object(sast.sys, "base_prefix", str(root / "tool")):
+                found = sast.interpreter_library_dir()
+            return None if found is None else found.relative_to(root)
+
+    def test_a_relocated_tool_cache_hands_its_own_lib_to_the_child(self):
+        # setup-python's builds are configured for /opt/hostedtoolcache; a self-hosted runner unpacks them under
+        # _work/_tool, where the build-time LIBDIR does not exist.
+        self.assertEqual(self.library_dir("Linux", 1, present=["tool/lib"]), Path("tool/lib"))
+
+    def test_a_library_only_at_the_build_libdir_is_found_there(self):
+        self.assertEqual(self.library_dir("Linux", 1, present=["opt/hostedtoolcache/Python/3.12.12/x64/lib"]),
+                         Path("opt/hostedtoolcache/Python/3.12.12/x64/lib"))
+
+    def test_no_known_location_sets_no_override(self):
+        self.assertIsNone(self.library_dir("Linux", 1))
+
+    def test_static_or_non_linux_builds_need_no_override(self):
+        self.assertIsNone(self.library_dir("Linux", 0, present=["tool/lib"]))
+        self.assertIsNone(self.library_dir("Darwin", 1, present=["tool/lib"]))
+
+    def test_the_vendor_check_runs_with_the_interpreter_library(self):
+        with mock.patch.object(sast, "interpreter_library_dir", return_value=Path("/lib/python")), mock.patch.object(sast, "run", return_value={"exit_code": 0}) as run:
+            sast.vendor_check(Path("/src"), Path("/work"))
+        self.assertEqual(run.call_args.kwargs["library_dir"], Path("/lib/python"))
+        self.assertEqual(run.call_args.args[0], [sys.executable, "/src/scripts/validate_rust_vendor.py"])
+
+    def test_the_child_loads_with_that_environment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            command = sast.run([sys.executable, "-I", "-c", "import sys; print(sys.version_info[:2])"], work, work, "probe", 60, library_dir=sast.interpreter_library_dir())
+            self.assertEqual(command["exit_code"], 0, (work / "logs/probe.log").read_text())
 
 
 @unittest.skipUnless(os.name == "posix", "local SAST engines are supported on Darwin/Linux")

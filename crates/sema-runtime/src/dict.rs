@@ -169,19 +169,18 @@ impl DictKey {
                 Ok(Self::Numeric((**value).clone()))
             }
             Value::Float(value) | Value::Sim(value) if value.is_nan() => Err(DictKeyError::NaN),
-            Value::Float(value) | Value::Sim(value) if value.is_infinite() => {
-                Ok(if value.is_sign_positive() {
-                    Self::PositiveInfinity
-                } else {
-                    Self::NegativeInfinity
-                })
-            }
-            Value::Float(value) | Value::Sim(value) => {
-                let rational =
-                    BigRational::from_float(*value).expect("finite f64 has an exact rational");
+            Value::Float(value) | Value::Sim(value)
+                if let Some(rational) = BigRational::from_float(*value) =>
+            {
                 budget.add_bytes(rational_bytes(&rational))?;
                 Ok(Self::Numeric(rational))
             }
+            // Every finite f64 is an exact rational, so only the infinities remain.
+            Value::Float(value) | Value::Sim(value) => Ok(if value.is_sign_positive() {
+                Self::PositiveInfinity
+            } else {
+                Self::NegativeInfinity
+            }),
             Value::Str(value) => {
                 check_string(value)?;
                 budget.add_bytes(value.len().saturating_mul(2))?;

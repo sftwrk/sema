@@ -336,10 +336,14 @@ pub(crate) fn modint(value: &Value, modulus: &Value) -> Result<Value, DomainOpEr
         })?;
     let modulus_big = BigInt::from(modulus);
     let reduced = ((value % &modulus_big) + &modulus_big) % &modulus_big;
+    let residue = reduced.to_u64().ok_or_else(|| {
+        DomainOpError::new(
+            "OverflowError",
+            "modint residue does not fit the u64 modulus",
+        )
+    })?;
     Ok(modint_value(ModIntVal {
-        value: reduced
-            .to_u64()
-            .expect("nonnegative residue below u64 modulus"),
+        value: residue,
         modulus,
     }))
 }

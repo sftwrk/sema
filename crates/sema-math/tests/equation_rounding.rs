@@ -9,19 +9,20 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use sema_core::ast::DeclKind;
-use sema_core::math_ast::EqItemKind;
+use sema_core::math_ast::{EqItemKind, MathExpr};
 use sema_core::parser;
 use sema_math::{EvalCtx, MathError, MathValue};
 
 #[macro_use]
 mod common;
 
-fn call(name: &str, value: MathValue) -> Result<MathValue, MathError> {
+/// The probe calling `name(input)`; panics when the fixture does not parse.
+fn probe_expression(name: &str) -> MathExpr {
     let module = parser::parse(&format!(
         "equation probe() -> any:\n    return {name}(input)\n"
     ))
     .expect("parse rounding probe");
-    let expression = module
+    module
         .decls
         .into_iter()
         .find_map(|declaration| match declaration.kind {
@@ -33,7 +34,11 @@ fn call(name: &str, value: MathValue) -> Result<MathValue, MathError> {
             }
             _ => None,
         })
-        .expect("rounding probe return");
+        .expect("rounding probe return")
+}
+
+fn call(name: &str, value: MathValue) -> Result<MathValue, MathError> {
+    let expression = probe_expression(name);
     let mut context = EvalCtx::new();
     context.set_var("input", value);
     context.eval(&expression)

@@ -2,7 +2,6 @@
 //! typed failures, and pinned NumPy/PyTorch differential evidence.
 
 use std::ffi::{OsStr, OsString};
-use std::fs;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -25,8 +24,7 @@ const OPS: [&str; 12] = [
 
 fn run(source: &str, vm: bool) -> Result<Value, String> {
     let root = common::fixture_root("complex-tensor");
-    fs::create_dir_all(root.join("src")).unwrap();
-    fs::write(root.join("src/main.sema"), source).unwrap();
+    common::write_project(&root, &[("src/main.sema", source)]);
     sema_runtime::run_project_vm(&root, vm).map(|outcome| outcome.main_result)
 }
 

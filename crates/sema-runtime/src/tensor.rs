@@ -384,19 +384,18 @@ pub fn reduce_complex(
     let reduce = |values: &[Complex64]| {
         if values.is_empty() {
             return match reduction {
-                TensorReduction::Sum => Ok(Complex64::from_real(0.0).expect("zero is finite")),
-                TensorReduction::Product => Ok(Complex64::from_real(1.0).expect("one is finite")),
+                TensorReduction::Sum => Ok(Complex64::ZERO),
+                TensorReduction::Product => Ok(Complex64::ONE),
                 _ => Err(TensorReductionError::Domain(
                     "mean is undefined for an empty reduction".into(),
                 )),
             };
         }
-        let mut result = Complex64::from_real(if reduction == TensorReduction::Product {
-            1.0
+        let mut result = if reduction == TensorReduction::Product {
+            Complex64::ONE
         } else {
-            0.0
-        })
-        .expect("reduction identity is finite");
+            Complex64::ZERO
+        };
         for (index, value) in values.iter().copied().enumerate() {
             result = match reduction {
                 TensorReduction::Sum | TensorReduction::Mean => result.checked_add(value),
@@ -411,11 +410,8 @@ pub fn reduce_complex(
             })?;
         }
         if reduction == TensorReduction::Mean {
-            result = result
-                .checked_div(
-                    Complex64::from_real(values.len() as f64)
-                        .expect("bounded tensor length is finite"),
-                )
+            result = Complex64::from_real(values.len() as f64)
+                .and_then(|count| result.checked_div(count))
                 .map_err(|error| {
                     TensorReductionError::Overflow(format!("complex mean overflowed: {error}"))
                 })?;
@@ -624,14 +620,10 @@ pub fn reduce_f64(
                 }
                 Ok(product)
             }
-            TensorReduction::Min | TensorReduction::Max => Ok(values
-                .iter()
-                .copied()
-                .reduce(|left, right| match reduction {
-                    TensorReduction::Min => left.min(right),
-                    _ => left.max(right),
-                })
-                .expect("non-empty reduction")),
+            // `values` is non-empty and finite (checked above), so neither infinite
+            // identity survives the fold.
+            TensorReduction::Min => Ok(values.iter().copied().fold(f64::INFINITY, f64::min)),
+            TensorReduction::Max => Ok(values.iter().copied().fold(f64::NEG_INFINITY, f64::max)),
             TensorReduction::ArgMin | TensorReduction::ArgMax => {
                 let mut best = 0;
                 for index in 1..values.len() {

@@ -8,12 +8,13 @@ mod common;
 fn eval(ret: &str, body: &str) -> Result<String, String> {
     let root = common::fixture_root("seq");
     let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(root.join("src")).unwrap();
-    fs::write(
-        root.join("src/main.sema"),
-        format!("def main() -> {ret} !{{}}:\n    return {body}\n"),
-    )
-    .unwrap();
+    common::write_project(
+        &root,
+        &[(
+            "src/main.sema",
+            format!("def main() -> {ret} !{{}}:\n    return {body}\n"),
+        )],
+    );
     sema_runtime::run_project(&root).map(|o| o.main_result.display())
 }
 

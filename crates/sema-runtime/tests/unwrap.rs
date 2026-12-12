@@ -1,8 +1,9 @@
 //! `x.unwrap()` on Option/Result (LANGUAGE §5.20, D30) in both engines.
 
-use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+mod common;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -14,12 +15,13 @@ fn run(body: &str, vm: bool) -> Result<String, String> {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-    fs::create_dir_all(root.join("src")).unwrap();
-    fs::write(
-        root.join("src/main.sema"),
-        format!("def main() -> any !{{}}:\n    return {body}\n"),
-    )
-    .unwrap();
+    common::write_project(
+        &root,
+        &[(
+            "src/main.sema",
+            format!("def main() -> any !{{}}:\n    return {body}\n"),
+        )],
+    );
     sema_runtime::run_project_vm(&root, vm).map(|outcome| outcome.main_result.display())
 }
 

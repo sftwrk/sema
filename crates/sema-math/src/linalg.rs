@@ -204,13 +204,18 @@ fn lu_factor(n: usize, data: &[f64], work_factor: usize) -> Result<LuFactor, Lin
         norm,
     };
     for column in 0..n {
-        let pivot = (column..n)
-            .max_by(|left, right| {
-                factor.data[*left * n + column]
-                    .abs()
-                    .total_cmp(&factor.data[*right * n + column].abs())
-            })
-            .expect("non-empty pivot range");
+        // Largest magnitude in the column, the later row on ties (as `max_by`).
+        let pivot = (column + 1..n).fold(column, |best, row| {
+            let best_magnitude = factor.data[best * n + column].abs();
+            if best_magnitude
+                .total_cmp(&factor.data[row * n + column].abs())
+                .is_gt()
+            {
+                best
+            } else {
+                row
+            }
+        });
         if factor.data[pivot * n + column].abs() <= threshold {
             return Err(LinalgError::Singular {
                 detail: format!("pivot {column} is below the scale-aware threshold {threshold:e}"),

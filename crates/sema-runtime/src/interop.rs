@@ -1515,6 +1515,8 @@ mod approval_resource_tests {
                 sysroot_path: Some("/toolchain/sdk".into()),
                 sysroot_settings_sha256: Some("4".repeat(64)),
                 toolchain_manifest_sha256: Some("5".repeat(64)),
+                #[cfg(target_os = "linux")]
+                gcc: None,
             }),
             inline: None,
             link: None,

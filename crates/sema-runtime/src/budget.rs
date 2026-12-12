@@ -25,7 +25,7 @@ use sema_core::ast::{
     BinOp, Block, CallArgs, DeclKind, Directive, Expr, ExprKind, FnDef, Lit, Module, Param, Stmt,
     StmtKind, UnaryOp, WithHead,
 };
-use sema_core::budget::{key_error, BudgetKey, BudgetSite};
+use sema_core::budget::{key_error, site_key, BudgetKey, BudgetSite};
 use sema_core::span::Span;
 
 use crate::env::Env;
@@ -350,11 +350,13 @@ pub(crate) fn parse_clause(
     let mut spec = BudgetSpec::default();
     let mut seen = BTreeSet::new();
     for (name, expr) in kwargs {
-        if let Some(message) = key_error(site, name) {
-            errors.push((expr.span, message));
-            continue;
-        }
-        let key = BudgetKey::parse(name).expect("key_error accepted a known key");
+        let key = match site_key(site, name) {
+            Ok(key) => key,
+            Err(message) => {
+                errors.push((expr.span, message));
+                continue;
+            }
+        };
         if !seen.insert(key) {
             errors.push((expr.span, format!("budget repeats `{key}`")));
             continue;
@@ -1980,8 +1982,8 @@ pub(crate) fn record_budget(value: &Value) -> Result<BudgetSpec, String> {
         let folded = match (&value, key.is_duration()) {
             (Value::None, _) => continue,
             (Value::Int(n), false) => Const::Int(i128::from(*n)),
-            (_, true) if crate::domains::duration_seconds(&value).is_some() => {
-                Const::Seconds(crate::domains::duration_seconds(&value).expect("checked"))
+            (_, true) if let Some(seconds) = crate::domains::duration_seconds(&value) => {
+                Const::Seconds(seconds)
             }
             (other, _) => {
                 return Err(format!(

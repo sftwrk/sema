@@ -7,9 +7,13 @@ mod common;
 fn run(src: &str) -> Result<String, String> {
     let root = common::fixture_root("staged-code");
     let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(root.join("src")).unwrap();
-    fs::write(root.join("src/main.sema"), src).unwrap();
-    fs::write(root.join("sema.toml"), "[engine]\ndeterministic = true\n").unwrap();
+    common::write_project(
+        &root,
+        &[
+            ("src/main.sema", src),
+            ("sema.toml", "[engine]\ndeterministic = true\n"),
+        ],
+    );
     sema_runtime::run_project(&root).map(|outcome| outcome.main_result.display())
 }
 

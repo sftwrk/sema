@@ -40,7 +40,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::sync_channel;
 use std::sync::mpsc::{Receiver, SyncSender};
 #[cfg(not(feature = "no-journal"))]
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 #[cfg(not(feature = "no-journal"))]
 use std::thread;
 use std::thread::JoinHandle;
@@ -307,7 +307,8 @@ enum WriterCommand {
 
 struct AsyncWriter {
     sender: SyncSender<WriterCommand>,
-    handle: JoinHandle<WriterState>,
+    /// `None` when the worker started without the writer state it was spawned for.
+    handle: JoinHandle<Option<WriterState>>,
 }
 
 struct StagedCompletion {
@@ -930,7 +931,13 @@ impl Journal {
     }
 
     pub(crate) fn path(&self) -> Option<&Path> {
-        Some(&self.path)
+        Some(self.file_path())
+    }
+
+    /// The journal file. Journaling builds always have one; code that must also
+    /// compile without journaling uses [`Journal::path`].
+    pub(crate) fn file_path(&self) -> &Path {
+        &self.path
     }
 
     /// Move post-publication journal work onto one bounded FIFO worker. The
@@ -971,12 +978,12 @@ impl Journal {
         match thread::Builder::new()
             .name("sema-journal".into())
             .spawn(move || {
+                // Only a failed spawn takes the state back, and then this never runs.
                 let state = worker_slot
                     .lock()
-                    .expect("journal writer state lock poisoned before startup")
-                    .take()
-                    .expect("journal writer state missing at startup");
-                run_writer(state, receiver)
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .take();
+                state.map(|state| run_writer(state, receiver))
             }) {
             Ok(handle) => {
                 self.async_writer = Some(AsyncWriter { sender, handle });
@@ -1010,7 +1017,12 @@ impl Journal {
             }
             drop(writer.sender);
             match writer.handle.join() {
-                Ok(state) => self.restore_writer_state(state),
+                Ok(Some(state)) => self.restore_writer_state(state),
+                Ok(None) => {
+                    self.async_error.get_or_insert_with(|| {
+                        "asynchronous run journal worker started without its writer state".into()
+                    });
+                }
                 Err(_) => {
                     self.async_error
                         .get_or_insert_with(|| "asynchronous run journal worker panicked".into());
@@ -2170,7 +2182,8 @@ impl Journal {
             "run manifest",
         )?;
         let journal_sha256 = hex_digest(self.content_digest.clone().finish().as_ref());
-        let final_hash = std::str::from_utf8(&self.prev_hash_hex).unwrap();
+        let final_hash = std::str::from_utf8(&self.prev_hash_hex)
+            .map_err(|_| "journal hash chain head is not ASCII hex".to_string())?;
         let completion = format!(
             "{{\"schema\":\"{RUN_COMPLETION_SCHEMA}\",\"run_id\":\"{}\",\"status\":\"{status}\",\"outcome\":{recorded_outcome},\"journal_level\":\"{}\",\"finished_at\":{finished_at},\"manifest\":{{\"path\":\"manifest.json\",\"bytes\":{manifest_bytes},\"sha256\":\"{manifest_sha256}\"}},\"journal\":{{\"path\":\"journal.jsonl\",\"bytes\":{journal_bytes},\"sha256\":\"{journal_sha256}\",\"events\":{},\"final_hash\":\"{final_hash}\"}}}}\n",
             json::escape(&self.run_id),

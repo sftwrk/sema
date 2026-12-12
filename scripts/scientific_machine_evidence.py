@@ -79,7 +79,7 @@ PLATFORMS = {
 }
 REQUIRED_PLATFORMS = tuple(PLATFORMS)
 
-SUCCESS_SOURCE = """def main() -> any !{}:
+SUCCESS_SOURCE = """def main() -> any !{observe.record}:
     a = modint(-3, 7)
     b = Modular(5, 7)
     print(a.value)
@@ -444,7 +444,9 @@ def _expected_archive_member(name: str, spec: PlatformSpec) -> str:
     return f"{name.removesuffix(suffix)}/{spec.binary_name}"
 
 
-def _archive_selection(manifest_path: Path, target_triple: str) -> tuple[Path, dict[str, str], str]:
+def _archive_selection(
+    manifest_path: Path, target_triple: str, distrib_dir: Path | None = None
+) -> tuple[Path, dict[str, str], str]:
     manifest = _json_file(manifest_path, MAX_JSON_BYTES, "cargo-dist manifest")
     if manifest.get("dist_version") != DIST_VERSION:
         raise EvidenceError(f"cargo-dist manifest must have dist_version {DIST_VERSION!r}")
@@ -477,14 +479,12 @@ def _archive_selection(manifest_path: Path, target_triple: str) -> tuple[Path, d
     if len(matches) != 1:
         raise EvidenceError("manifest must select exactly one Sema CLI executable archive")
     artifact_id, artifact = matches[0]
-    name, local_path, checksums = artifact.get("name"), artifact.get("path"), artifact.get("checksums")
+    name, checksums = artifact.get("name"), artifact.get("checksums")
     if (
         not isinstance(name, str)
         or not name
         or "/" in name
         or "\\" in name
-        or not isinstance(local_path, str)
-        or not local_path
         or not isinstance(checksums, dict)
     ):
         raise EvidenceError(f"cargo-dist artifact {artifact_id!r} has invalid file metadata")
@@ -493,12 +493,18 @@ def _archive_selection(manifest_path: Path, target_triple: str) -> tuple[Path, d
         character not in "0123456789abcdef" for character in digest
     ):
         raise EvidenceError(f"cargo-dist artifact {artifact_id!r} lacks a strict SHA-256")
-    manifest_parent = manifest_path.resolve().parent
-    distrib_root = (manifest_parent / "target" / "distrib").resolve()
-    candidate = Path(local_path)
-    if ".." in candidate.parts or candidate.name != name:
+    # cargo-dist 0.32.0 records no per-artifact path; upload_files names every
+    # file the build wrote, as an absolute path under the project's target/distrib.
+    uploads = manifest.get("upload_files")
+    if not isinstance(uploads, list) or not all(isinstance(entry, str) and entry for entry in uploads):
+        raise EvidenceError("cargo-dist manifest upload_files must be an array of paths")
+    located = [entry for entry in uploads if Path(entry).name == name]
+    if len(located) != 1:
+        raise EvidenceError(f"cargo-dist artifact {artifact_id!r} must be listed exactly once in upload_files")
+    distrib_root = (distrib_dir or manifest_path.resolve().parent / "target" / "distrib").resolve()
+    archive_path = Path(located[0])
+    if not archive_path.is_absolute() or ".." in archive_path.parts:
         raise EvidenceError(f"cargo-dist artifact {artifact_id!r} has an unsafe local path")
-    archive_path = candidate if candidate.is_absolute() else manifest_parent / candidate
     if archive_path.resolve().parent != distrib_root:
         raise EvidenceError(
             f"cargo-dist artifact {artifact_id!r} must be directly under target/distrib"
@@ -560,6 +566,7 @@ def extract_packaged_binary(
     target_triple: str,
     output: Path,
     metadata_path: Path | None = None,
+    distrib_dir: Path | None = None,
 ) -> dict[str, Any]:
     metadata_path = metadata_path or output.with_name(f"{output.name}.archive.json")
     if manifest_path.absolute() == output.absolute():
@@ -570,7 +577,7 @@ def extract_packaged_binary(
     protect_output = False
     protect_metadata = False
     try:
-        archive_path, archive_identity, archive_type = _archive_selection(manifest_path, target_triple)
+        archive_path, archive_identity, archive_type = _archive_selection(manifest_path, target_triple, distrib_dir)
         if archive_path.absolute() == output.absolute():
             protect_output = True
             raise EvidenceError("output must not replace the cargo-dist archive")
@@ -1679,6 +1686,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     extract.add_argument("--out", type=Path, required=True)
     extract.add_argument("--metadata", type=Path, required=True)
+    extract.add_argument("--distrib-dir", type=Path, help="directory holding the archives (default: MANIFEST_DIR/target/distrib)")
     shard = commands.add_parser("shard")
     shard.add_argument("--root", type=Path, required=True)
     shard.add_argument("--binary", type=Path, required=True)
@@ -1712,6 +1720,7 @@ def main() -> int:
                 target_triple=args.target_triple,
                 output=args.out,
                 metadata_path=args.metadata,
+                distrib_dir=args.distrib_dir,
             )
         elif args.command == "shard":
             create_shard(

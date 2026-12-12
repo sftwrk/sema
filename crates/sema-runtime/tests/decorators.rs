@@ -12,8 +12,7 @@ fn run(src: &str) -> Result<String, String> {
     // Content-hash the dir name so same-length sources don't collide in parallel.
     let root = common::fixture_root("deco");
     let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(root.join("src")).unwrap();
-    fs::write(root.join("src/main.sema"), src).unwrap();
+    common::write_project(&root, &[("src/main.sema", src)]);
     sema_runtime::run_project(&root).map(|o| o.main_result.display())
 }
 

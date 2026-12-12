@@ -5,8 +5,7 @@ mod common;
 fn run(source: &str) -> Result<String, String> {
     let root = common::fixture_root("binary-stdlib");
     let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(root.join("src")).unwrap();
-    fs::write(root.join("src/main.sema"), source).unwrap();
+    common::write_project(&root, &[("src/main.sema", source)]);
     sema_runtime::run_project(&root).map(|output| output.main_result.display())
 }
 

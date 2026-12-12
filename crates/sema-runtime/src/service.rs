@@ -154,16 +154,24 @@ pub(crate) fn build_service_info(
                 service.name, def.name
             ));
         }
-        if def.params.iter().any(|parameter| {
-            parameter.kind != ParamKind::Normal
-                || parameter.ty.is_none()
-                || parameter.default.is_some()
-        }) {
-            return Err(format!(
-                "service method `{}.{}` requires typed, non-variadic parameters without defaults",
-                service.name, def.name
-            ));
-        }
+        let typed_parameters = def
+            .params
+            .iter()
+            .map(|parameter| match &parameter.ty {
+                Some(ty)
+                    if parameter.kind == ParamKind::Normal && parameter.default.is_none() =>
+                {
+                    Some((parameter.name.as_str(), ty))
+                }
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| {
+                format!(
+                    "service method `{}.{}` requires typed, non-variadic parameters without defaults",
+                    service.name, def.name
+                )
+            })?;
         let ret = def.ret.as_ref().ok_or_else(|| {
             format!(
                 "service method `{}.{}` requires an explicit return type",
@@ -171,13 +179,9 @@ pub(crate) fn build_service_info(
             )
         })?;
         let mut parameters = Vec::with_capacity(def.params.len());
-        for parameter in &def.params {
-            let ty = wire_type(
-                parameter.ty.as_ref().expect("validated service parameter"),
-                catalog,
-                &mut referenced_types,
-            )?;
-            parameters.push(format!("{}:{ty}", parameter.name));
+        for (name, ty) in typed_parameters {
+            let ty = wire_type(ty, catalog, &mut referenced_types)?;
+            parameters.push(format!("{name}:{ty}"));
         }
         let ret = wire_type(ret, catalog, &mut referenced_types)?;
         let idempotent = def
@@ -311,10 +315,12 @@ pub(crate) fn validate_service_implementation(
                     actual.name
                 )
             })?;
-            let expected_type = expected
-                .ty
-                .as_ref()
-                .expect("validated service interface parameter");
+            let expected_type = expected.ty.as_ref().ok_or_else(|| {
+                format!(
+                    "service interface `{service_name}.{method_name}` parameter `{}` has no type",
+                    expected.name
+                )
+            })?;
             if actual.name != expected.name
                 || actual.kind != ParamKind::Normal
                 || actual.default.is_some()
@@ -332,11 +338,9 @@ pub(crate) fn validate_service_implementation(
                 "service implementation `{service_name}.{method_name}` requires the interface return type"
             )
         })?;
-        let expected_return = expected
-            .def
-            .ret
-            .as_ref()
-            .expect("validated service interface return");
+        let expected_return = expected.def.ret.as_ref().ok_or_else(|| {
+            format!("service interface `{service_name}.{method_name}` has no return type")
+        })?;
         if canonical_wire_type(actual_return, catalog)?
             != canonical_wire_type(expected_return, catalog)?
         {

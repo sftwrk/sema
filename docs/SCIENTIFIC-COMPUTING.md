@@ -555,7 +555,10 @@ Release and CI evidence must invoke `scripts/run_scientific_release_gates.sh`;
 it exports `SEMA_REQUIRE_PYTHON_PARITY=1` and runs the pinned SymPy, PyTorch,
 SciPy/NumPy, and dense-linalg targets with visible evidence. Individual tests
 may skip with an explicit cause on developer machines lacking the oracle, but
-that path cannot satisfy this release gate.
+that path cannot satisfy this release gate. The release `verify` phase runs
+`sema-math` and `sema-runtime` tests only through this script; its workspace run
+excludes them (`SCIENTIFIC_PACKAGES` in `scripts/workflow_gate.py`) so the same
+test binaries do not run twice.
 
 Adapters share four typed, versioned boundaries rather than source strings or
 backend-native objects:

@@ -123,9 +123,9 @@ fails typed, and Sema never fabricates a foreign return. JavaScript executes an
 exact dependency-free snapshot in a code-generation-disabled realm and rejects
 imports, re-exports, asynchronous results, and host-realm escape attempts. The C
 slice uses discovery/preparation/execution approvals, an identity-bound direct
-macOS CLT toolchain, bounded compiler children, and private verified Unix artifacts
-that are unlinked after load. Governed and DAP calls reject before discovery;
-Linux source and all Windows C execution fail closed, while signed Unix prebuilt
+macOS CLT or native Linux GCC toolchain, bounded compiler children, and private
+verified Unix artifacts that are unlinked after load. Governed and DAP calls reject
+before discovery; other Unix source and all Windows C execution fail closed, while signed Unix prebuilt
 dependencies remain under the host-loader TCB. Governed foreign-process isolation,
 same-UID native isolation, public packaging, ABI breadth, controlled performance,
 and clean multi-platform lifecycle evidence remain open. The native candidate

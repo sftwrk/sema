@@ -26,8 +26,17 @@ SOFTWARE_EVIDENCE = 'examples-software-qualification.json'
 TARGETS = {'aarch64-apple-darwin': 'macos-arm64', 'x86_64-unknown-linux-gnu': 'linux-x86_64', 'x86_64-pc-windows-msvc': 'windows-x86_64'}
 ANALYSIS_LANGUAGES = ('rust', 'javascript-typescript', 'python', 'actions')
 PHASES = ('plan', 'security', 'verify', 'tooling', 'windows-installers', 'native-artifacts', 'scientific-merge', 'global-artifacts', 'prehost-assembly', 'security-analysis', 'final-software-qualification', 'full')
-QUARKS_SHA = '6ec748e25c00d89a2a66ff4d6228a0cb333c32c1'
+QUARKS_SHA = '6ee2b2c9745e44a5fd3fdeb5209fea87561ba457'
 DENTATE_SHA = '2084188481321255ba417ddb1852a961f5342760'
+# run_scientific_release_gates.sh runs these packages' test targets with the Python-parity,
+# science-oracle and W2 lanes required. The workspace run skips them: it would run the same
+# test binaries a second time with those lanes optional (about an hour on the CI runner).
+SCIENTIFIC_PACKAGES = ('sema-math', 'sema-runtime')
+
+
+def workspace_test_args():
+    excluded = [arg for package in SCIENTIFIC_PACKAGES for arg in ('--exclude', package)]
+    return ['test', '--locked', '--workspace', *excluded, '--all-targets', '--no-fail-fast']
 
 class Incomplete(RuntimeError):
     pass
@@ -85,7 +94,7 @@ def required_commands(key):
     }
     require(phase in fixed, 'unknown phase identity')
     if phase == 'verify':
-        fixed[phase] |= {'validate_conformance', 'test_validate_conformance', 'validate_scientific_conformance', 'test_validate_scientific_conformance', 'test_scientific_machine_evidence', 'test_workflow_gate', 'test_workflow_artifacts', 'test_publish_release', 'test_workflow_structure', 'test_run_local_sast'}
+        fixed[phase] |= {'validate_conformance', 'test_validate_conformance', 'validate_scientific_conformance', 'test_validate_scientific_conformance', 'test_scientific_machine_evidence', 'test_workflow_gate', 'test_workflow_artifacts', 'test_publish_release', 'test_workflow_structure', 'test_run_local_sast', 'test_install_cargo_dist'}
         for project in ('science-oracles', 'framework-oracles', 'quarks-oracle'):
             fixed[phase] |= {'python-' + project, 'sync-' + project, project + '-python-version'}
     if key == 'security-analysis:actions':
@@ -423,7 +432,7 @@ class Gate:
         science = str(interpreters['science-oracles'])
         self.run('science-versions', [science, '-c', 'import numpy,scipy,sympy,torch; assert (numpy.__version__,scipy.__version__,sympy.__version__,torch.__version__.split("+")[0]) == ("2.4.6","1.17.1","1.14.0","2.14.1"); assert not torch.version.cuda'])
         framework = str(interpreters['framework-oracles'])
-        self.run('framework-versions', [framework, '-c', 'import importlib.metadata as m; assert all(m.version(p)==v for p,v in {"autogen-agentchat":"0.7.5","autogen-core":"0.7.5","autogen-ext":"0.7.5","langgraph":"1.2.9","langchain-core":"1.4.9"}.items())'])
+        self.run('framework-versions', [framework, '-c', 'import importlib.metadata as m; assert all(m.version(p)==v for p,v in {"autogen-agentchat":"0.7.5","autogen-core":"0.7.5","autogen-ext":"0.7.5","langgraph":"1.2.14","langchain-core":"1.4.9"}.items())'])
         self.python = science
         self.env.update(SEMA_ORACLE_PYTHON=science, SEMA_PYTHON=science, SEMA_EXAMPLES_PYTHON=science, PYTHON=science, SEMA_AUTOGEN_PYTHON=framework, SEMA_LANGGRAPH_PYTHON=framework)
         self.refresh_path()
@@ -439,7 +448,7 @@ class Gate:
         self.env['DENTATE_M6_ROOT'] = str(dentate)
         upstream = self.work / 'quarks-source'
         if not upstream.exists():
-            self.run('quarks-clone', ['git', 'clone', '--no-checkout', 'https://github.com/flnzba/omegaXiv-v3.git', upstream])
+            self.run('quarks-clone', ['git', 'clone', '--no-checkout', 'https://github.com/sftwrk/omegaXiv-v3.git', upstream])
         self.run('quarks-checkout', ['git', '-C', upstream, 'checkout', '--detach', QUARKS_SHA])
         self.run('quarks-submodules', ['git', '-C', upstream, 'submodule', 'update', '--init', '--recursive'])
         require(git(upstream, 'rev-parse', 'HEAD') == QUARKS_SHA and not git(upstream, 'status', '--porcelain'), 'Quarks immutable checkout is not clean')
@@ -496,7 +505,8 @@ class Gate:
         subjects = self.out / 'subjects.json'
         save(subjects, {'schema':'sema.workflow-subjects/v1', 'source':self.before, **{name:{'path':Path(path).resolve().relative_to(self.source).as_posix(), 'sha256':digest(path)} for name, path in (('binary',cli), ('runtime_probe',probe), ('docs_receipt',receipt))}})
         self.retain(subjects)
-        self.run('workspace', [cargo, 'test', '--locked', '--workspace', '--all-targets'])
+        # Every failing test target in one run, not only the first (the run still fails).
+        self.run('workspace', [cargo, *workspace_test_args()])
         # This implementation phase can unblock real downstream producers, but
         # it can never constitute final software qualification.
         self.env['SEMA_EXAMPLES_EVIDENCE'] = str(self.source / 'target/examples-gate-evidence.json')
@@ -505,7 +515,7 @@ class Gate:
         require(portable_report['schema'] == CORPUS_SCHEMA, 'implementation producer requires current corpus schema')
         self.qualification = implementation_qualification(portable_report)
         self.run('scientific', ['bash', 'scripts/run_scientific_release_gates.sh'], env={'CARGO_TARGET_DIR': str(self.work / 'scientific-target')})
-        for name in ('validate_conformance', 'test_validate_conformance', 'validate_scientific_conformance', 'test_validate_scientific_conformance', 'test_scientific_machine_evidence', 'test_workflow_gate', 'test_workflow_artifacts', 'test_publish_release', 'test_workflow_structure', 'test_run_local_sast'):
+        for name in ('validate_conformance', 'test_validate_conformance', 'validate_scientific_conformance', 'test_validate_scientific_conformance', 'test_scientific_machine_evidence', 'test_workflow_gate', 'test_workflow_artifacts', 'test_publish_release', 'test_workflow_structure', 'test_run_local_sast', 'test_install_cargo_dist'):
             interpreter = self.env['SEMA_AUTOGEN_PYTHON'] if name == 'test_workflow_structure' else self.python
             self.run(name, [interpreter, 'scripts/' + name + '.py'])
         self.run('rustfmt', [cargo, 'fmt', '--all', '--', '--check'])
@@ -563,7 +573,7 @@ class Gate:
         evidence.mkdir(parents=True, exist_ok=True)
         binary = evidence / ('sema.exe' if platform_name.startswith('windows') else 'sema')
         archive = evidence / 'archive.json'
-        self.py('extract', 'scripts/scientific_machine_evidence.py', 'extract', '--manifest', manifest, '--target-triple', self.a.target, '--out', binary, '--metadata', archive)
+        self.py('extract', 'scripts/scientific_machine_evidence.py', 'extract', '--manifest', manifest, '--target-triple', self.a.target, '--out', binary, '--metadata', archive, '--distrib-dir', self.source / 'target/distrib')
         self.py('packaged-install', 'packaging/validate_installed_cli.py', '--root', '.', '--binary', binary, '--expected-sha256', load(archive)['binary_sha256'])
         self.py('native-shard', 'scripts/scientific_machine_evidence.py', 'shard', '--root', '.', '--binary', binary, '--python', self.python, '--platform', platform_name, '--target-triple', self.a.target, '--executor-provenance', self.a.executor_provenance, '--rustc', self.tools['rustc']['path'], '--cargo', cargo, '--out', evidence / 'shard.json', '--report', evidence / 'report.json', '--archive-metadata', archive)
         uploads = self.run('dist-upload-paths', [self.dist(), 'print-upload-files-from-manifest', '--manifest', manifest])

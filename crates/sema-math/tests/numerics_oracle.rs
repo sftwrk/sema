@@ -413,17 +413,16 @@ fn solve_ode(case: &OdeCase) -> Result<OdeSolution, String> {
     let value = context
         .call("probe", vec![])
         .map_err(|error| error.to_string())?;
-    let MathValue::Tuple(mut evidence) = value else {
+    let MathValue::Tuple(evidence) = value else {
         return Err("ode did not return its evidence tuple".into());
     };
-    if evidence.len() != 3 {
-        return Err(format!("ode returned {} evidence fields", evidence.len()));
-    }
-    let rejected = match evidence.pop().unwrap() {
+    let [solution, accepted, rejected] = <[MathValue; 3]>::try_from(evidence)
+        .map_err(|evidence| format!("ode returned {} evidence fields", evidence.len()))?;
+    let rejected = match rejected {
         MathValue::Int(value) => value as u32,
         other => return Err(format!("rejected-step evidence was {}", other.type_name())),
     };
-    let accepted = match evidence.pop().unwrap() {
+    let accepted = match accepted {
         MathValue::Int(value) => value as u32,
         other => return Err(format!("accepted-step evidence was {}", other.type_name())),
     };
@@ -433,7 +432,7 @@ fn solve_ode(case: &OdeCase) -> Result<OdeSolution, String> {
         converged,
         method,
         iterations,
-    } = evidence.pop().unwrap()
+    } = solution
     else {
         return Err("ode solution did not carry Approx evidence".into());
     };

@@ -25,7 +25,7 @@ Named real-context fragment: [`examples/langgraph-orchestrator-worker/src/main.s
 ```text
 """LangGraph-parity orchestrator-worker flow over durable native Sema circuits.
 
-The pinned reference (`reference/oracle.py`, langgraph==1.2.9 +
+The pinned reference (`reference/oracle.py`, langgraph==1.2.14 +
 langchain-core==1.4.9) EXECUTES LangGraph: reducer-backed state, dynamic
 `Send` worker dispatch, checkpointer persistence, node caching, one retried
 worker whose failed write rolls back, a typed approval interrupt/resume, and

@@ -504,10 +504,10 @@ pub fn collect(value: &Sym, variable: &str) -> Result<Sym, String> {
             }
         })
         .collect::<Vec<_>>();
-    Ok(match terms.len() {
-        0 => Sym::int(0),
-        1 => terms.into_iter().next().expect("one collected term"),
-        _ => Sym::Add(terms).simplify(),
+    Ok(match <[Sym; 1]>::try_from(terms) {
+        Ok([term]) => term,
+        Err(terms) if terms.is_empty() => Sym::int(0),
+        Err(terms) => Sym::Add(terms).simplify(),
     })
 }
 
@@ -638,14 +638,15 @@ pub fn groebner(expressions: &[Sym], variables: &[String]) -> Result<Vec<Sym>, S
     }
     let mut minimal = Vec::new();
     for index in 0..basis.len() {
-        let leading = basis[index].leading().expect("nonzero basis polynomial").0;
+        let (leading, _) = basis[index]
+            .leading()
+            .ok_or_else(|| "groebner basis holds a zero polynomial".to_string())?;
         if basis.iter().enumerate().any(|(other_index, other)| {
             other_index != index
-                && other
-                    .leading()
-                    .is_some_and(|(other_leading, _)| other_leading.divides(leading))
-                && (other.leading().expect("nonzero basis polynomial").0 != leading
-                    || other_index < index)
+                && other.leading().is_some_and(|(other_leading, _)| {
+                    other_leading.divides(leading)
+                        && (other_leading != leading || other_index < index)
+                })
         }) {
             continue;
         }
@@ -664,12 +665,10 @@ pub fn groebner(expressions: &[Sym], variables: &[String]) -> Result<Vec<Sym>, S
             reduced_basis.push(reduced.monic()?);
         }
     }
+    // Every reduced polynomial is nonzero, so each has a leading monomial.
     reduced_basis.sort_by(|left, right| {
-        right
-            .leading()
-            .expect("nonzero basis polynomial")
-            .0
-            .cmp(left.leading().expect("nonzero basis polynomial").0)
+        let right_leading = right.leading().map(|(monomial, _)| monomial);
+        right_leading.cmp(&left.leading().map(|(monomial, _)| monomial))
     });
     reduced_basis.dedup();
     Ok(reduced_basis

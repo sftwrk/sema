@@ -1538,7 +1538,9 @@ pub fn run_dap() -> Result<(), String> {
         exit_code = 1;
         failure = Some("audit journal finalization failed (details redacted)\n".to_string());
     }
-    let mut st = interp.dbg.take().unwrap();
+    let Some(mut st) = interp.dbg.take() else {
+        return Err("DAP protocol error: debugger state was lost during the run".into());
+    };
     let mut protocol_error = st.protocol_error.take();
     if let Some(message) = failure {
         keep_first_error(

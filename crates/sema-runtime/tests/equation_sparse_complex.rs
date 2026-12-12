@@ -21,6 +21,26 @@ fn run(source: &str, vm: bool) -> Result<String, String> {
     sema_runtime::run_project_vm(&project(source), vm).map(|outcome| outcome.main_result.display())
 }
 
+/// Whether `rendered` prints a real `Tensor[2]([a, b])` within 1e-12 of `expected`. The last digits of
+/// iterative results differ between hosts (x86_64 CI prints eigh's 1 as 0.9999999999999999, aarch64 as
+/// 0.9999999999999997), so values are compared numerically rather than as text.
+fn has_real_pair(rendered: &str, expected: [f64; 2]) -> bool {
+    rendered.split("Tensor[2]([").skip(1).any(|rest| {
+        let Some((body, _)) = rest.split_once("])") else {
+            return false;
+        };
+        let values: Vec<f64> = body
+            .split(", ")
+            .filter_map(|value| value.parse().ok())
+            .collect();
+        values.len() == 2
+            && values
+                .iter()
+                .zip(expected)
+                .all(|(value, expected)| (value - expected).abs() <= 1e-12)
+    })
+}
+
 fn top_level_equation(expression: &str) -> String {
     format!(
         "equation probe() -> any:\n    return {expression}\n\ndef main() -> any !{{}}:\n    return probe()\n"
@@ -124,8 +144,9 @@ fn complex_decompositions_and_principal_matrix_functions_cross_both_engines() {
     assert!(tree.contains("complex(0.75, 0)"), "{tree}");
     assert!(tree.contains("Tensor[complex; 2, 2]"), "{tree}");
     assert!(tree.contains(", [0, 1]), Tensor[complex; 2, 2]"), "{tree}");
-    assert!(tree.contains("Tensor[2]([4, 1.000000"), "{tree}");
-    assert!(tree.contains("Tensor[2]([0.9999999999999997"), "{tree}");
+    // Singular values (4, 1) and Hermitian eigenvalues (1, 4) of `a`.
+    assert!(has_real_pair(&tree, [4.0, 1.0]), "{tree}");
+    assert!(has_real_pair(&tree, [1.0, 4.0]), "{tree}");
     assert!(tree.contains(", 2, Tensor[complex; 2, 2]"), "{tree}");
     assert!(tree.contains("Tensor[2, 2]([2, 0, 0, 3])"), "{tree}");
     assert!(tree.contains("1.386294361"), "{tree}");

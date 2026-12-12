@@ -12,9 +12,7 @@ mod common;
 fn run(toml: &str, main: &str) -> Result<String, String> {
     let root = common::fixture_root("totality");
     let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(root.join("src")).unwrap();
-    fs::write(root.join("src/main.sema"), main).unwrap();
-    fs::write(root.join("sema.toml"), toml).unwrap();
+    common::write_project(&root, &[("src/main.sema", main), ("sema.toml", toml)]);
     sema_runtime::run_project(&root).map(|outcome| outcome.main_result.display())
 }
 

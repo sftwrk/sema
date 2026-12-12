@@ -21,6 +21,8 @@
 //! concurrent-build races, not same-UID code injection.
 
 use std::collections::BTreeMap;
+#[cfg(target_os = "linux")]
+use std::collections::BTreeSet;
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -64,6 +66,35 @@ pub(crate) struct CCompilerIdentity {
     pub sysroot_path: Option<String>,
     pub sysroot_settings_sha256: Option<String>,
     pub toolchain_manifest_sha256: Option<String>,
+    /// Linux only: the GCC closure the verified driver reported before preparation approval.
+    #[cfg(target_os = "linux")]
+    pub gcc: Option<GccToolchainLayout>,
+}
+
+/// Where a qualified Linux GCC driver reads and runs its toolchain. Every path is canonical and
+/// root-immutable; the toolchain manifest hashes each file, so approval binds the whole closure.
+#[cfg(target_os = "linux")]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GccToolchainLayout {
+    /// `-dumpmachine`; its architecture is the running process's.
+    pub machine: String,
+    /// SHA-256 of `-dumpspecs` (the built-in specs; GCC prints them before reading a specs file,
+    /// which discovery confines to the hashed install directory).
+    pub specs_sha256: String,
+    /// `-print-prog-name=as` and its canonical resolution on the compiler PATH.
+    pub assembler_query: String,
+    pub assembler_path: String,
+    /// `-print-prog-name=ld`, as collect2 resolves it on the compiler PATH.
+    pub linker_query: String,
+    /// Directory of `cc1`: compiler proper, `collect2`, `lto-wrapper`, the LTO plugin.
+    pub libexec_dir: String,
+    /// `-print-search-dirs` install directory: headers, crt objects, libgcc, specs.
+    pub install_dir: String,
+    /// Startfiles and libraries a shared C link resolves outside the two directories above.
+    pub link_inputs: Vec<String>,
+    /// Program and library search directories plus the compiler PATH. Each must stay
+    /// root-immutable so nothing can be planted ahead of the bound files.
+    pub search_dirs: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -146,7 +177,9 @@ pub(crate) fn validate_c_call(def: &FnDef, params: &[Value]) -> Result<(), Strin
 }
 
 pub(crate) fn require_qualified_c_abi_platform(source_kind: &str) -> Result<(), String> {
-    if cfg!(target_os = "macos") || (cfg!(unix) && source_kind == "c-prebuilt") {
+    if cfg!(any(target_os = "macos", target_os = "linux"))
+        || (cfg!(unix) && source_kind == "c-prebuilt")
+    {
         Ok(())
     } else if cfg!(windows) {
         Err(
@@ -155,7 +188,7 @@ pub(crate) fn require_qualified_c_abi_platform(source_kind: &str) -> Result<(), 
         )
     } else if source_kind == "c-source" {
         Err(
-            "C source compilation is only qualified on macOS; non-macOS source compilation is disabled until the complete compiler, linker, assembler, resource, specs, and sysroot closure is approval-bound"
+            "C source compilation is qualified only on macOS and Linux; it is disabled on this platform until the complete compiler, linker, assembler, resource, specs, and sysroot closure is approval-bound"
                 .into(),
         )
     } else {
@@ -238,9 +271,13 @@ fn c_compiler_identity(requested: &str) -> Result<CCompilerIdentity, String> {
         sysroot_path: None,
         sysroot_settings_sha256: None,
         toolchain_manifest_sha256: None,
+        #[cfg(target_os = "linux")]
+        gcc: None,
     };
     #[cfg(target_os = "macos")]
     populate_macos_toolchain_identity(&mut identity)?;
+    #[cfg(target_os = "linux")]
+    populate_gcc_toolchain_identity(&mut identity)?;
     Ok(identity)
 }
 
@@ -325,6 +362,8 @@ fn verify_immutable_c_compiler_path(identity: &CCompilerIdentity) -> Result<(), 
     verify_c_compiler(identity)?;
     #[cfg(target_os = "macos")]
     verify_macos_toolchain(identity)?;
+    #[cfg(target_os = "linux")]
+    verify_gcc_toolchain(identity)?;
     Ok(())
 }
 
@@ -427,42 +466,55 @@ fn macos_toolchain_manifest(identity: &CCompilerIdentity) -> Result<String, Stri
         Path::new(ROOT),
         &Path::new(ROOT).join("usr/lib/clang"),
         &mut entries,
+        &mut ToolchainBudget::default(),
     )?;
     entries.sort();
+    Ok(manifest_digest(b"sema-macos-c-toolchain-v1\0", &entries))
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn manifest_digest(domain: &[u8], entries: &[(String, String)]) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(b"sema-macos-c-toolchain-v1\0");
+    hasher.update(domain);
     for (path, digest) in entries {
         hasher.update(path.as_bytes());
         hasher.update(b"\0");
         hasher.update(digest.as_bytes());
         hasher.update(b"\0");
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    format!("{:x}", hasher.finalize())
 }
 
-#[cfg(target_os = "macos")]
+/// File-count and byte ceilings shared by every tree of one toolchain manifest.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[derive(Default)]
+struct ToolchainBudget {
+    files: usize,
+    bytes: u64,
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn collect_toolchain_manifest_entries(
     root: &Path,
     resource_dir: &Path,
     entries: &mut Vec<(String, String)>,
+    budget: &mut ToolchainBudget,
 ) -> Result<(), String> {
     let mut pending = vec![(resource_dir.to_path_buf(), 0_u8)];
-    let mut files = 0_usize;
-    let mut total_bytes = 0_u64;
     while let Some((directory, depth)) = pending.pop() {
         if depth > MAX_C_TOOLCHAIN_DEPTH {
-            return Err("macOS C resource directory exceeds the manifest depth limit".into());
+            return Err("C toolchain resource directory exceeds the manifest depth limit".into());
         }
-        verify_immutable_root_path(&directory, "macOS C resource directory")?;
+        verify_immutable_root_path(&directory, "C toolchain resource directory")?;
         let mut children = std::fs::read_dir(&directory)
             .map_err(|error| format!("read C resource directory {}: {error}", directory.display()))?
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| format!("read C resource entry: {error}"))?;
         children.sort_by_key(std::fs::DirEntry::path);
         for child in children {
-            files += 1;
-            if files > MAX_C_TOOLCHAIN_FILES {
-                return Err("macOS C toolchain manifest exceeds the file-count limit".into());
+            budget.files += 1;
+            if budget.files > MAX_C_TOOLCHAIN_FILES {
+                return Err("C toolchain manifest exceeds the file-count limit".into());
             }
             let path = child.path();
             let metadata = std::fs::symlink_metadata(&path)
@@ -473,10 +525,10 @@ fn collect_toolchain_manifest_entries(
                 .to_string_lossy()
                 .into_owned();
             if metadata.file_type().is_symlink() {
-                verify_immutable_root_path(
-                    path.parent().expect("resource entry has a parent"),
-                    "macOS C resource parent",
-                )?;
+                let parent = path
+                    .parent()
+                    .ok_or_else(|| format!("C resource {} has no parent", path.display()))?;
+                verify_immutable_root_path(parent, "C toolchain resource parent")?;
                 let target = std::fs::read_link(&path)
                     .map_err(|error| format!("read C resource link {}: {error}", path.display()))?;
                 entries.push((
@@ -486,13 +538,14 @@ fn collect_toolchain_manifest_entries(
             } else if metadata.is_dir() {
                 pending.push((path, depth + 1));
             } else if metadata.is_file() {
-                total_bytes = total_bytes
+                budget.bytes = budget
+                    .bytes
                     .checked_add(metadata.len())
-                    .ok_or_else(|| "macOS C toolchain manifest size overflow".to_string())?;
-                if total_bytes > MAX_C_TOOLCHAIN_BYTES {
-                    return Err("macOS C toolchain manifest exceeds the byte limit".into());
+                    .ok_or_else(|| "C toolchain manifest size overflow".to_string())?;
+                if budget.bytes > MAX_C_TOOLCHAIN_BYTES {
+                    return Err("C toolchain manifest exceeds the byte limit".into());
                 }
-                verify_immutable_root_path(&path, "macOS C resource")?;
+                verify_immutable_root_path(&path, "C toolchain resource")?;
                 let (digest, _) = read_cached_immutable_identity(&path, MAX_C_COMPILER_BYTES)?;
                 entries.push((relative, digest));
             } else {
@@ -501,6 +554,538 @@ fn collect_toolchain_manifest_entries(
         }
     }
     Ok(())
+}
+
+/// GCC programs the driver runs for a shared C build (`required`) or on the LTO path. Each must
+/// resolve into the hashed libexec or install directory.
+#[cfg(target_os = "linux")]
+const GCC_INTERNAL_PROGRAMS: &[(&str, bool)] =
+    &[("collect2", true), ("lto-wrapper", false), ("lto1", false)];
+
+/// The LTO plugin ld loads; GCC finds it on the program search path by readability alone.
+#[cfg(target_os = "linux")]
+const GCC_LTO_PLUGIN: &str = "liblto_plugin.so";
+
+/// Names collect2 tries before `ld`; a qualified layout has none of them.
+#[cfg(target_os = "linux")]
+const GCC_LINKER_INDIRECTIONS: &[&str] = &["real-ld", "collect-ld"];
+
+/// Startfiles every `-shared` C link reads. A bare answer would make ld search its working
+/// directory and `-L` path, so each must resolve to an absolute file.
+#[cfg(target_os = "linux")]
+const GCC_STARTFILES: &[&str] = &["crti.o", "crtn.o", "crtbeginS.o", "crtendS.o"];
+
+/// Libraries a `-shared` C link reads (`.so` and `.a` of each `-l`, so the one ld picks is always
+/// bound). Ones inside the hashed directories need no separate entry.
+#[cfg(target_os = "linux")]
+const GCC_LINK_LIBRARIES: &[&str] = &[
+    "libgcc.so",
+    "libgcc.a",
+    "libgcc_s.so",
+    "libgcc_s.a",
+    "libgcc_s.so.1",
+    "libc.so",
+    "libc.a",
+    "libc_nonshared.a",
+];
+
+#[cfg(target_os = "linux")]
+#[derive(Debug, PartialEq, Eq)]
+struct GccSearchDirs {
+    install: String,
+    programs: Vec<String>,
+    libraries: Vec<String>,
+}
+
+#[cfg(target_os = "linux")]
+struct GccDigests {
+    manifest: String,
+    linker: String,
+    sysroot: String,
+}
+
+/// What identity discovery reads from the host; the system implementation queries the verified
+/// driver and the filesystem, tests substitute answers.
+#[cfg(target_os = "linux")]
+trait GccHost {
+    /// One side-effect-free driver query (`--version`, `-dump*`, `-print-*`).
+    fn query(&self, query: &str) -> Result<String, String>;
+    fn canonical(&self, raw: &str, label: &str) -> Result<PathBuf, String>;
+    /// A `-print-prog-name` answer resolved as the driver will run it.
+    fn program(&self, answer: &str, label: &str) -> Result<PathBuf, String>;
+    /// The first readable `name` in `dirs`, in order.
+    fn first_readable(&self, dirs: &[String], name: &str) -> Option<String>;
+}
+
+#[cfg(target_os = "linux")]
+struct SystemGcc<'a>(&'a CCompilerIdentity);
+
+#[cfg(target_os = "linux")]
+impl GccHost for SystemGcc<'_> {
+    fn query(&self, query: &str) -> Result<String, String> {
+        gcc_query(self.0, query)
+    }
+
+    fn canonical(&self, raw: &str, label: &str) -> Result<PathBuf, String> {
+        canonical_toolchain_path(raw, label)
+    }
+
+    fn program(&self, answer: &str, label: &str) -> Result<PathBuf, String> {
+        resolve_gcc_program(answer, label)
+    }
+
+    fn first_readable(&self, dirs: &[String], name: &str) -> Option<String> {
+        dirs.iter()
+            .map(|directory| Path::new(directory).join(name))
+            .find(|path| path.is_file() && File::open(path).is_ok())
+            .map(|path| path.to_string_lossy().into_owned())
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Debug)]
+struct GccPlan {
+    layout: GccToolchainLayout,
+    linker: PathBuf,
+}
+
+/// Linux identity discovery. Runs only after the discovery approval and only side-effect-free
+/// driver queries, under the cleared, bounded compiler environment, on a driver that is already
+/// verified root-immutable and hashed. The source reaches no toolchain program before the
+/// preparation approval, which binds everything recorded here.
+#[cfg(target_os = "linux")]
+fn populate_gcc_toolchain_identity(identity: &mut CCompilerIdentity) -> Result<(), String> {
+    verify_immutable_root_path(Path::new(&identity.path), "C compiler")?;
+    let plan = plan_gcc_toolchain(&SystemGcc(identity), &identity.path)?;
+    let linker_path = path_string(&plan.linker, "C linker")?;
+    let digests = gcc_toolchain_digests(identity, &plan.layout, &linker_path)?;
+    identity.linker_path = Some(linker_path);
+    identity.linker_sha256 = Some(digests.linker);
+    identity.sysroot_path = Some("/".into());
+    identity.sysroot_settings_sha256 = Some(digests.sysroot);
+    identity.toolchain_manifest_sha256 = Some(digests.manifest);
+    identity.gcc = Some(plan.layout);
+    Ok(())
+}
+
+/// Decide the closure from the driver's own answers, refusing every layout whose programs,
+/// plugin, specs, or startfiles could come from outside what the manifest hashes.
+#[cfg(target_os = "linux")]
+fn plan_gcc_toolchain(host: &dyn GccHost, driver: &str) -> Result<GccPlan, String> {
+    require_gcc_driver(&host.query("--version")?, driver)?;
+    let machine = host.query("-dumpmachine")?;
+    require_native_machine(&machine)?;
+    let sysroot = host.query("-print-sysroot")?;
+    if !sysroot.is_empty() {
+        return Err(format!(
+            "GCC toolchains with a sysroot ({sysroot}) are not qualified for C source bridges"
+        ));
+    }
+    let specs = host.query("-dumpspecs")?;
+    let dirs = parse_gcc_search_dirs(&host.query("-print-search-dirs")?)?;
+    let install_dir = host.canonical(&dirs.install, "GCC install directory")?;
+    let cc1 = host.query("-print-prog-name=cc1")?;
+    if !cc1.starts_with('/') {
+        return Err(format!("GCC driver {driver} cannot locate cc1"));
+    }
+    let cc1 = host.canonical(&cc1, "GCC cc1")?;
+    let libexec_dir = cc1
+        .parent()
+        .ok_or_else(|| "GCC cc1 has no parent directory".to_string())?
+        .to_path_buf();
+    let trees = [libexec_dir.as_path(), install_dir.as_path()];
+    let inside = |path: &Path| trees.iter().any(|tree| path.starts_with(tree));
+    for (program, required) in GCC_INTERNAL_PROGRAMS {
+        let answer = host.query(&format!("-print-prog-name={program}"))?;
+        if answer.starts_with('/') {
+            let resolved = host.canonical(&answer, "GCC internal program")?;
+            if !inside(&resolved) {
+                return Err(format!(
+                    "GCC {program} ({}) lies outside the bound toolchain directories",
+                    resolved.display()
+                ));
+            }
+        } else if *required {
+            return Err(format!("GCC driver {driver} cannot locate {program}"));
+        }
+    }
+    if let Some(plugin) = host.first_readable(&dirs.programs, GCC_LTO_PLUGIN) {
+        let resolved = host.canonical(&plugin, "GCC LTO plugin")?;
+        if !inside(&resolved) {
+            return Err(format!(
+                "GCC LTO plugin ({}) lies outside the bound toolchain directories",
+                resolved.display()
+            ));
+        }
+    }
+    for name in GCC_LINKER_INDIRECTIONS {
+        let answer = host.query(&format!("-print-prog-name={name}"))?;
+        if answer != *name {
+            return Err(format!(
+                "GCC linker indirection {answer} is not qualified for C source bridges"
+            ));
+        }
+    }
+    let assembler_query = host.query("-print-prog-name=as")?;
+    let assembler = host.program(&assembler_query, "C assembler")?;
+    let linker_query = host.query("-print-prog-name=ld")?;
+    let linker = host.program(&linker_query, "C linker")?;
+    let specs_file = host.query("-print-file-name=specs")?;
+    if specs_file.starts_with('/')
+        && !host
+            .canonical(&specs_file, "GCC specs file")?
+            .starts_with(&install_dir)
+    {
+        return Err(format!(
+            "GCC specs file {specs_file} lies outside the bound install directory"
+        ));
+    }
+    let mut link_inputs = BTreeSet::new();
+    for (name, required) in GCC_STARTFILES
+        .iter()
+        .map(|name| (name, true))
+        .chain(GCC_LINK_LIBRARIES.iter().map(|name| (name, false)))
+    {
+        let answer = host.query(&format!("-print-file-name={name}"))?;
+        if !answer.starts_with('/') {
+            if required {
+                return Err(format!(
+                    "GCC driver {driver} cannot locate the startfile {name}"
+                ));
+            }
+            continue;
+        }
+        let resolved = host.canonical(&answer, "C link input")?;
+        if !inside(&resolved) {
+            link_inputs.insert(path_string(&resolved, "C link input")?);
+        }
+    }
+    let mut search_dirs: Vec<String> = dirs
+        .programs
+        .into_iter()
+        .chain(dirs.libraries)
+        .chain(C_COMMAND_PATH.split(':').map(str::to_string))
+        .collect();
+    search_dirs.sort();
+    search_dirs.dedup();
+    Ok(GccPlan {
+        layout: GccToolchainLayout {
+            machine,
+            specs_sha256: sha256(specs.as_bytes()),
+            assembler_query,
+            assembler_path: path_string(&assembler, "C assembler")?,
+            linker_query,
+            libexec_dir: path_string(&libexec_dir, "GCC libexec directory")?,
+            install_dir: path_string(&install_dir, "GCC install directory")?,
+            link_inputs: link_inputs.into_iter().collect(),
+            search_dirs,
+        },
+        linker,
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn verify_gcc_toolchain(identity: &CCompilerIdentity) -> Result<(), String> {
+    let (
+        Some(layout),
+        Some(linker_path),
+        Some(linker_sha256),
+        Some(sysroot_sha256),
+        Some(manifest),
+    ) = (
+        identity.gcc.as_ref(),
+        identity.linker_path.as_deref(),
+        identity.linker_sha256.as_deref(),
+        identity.sysroot_settings_sha256.as_deref(),
+        identity.toolchain_manifest_sha256.as_deref(),
+    )
+    else {
+        return Err("Linux C source compilation requires approval-bound GCC driver, assembler, linker, resource, specs, and sysroot identities".into());
+    };
+    if path_string(
+        &resolve_gcc_program(&layout.assembler_query, "C assembler")?,
+        "C assembler",
+    )? != layout.assembler_path
+    {
+        return Err("Linux C assembler resolution changed after approval".into());
+    }
+    if path_string(
+        &resolve_gcc_program(&layout.linker_query, "C linker")?,
+        "C linker",
+    )? != linker_path
+    {
+        return Err("Linux C linker resolution changed after approval".into());
+    }
+    let digests = gcc_toolchain_digests(identity, layout, linker_path)?;
+    if digests.linker != linker_sha256 {
+        return Err("Linux C linker identity changed after approval".into());
+    }
+    if digests.sysroot != sysroot_sha256 {
+        return Err("Linux C sysroot link inputs changed after approval".into());
+    }
+    if digests.manifest != manifest {
+        return Err("Linux C toolchain manifest changed after approval".into());
+    }
+    Ok(())
+}
+
+/// Hash the recorded closure: driver, machine, specs, assembler, linker, the libexec and install
+/// trees, and the link inputs (also digested alone as the sysroot identity).
+#[cfg(target_os = "linux")]
+fn gcc_toolchain_digests(
+    identity: &CCompilerIdentity,
+    layout: &GccToolchainLayout,
+    linker_path: &str,
+) -> Result<GccDigests, String> {
+    for directory in &layout.search_dirs {
+        verify_toolchain_search_dir(directory)?;
+    }
+    let mut entries = vec![
+        ("driver".to_string(), identity.sha256.clone()),
+        ("machine".to_string(), sha256(layout.machine.as_bytes())),
+        ("specs".to_string(), layout.specs_sha256.clone()),
+    ];
+    entries.push((
+        format!("assembler:{}", layout.assembler_path),
+        native_tool_digest(Path::new(&layout.assembler_path), "C assembler")?,
+    ));
+    let linker = native_tool_digest(Path::new(linker_path), "C linker")?;
+    entries.push((format!("linker:{linker_path}"), linker.clone()));
+    let mut budget = ToolchainBudget::default();
+    for directory in gcc_manifest_trees(&layout.libexec_dir, &layout.install_dir) {
+        let root = Path::new(directory);
+        let mut tree = Vec::new();
+        collect_toolchain_manifest_entries(root, root, &mut tree, &mut budget)?;
+        entries.extend(tree.into_iter().map(|(relative, digest)| {
+            let label = match relative.strip_prefix("link:") {
+                Some(link) => format!("link:{directory}/{link}"),
+                None => format!("{directory}/{relative}"),
+            };
+            (label, digest)
+        }));
+    }
+    let mut sysroot = Vec::with_capacity(layout.link_inputs.len());
+    for input in &layout.link_inputs {
+        let path = Path::new(input);
+        verify_immutable_root_path(path, "C link input")?;
+        let (digest, _) = read_cached_immutable_identity(path, MAX_C_TOOLCHAIN_BYTES)?;
+        sysroot.push((format!("link:{input}"), digest));
+    }
+    sysroot.sort();
+    let sysroot_digest = manifest_digest(b"sema-linux-c-sysroot-v1\0", &sysroot);
+    entries.extend(sysroot);
+    entries.sort();
+    Ok(GccDigests {
+        manifest: manifest_digest(b"sema-linux-c-toolchain-v1\0", &entries),
+        linker,
+        sysroot: sysroot_digest,
+    })
+}
+
+/// One side-effect-free driver query (`--version`, `-dump*`, `-print-*`) under the compiler's
+/// cleared, bounded environment; the driver's digest is rechecked before and after it runs.
+#[cfg(target_os = "linux")]
+fn gcc_query(identity: &CCompilerIdentity, query: &str) -> Result<String, String> {
+    verify_c_compiler(identity)?;
+    let scratch = private_artifact_dir()?;
+    let mut command = std::process::Command::new(&identity.path);
+    command.arg(query);
+    configure_c_command(&mut command, &scratch);
+    let result = run_bounded_preconfigured(
+        &mut command,
+        "C compiler query",
+        C_IDENTITY_LIMITS,
+        None,
+        Some(C_COMPILER_MEMORY_BYTES),
+    );
+    cleanup_private_dir(&scratch);
+    let output = result.map_err(|error| {
+        format!(
+            "C compiler query {query} failed for {}: {error}",
+            identity.path
+        )
+    })?;
+    if !output.status.success() {
+        return Err(format!(
+            "C compiler query {query} failed for {}: {}",
+            identity.path,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let answer = String::from_utf8(output.stdout)
+        .map_err(|_| format!("C compiler query {query} answered non-UTF-8 output"))?;
+    verify_c_compiler(identity)?;
+    Ok(answer.trim_end_matches('\n').to_string())
+}
+
+#[cfg(target_os = "linux")]
+fn require_gcc_driver(version: &str, path: &str) -> Result<(), String> {
+    // GCC opens with `<program> (<package version>) <version>`; other GNU tools (ccache) do not.
+    let banner = version.lines().next().unwrap_or_default();
+    let gcc_banner = banner.split_once(") ").is_some_and(|(program, rest)| {
+        program.contains(" (") && rest.starts_with(|c: char| c.is_ascii_digit())
+    });
+    if !gcc_banner
+        || version.to_ascii_lowercase().contains("clang")
+        || !version.contains("Free Software Foundation")
+    {
+        return Err(format!(
+            "Linux C source compilation is qualified only for the GCC driver; {path} is not GCC"
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn require_native_machine(machine: &str) -> Result<(), String> {
+    let well_formed = !machine.is_empty()
+        && machine
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+        && machine.split('-').skip(1).any(|part| part == "linux");
+    if well_formed && machine.split('-').next() == Some(std::env::consts::ARCH) {
+        Ok(())
+    } else {
+        Err(format!(
+            "GCC target {machine:?} is not the native {} Linux target",
+            std::env::consts::ARCH
+        ))
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn parse_gcc_search_dirs(text: &str) -> Result<GccSearchDirs, String> {
+    let split = |list: &str| -> Vec<String> {
+        list.split(':')
+            .filter(|entry| !entry.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    let (mut install, mut programs, mut libraries) = (None, None, None);
+    for line in text.lines() {
+        if let Some(value) = line.strip_prefix("install: ") {
+            install = Some(value.to_string());
+        } else if let Some(value) = line.strip_prefix("programs: =") {
+            programs = Some(split(value));
+        } else if let Some(value) = line.strip_prefix("libraries: =") {
+            libraries = Some(split(value));
+        }
+    }
+    let (Some(install), Some(programs), Some(libraries)) = (install, programs, libraries) else {
+        return Err("GCC -print-search-dirs lacks install, programs, or libraries".into());
+    };
+    if std::iter::once(&install)
+        .chain(&programs)
+        .chain(&libraries)
+        .any(|entry| !entry.starts_with('/'))
+    {
+        return Err("GCC search directories must be absolute".into());
+    }
+    Ok(GccSearchDirs {
+        install,
+        programs,
+        libraries,
+    })
+}
+
+/// Resolve a `-print-prog-name` answer as the driver will: an absolute path as is, a bare name
+/// on the compiler PATH (the same list `configure_c_command` passes).
+#[cfg(target_os = "linux")]
+fn resolve_gcc_program(answer: &str, label: &str) -> Result<PathBuf, String> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let candidate = if answer.starts_with('/') {
+        PathBuf::from(answer)
+    } else if answer.is_empty() || answer.contains('/') {
+        return Err(format!(
+            "{label} answer {answer:?} is neither absolute nor a bare name"
+        ));
+    } else {
+        C_COMMAND_PATH
+            .split(':')
+            .map(|directory| Path::new(directory).join(answer))
+            .find(|path| {
+                std::fs::metadata(path)
+                    .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+            })
+            .ok_or_else(|| {
+                format!("{label} ({answer}) is not on the compiler PATH {C_COMMAND_PATH}")
+            })?
+    };
+    let resolved = canonical_toolchain_path(&candidate.to_string_lossy(), label)?;
+    verify_immutable_root_path(&resolved, label)?;
+    Ok(resolved)
+}
+
+#[cfg(target_os = "linux")]
+fn canonical_toolchain_path(raw: &str, label: &str) -> Result<PathBuf, String> {
+    Path::new(raw)
+        .canonicalize()
+        .map_err(|error| format!("resolve {label} {raw}: {error}"))
+}
+
+#[cfg(target_os = "linux")]
+fn native_tool_digest(path: &Path, label: &str) -> Result<String, String> {
+    verify_immutable_root_path(path, label)?;
+    let (digest, header) = read_cached_immutable_identity(path, MAX_C_COMPILER_BYTES)?;
+    if !is_native_executable(&header) {
+        return Err(format!(
+            "{label} {} is not a native executable",
+            path.display()
+        ));
+    }
+    Ok(digest)
+}
+
+/// The hashed toolchain trees. One inside the other (`--libexecdir=/usr/lib`, as in GCC 11 on
+/// Ubuntu 22.04, where `cc1` sits in the install directory) is walked once, as part of the outer.
+#[cfg(target_os = "linux")]
+fn gcc_manifest_trees<'a>(libexec: &'a str, install: &'a str) -> Vec<&'a str> {
+    if Path::new(install).starts_with(libexec) {
+        vec![libexec]
+    } else if Path::new(libexec).starts_with(install) {
+        vec![install]
+    } else {
+        vec![libexec, install]
+    }
+}
+
+/// A search directory may not exist; then its nearest existing ancestor must be root-immutable,
+/// so only root could create it ahead of the bound files.
+#[cfg(target_os = "linux")]
+fn verify_toolchain_search_dir(raw: &str) -> Result<(), String> {
+    // Components drop a trailing `/`, through which lstat would follow a dangling last link.
+    let mut candidate: PathBuf = Path::new(raw).components().collect();
+    loop {
+        match candidate.canonicalize() {
+            Ok(existing) => {
+                return verify_immutable_root_path(&existing, "C toolchain search directory")
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                if std::fs::symlink_metadata(&candidate).is_ok() {
+                    return Err(format!(
+                        "C toolchain search directory {raw} passes through the dangling entry {}",
+                        candidate.display()
+                    ));
+                }
+                if !candidate.pop() {
+                    return Err(format!(
+                        "C toolchain search directory {raw} has no existing ancestor"
+                    ));
+                }
+            }
+            Err(error) => {
+                return Err(format!(
+                    "resolve C toolchain search directory {raw}: {error}"
+                ))
+            }
+        }
+    }
 }
 
 #[cfg(not(unix))]
@@ -627,9 +1212,14 @@ impl Interp {
         };
         let src = self.root.join(&source.logical_path);
         let key = native_admission_key(&source.sha256, std::env::consts::ARCH, compiler);
-        let effect_scope = target
-            .effect_scope(name)
-            .expect("c bridge target has a live family");
+        let Some(effect_scope) = target.effect_scope(name) else {
+            return Err(BridgeOutcome::Error(self.flow_err(
+                ctx,
+                span,
+                "CAbiError",
+                "C bridge target has no live backend family",
+            )));
+        };
         if let Some(lib) = self.c_libs.get(&key).cloned() {
             if let Some(identity) = &lib.artifact_identity {
                 let resource = target
@@ -830,9 +1420,13 @@ impl Interp {
 
 const MAX_C_LIBRARY_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_C_COMPILER_BYTES: u64 = 512 * 1024 * 1024;
+#[cfg(target_os = "macos")]
 const MAX_C_SDK_SETTINGS_BYTES: u64 = 1024 * 1024;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 const MAX_C_TOOLCHAIN_BYTES: u64 = 512 * 1024 * 1024;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 const MAX_C_TOOLCHAIN_FILES: usize = 4096;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 const MAX_C_TOOLCHAIN_DEPTH: u8 = 16;
 const MAX_NATIVE_IDENTITY_CACHE_ENTRIES: usize = 2048;
 const MAX_C_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
@@ -847,6 +1441,9 @@ const C_PREPROCESS_LIMITS: CommandLimits = CommandLimits {
     stderr_bytes: 1024 * 1024,
     timeout: std::time::Duration::from_secs(30),
 };
+/// The only PATH a compiler subprocess sees; Linux assembler/linker resolution uses it too.
+#[cfg(unix)]
+const C_COMMAND_PATH: &str = "/usr/bin:/bin";
 const C_COMPILE_LIMITS: CommandLimits = CommandLimits {
     stdout_bytes: 1024 * 1024,
     stderr_bytes: 1024 * 1024,
@@ -1187,10 +1784,12 @@ fn configure_c_command(command: &mut std::process::Command, scratch: &Path) {
         .env_clear()
         .env("LANG", "C")
         .env("LC_ALL", "C")
-        .env("PATH", "/usr/bin:/bin")
+        .env("PATH", C_COMMAND_PATH)
         .env("TEMP", scratch)
         .env("TMP", scratch)
-        .env("TMPDIR", scratch);
+        .env("TMPDIR", scratch)
+        // ld opens bare linker-script members from its working directory first; never the project.
+        .current_dir(scratch);
     // SAFETY: only async-signal-safe setpgid/getrlimit/setrlimit calls run after fork.
     unsafe {
         command.pre_exec(|| {
@@ -1317,7 +1916,15 @@ fn read_verified_sha256(path: &Path, want: &str) -> Result<Vec<u8>, String> {
 }
 
 fn private_artifact_dir() -> Result<PathBuf, String> {
+    // Compiler children run inside this directory, so a relative TMPDIR must not stay relative.
     let base = std::env::temp_dir();
+    let base = if base.is_absolute() {
+        base
+    } else {
+        std::env::current_dir()
+            .map_err(|error| format!("resolve the temporary directory: {error}"))?
+            .join(base)
+    };
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -1584,13 +2191,13 @@ mod tests {
     fn c_abi_platform_policy_matches_the_qualified_release_matrix() {
         let source = require_qualified_c_abi_platform("c-source");
         let prebuilt = require_qualified_c_abi_platform("c-prebuilt");
-        if cfg!(target_os = "macos") {
+        if cfg!(any(target_os = "macos", target_os = "linux")) {
             assert!(source.is_ok());
             assert!(prebuilt.is_ok());
-        } else if cfg!(all(unix, not(target_os = "macos"))) {
+        } else if cfg!(unix) {
             assert!(source
                 .unwrap_err()
-                .contains("C source compilation is only qualified on macOS"));
+                .contains("C source compilation is qualified only on macOS and Linux"));
             assert!(prebuilt.is_ok());
         } else if cfg!(windows) {
             assert!(source
@@ -1663,6 +2270,409 @@ mod tests {
         verify_immutable_c_compiler_path(&identity).unwrap();
     }
 
+    #[cfg(target_os = "linux")]
+    fn system_gcc_identity() -> Option<CCompilerIdentity> {
+        let system = Path::new("/usr/bin/cc").canonicalize().ok();
+        let on_path = std::env::var_os("PATH").and_then(|path| {
+            std::env::split_paths(&path)
+                .map(|directory| directory.join("cc"))
+                .find(|candidate| candidate.is_file())
+                .and_then(|candidate| candidate.canonicalize().ok())
+        });
+        if system.is_none() || std::env::var_os("CC").is_some() || on_path != system {
+            eprintln!("skipping Linux GCC identity test: the resolved cc is not /usr/bin/cc");
+            return None;
+        }
+        Some(resolve_c_compiler().unwrap_or_else(|error| panic!("{error}")))
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_gcc_identity_binds_driver_assembler_linker_resources_specs_and_sysroot() {
+        let Some(identity) = system_gcc_identity() else {
+            return;
+        };
+        let layout = identity
+            .gcc
+            .as_ref()
+            .expect("Linux identity records its GCC layout");
+        assert!(layout.machine.starts_with(std::env::consts::ARCH));
+        assert_eq!(layout.specs_sha256.len(), 64);
+        assert!(Path::new(&layout.libexec_dir).join("cc1").is_file());
+        assert!(Path::new(&layout.libexec_dir).join("collect2").is_file());
+        assert!(Path::new(&layout.install_dir).join("crtbeginS.o").is_file());
+        assert!(Path::new(&layout.assembler_path).is_absolute());
+        assert!(layout
+            .link_inputs
+            .iter()
+            .any(|path| path.ends_with("/crti.o")));
+        assert!(layout
+            .link_inputs
+            .iter()
+            .any(|path| path.ends_with("/libc.so")));
+        assert!(layout
+            .search_dirs
+            .iter()
+            .any(|directory| directory == "/usr/bin"));
+        assert!(identity
+            .linker_path
+            .as_deref()
+            .is_some_and(|path| path.starts_with('/')));
+        assert_eq!(identity.linker_sha256.as_deref().map(str::len), Some(64));
+        assert_eq!(identity.sysroot_path.as_deref(), Some("/"));
+        assert_eq!(
+            identity.sysroot_settings_sha256.as_deref().map(str::len),
+            Some(64)
+        );
+        assert_eq!(
+            identity.toolchain_manifest_sha256.as_deref().map(str::len),
+            Some(64)
+        );
+        verify_immutable_c_compiler_path(&identity).unwrap();
+        let key = native_admission_key(&"a".repeat(64), std::env::consts::ARCH, &identity);
+        let mut changed = identity.clone();
+        changed.toolchain_manifest_sha256 = Some("0".repeat(64));
+        assert_ne!(
+            key,
+            native_admission_key(&"a".repeat(64), std::env::consts::ARCH, &changed)
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_gcc_identity_detects_changes_after_approval() {
+        let Some(identity) = system_gcc_identity() else {
+            return;
+        };
+        let mut manifest = identity.clone();
+        manifest.toolchain_manifest_sha256 = Some("0".repeat(64));
+        assert!(verify_immutable_c_compiler_path(&manifest)
+            .unwrap_err()
+            .contains("Linux C toolchain manifest changed after approval"));
+        let mut linker = identity.clone();
+        linker.linker_sha256 = Some("0".repeat(64));
+        assert!(verify_immutable_c_compiler_path(&linker)
+            .unwrap_err()
+            .contains("Linux C linker identity changed after approval"));
+        let mut sysroot = identity.clone();
+        sysroot.sysroot_settings_sha256 = Some("0".repeat(64));
+        assert!(verify_immutable_c_compiler_path(&sysroot)
+            .unwrap_err()
+            .contains("Linux C sysroot link inputs changed after approval"));
+        let mut assembler = identity.clone();
+        if let Some(layout) = assembler.gcc.as_mut() {
+            layout.assembler_query = "ld".into();
+        }
+        assert!(verify_immutable_c_compiler_path(&assembler)
+            .unwrap_err()
+            .contains("Linux C assembler resolution changed after approval"));
+        let mut unbound = identity;
+        unbound.gcc = None;
+        assert!(verify_immutable_c_compiler_path(&unbound)
+            .unwrap_err()
+            .contains("requires approval-bound GCC"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_driver_must_be_root_immutable_before_it_is_queried() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let Some(system) = system_gcc_identity() else {
+            return;
+        };
+        let root = std::env::temp_dir().join(format!("sema-linux-cc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        // World-writable, so the refusal holds for a root runner too.
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o777)).unwrap();
+        let copied = root.join("cc");
+        std::fs::copy(&system.path, &copied).unwrap();
+        std::fs::set_permissions(&copied, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let error = c_compiler_identity(copied.to_str().unwrap()).unwrap_err();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(error.contains("must be root-owned"), "{error}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_link_inputs_and_search_dirs_must_stay_root_immutable() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        let root = std::env::temp_dir().join(format!("sema-linux-dirs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o777)).unwrap();
+        let planted = root.join("libc.so");
+        std::fs::write(&planted, b"GROUP ( /lib/libc.so.6 )\n").unwrap();
+        symlink(root.join("missing"), root.join("dangling")).unwrap();
+        let writable = verify_toolchain_search_dir(root.to_str().unwrap()).unwrap_err();
+        let dangling =
+            verify_toolchain_search_dir(root.join("dangling/lib").to_str().unwrap()).unwrap_err();
+        assert!(writable.contains("must be root-owned"), "{writable}");
+        let trailing =
+            verify_toolchain_search_dir(&format!("{}/", root.join("dangling").display()))
+                .unwrap_err();
+        assert!(dangling.contains("dangling entry"), "{dangling}");
+        assert!(trailing.contains("dangling entry"), "{trailing}");
+        verify_toolchain_search_dir("/usr/sema-absent-search-dir/lib/").unwrap();
+        if let Some(identity) = system_gcc_identity() {
+            let mut extended = identity;
+            if let Some(layout) = extended.gcc.as_mut() {
+                layout
+                    .link_inputs
+                    .push(planted.to_string_lossy().into_owned());
+            }
+            let error = verify_immutable_c_compiler_path(&extended).unwrap_err();
+            assert!(error.contains("must be root-owned"), "{error}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Driver answers for an Ubuntu-like layout; tests override single queries.
+    #[cfg(target_os = "linux")]
+    struct FakeGcc(std::collections::HashMap<String, String>);
+
+    #[cfg(target_os = "linux")]
+    impl FakeGcc {
+        fn ubuntu() -> Self {
+            let arch = std::env::consts::ARCH;
+            let lib = "/usr/lib/gcc/t/13";
+            let exec = "/usr/libexec/gcc/t/13";
+            let mut answers = std::collections::HashMap::new();
+            for (query, answer) in [
+                ("--version".to_string(), "gcc (Ubuntu 13.3.0) 13.3.0\nCopyright (C) 2023 Free Software Foundation, Inc.".to_string()),
+                ("-dumpmachine".into(), format!("{arch}-linux-gnu")),
+                ("-print-sysroot".into(), String::new()),
+                ("-dumpspecs".into(), "*asm:\n".into()),
+                ("-print-search-dirs".into(), format!("install: {lib}/\nprograms: ={exec}/:/usr/libexec/gcc/t/\nlibraries: ={lib}/:/usr/lib/t/\n")),
+                ("-print-prog-name=cc1".into(), format!("{exec}/cc1")),
+                ("-print-prog-name=collect2".into(), format!("{exec}/collect2")),
+                ("-print-prog-name=lto-wrapper".into(), format!("{exec}/lto-wrapper")),
+                ("-print-file-name=crti.o".into(), "/usr/lib/t/crti.o".into()),
+                ("-print-file-name=crtn.o".into(), "/usr/lib/t/crtn.o".into()),
+                ("-print-file-name=crtbeginS.o".into(), format!("{lib}/crtbeginS.o")),
+                ("-print-file-name=crtendS.o".into(), format!("{lib}/crtendS.o")),
+                ("-print-file-name=libgcc.a".into(), format!("{lib}/libgcc.a")),
+                ("-print-file-name=libc.so".into(), "/usr/lib/t/libc.so".into()),
+                ("-print-file-name=libc_nonshared.a".into(), "/usr/lib/t/libc_nonshared.a".into()),
+            ] {
+                answers.insert(query, answer);
+            }
+            Self(answers)
+        }
+
+        fn with(mut self, query: &str, answer: &str) -> Self {
+            self.0.insert(query.into(), answer.into());
+            self
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    impl GccHost for FakeGcc {
+        fn query(&self, query: &str) -> Result<String, String> {
+            if let Some(answer) = self.0.get(query) {
+                return Ok(answer.clone());
+            }
+            Ok(query
+                .strip_prefix("-print-prog-name=")
+                .or_else(|| query.strip_prefix("-print-file-name="))
+                .unwrap_or_default()
+                .to_string())
+        }
+
+        fn canonical(&self, raw: &str, _label: &str) -> Result<PathBuf, String> {
+            Ok(PathBuf::from(raw))
+        }
+
+        fn program(&self, answer: &str, _label: &str) -> Result<PathBuf, String> {
+            Ok(Path::new("/usr/bin").join(answer))
+        }
+
+        fn first_readable(&self, _dirs: &[String], name: &str) -> Option<String> {
+            self.0.get(&format!("readable:{name}")).cloned()
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn plan_error(host: FakeGcc) -> String {
+        plan_gcc_toolchain(&host, "/usr/bin/gcc").unwrap_err()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn gcc_plan_binds_the_reported_layout() {
+        let plan = plan_gcc_toolchain(
+            &FakeGcc::ubuntu().with(
+                "readable:liblto_plugin.so",
+                "/usr/libexec/gcc/t/13/liblto_plugin.so",
+            ),
+            "/usr/bin/gcc",
+        )
+        .unwrap();
+        assert_eq!(plan.layout.libexec_dir, "/usr/libexec/gcc/t/13");
+        assert_eq!(plan.layout.install_dir, "/usr/lib/gcc/t/13/");
+        assert_eq!(plan.layout.assembler_path, "/usr/bin/as");
+        assert_eq!(plan.linker, Path::new("/usr/bin/ld"));
+        assert_eq!(
+            plan.layout.link_inputs,
+            vec![
+                "/usr/lib/t/crti.o",
+                "/usr/lib/t/crtn.o",
+                "/usr/lib/t/libc.so",
+                "/usr/lib/t/libc_nonshared.a"
+            ]
+        );
+        for directory in ["/usr/libexec/gcc/t/", "/usr/lib/t/", "/usr/bin", "/bin"] {
+            assert!(plan
+                .layout
+                .search_dirs
+                .iter()
+                .any(|entry| entry == directory));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn gcc_plan_refuses_closure_escapes() {
+        let cases = [
+            (
+                FakeGcc::ubuntu().with("-print-prog-name=cc1", "cc1"),
+                "cannot locate cc1",
+            ),
+            (
+                FakeGcc::ubuntu().with("-print-prog-name=collect2", "collect2"),
+                "cannot locate collect2",
+            ),
+            (
+                FakeGcc::ubuntu().with("-print-prog-name=collect2", "/opt/gcc/collect2"),
+                "GCC collect2 (/opt/gcc/collect2) lies outside",
+            ),
+            (
+                FakeGcc::ubuntu().with("-print-prog-name=lto1", "/usr/libexec/gcc/t/lto1"),
+                "GCC lto1 (/usr/libexec/gcc/t/lto1) lies outside",
+            ),
+            (
+                FakeGcc::ubuntu().with(
+                    "readable:liblto_plugin.so",
+                    "/usr/libexec/gcc/t/liblto_plugin.so",
+                ),
+                "GCC LTO plugin (/usr/libexec/gcc/t/liblto_plugin.so) lies outside",
+            ),
+            (
+                FakeGcc::ubuntu().with("-print-prog-name=real-ld", "/usr/libexec/gcc/t/real-ld"),
+                "linker indirection /usr/libexec/gcc/t/real-ld",
+            ),
+            (
+                FakeGcc::ubuntu().with(
+                    "-print-prog-name=collect-ld",
+                    "/usr/libexec/gcc/t/13/collect-ld",
+                ),
+                "linker indirection /usr/libexec/gcc/t/13/collect-ld",
+            ),
+            (
+                FakeGcc::ubuntu().with("-print-file-name=specs", "/usr/lib/t/specs"),
+                "specs file /usr/lib/t/specs lies outside",
+            ),
+            (
+                FakeGcc::ubuntu().with("-print-file-name=crtbeginS.o", "crtbeginS.o"),
+                "cannot locate the startfile crtbeginS.o",
+            ),
+            (
+                FakeGcc::ubuntu().with("-print-sysroot", "/opt/sysroot"),
+                "with a sysroot",
+            ),
+            (
+                FakeGcc::ubuntu().with("--version", "clang version 18.1.3"),
+                "qualified only for the GCC driver",
+            ),
+            (
+                FakeGcc::ubuntu().with("-dumpmachine", "x86_64-w64-mingw32"),
+                "is not the native",
+            ),
+        ];
+        for (host, expected) in cases {
+            let error = plan_error(host);
+            assert!(error.contains(expected), "{expected}: {error}");
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn gcc_manifest_walks_nested_toolchain_trees_once() {
+        let (libexec, install) = ("/usr/libexec/gcc/t/13", "/usr/lib/gcc/t/13");
+        assert_eq!(gcc_manifest_trees(libexec, install), vec![libexec, install]);
+        assert_eq!(gcc_manifest_trees(install, install), vec![install]);
+        assert_eq!(gcc_manifest_trees("/usr/lib", install), vec!["/usr/lib"]);
+        assert_eq!(
+            gcc_manifest_trees(install, "/usr/lib/gcc"),
+            vec!["/usr/lib/gcc"]
+        );
+        assert_eq!(
+            gcc_manifest_trees("/usr/lib/gcc/t/1", "/usr/lib/gcc/t/13"),
+            vec!["/usr/lib/gcc/t/1", "/usr/lib/gcc/t/13"]
+        );
+        // GCC 11 on Ubuntu 22.04: cc1, collect2 and the LTO programs live in the install directory.
+        let lib = "/usr/lib/gcc/t/13";
+        let plan = plan_gcc_toolchain(
+            &FakeGcc::ubuntu()
+                .with("-print-prog-name=cc1", &format!("{lib}/cc1"))
+                .with("-print-prog-name=collect2", &format!("{lib}/collect2"))
+                .with(
+                    "-print-prog-name=lto-wrapper",
+                    &format!("{lib}/lto-wrapper"),
+                )
+                .with(
+                    "readable:liblto_plugin.so",
+                    &format!("{lib}/liblto_plugin.so"),
+                ),
+            "/usr/bin/gcc",
+        )
+        .unwrap();
+        assert_eq!(plan.layout.libexec_dir, lib);
+        assert_eq!(
+            gcc_manifest_trees(&plan.layout.libexec_dir, &plan.layout.install_dir),
+            vec![lib]
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn gcc_driver_answers_are_parsed_strictly() {
+        let gcc = "cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0\nCopyright (C) 2023 Free Software Foundation, Inc.\n";
+        assert!(require_gcc_driver(gcc, "/usr/bin/gcc").is_ok());
+        let clang = "Ubuntu clang version 18.1.3\nTarget: x86_64-pc-linux-gnu\n";
+        assert!(require_gcc_driver(clang, "/usr/bin/clang")
+            .unwrap_err()
+            .contains("qualified only for the GCC driver"));
+        let arch = std::env::consts::ARCH;
+        let red_hat = "gcc (GCC) 13.2.1 20231205 (Red Hat 13.2.1-6)\nCopyright (C) 2023 Free Software Foundation, Inc.\n";
+        assert!(require_gcc_driver(red_hat, "/usr/bin/gcc").is_ok());
+        let ccache = "ccache version 4.9.1\nCopyright (C) 2002-2007 Andrew Tridgell\nThis program is free software; see the GNU General Public License (Free Software Foundation).\n";
+        assert!(require_gcc_driver(ccache, "/usr/bin/cc").is_err());
+        assert!(require_native_machine(&format!("{arch}-linux-gnu")).is_ok());
+        assert!(require_native_machine(&format!("{arch}-redhat-linux")).is_ok());
+        assert!(require_native_machine(&format!("{arch}-suse-linux")).is_ok());
+        assert!(require_native_machine("riscv64-linux-gnu").is_err() || arch == "riscv64");
+        assert!(require_native_machine(&format!("{arch}-w64-mingw32")).is_err());
+        assert!(require_native_machine(&format!("linux-{arch}-gnu")).is_err());
+        assert!(require_native_machine(&format!("{arch}-linux-gnu/../x")).is_err());
+        let dirs = parse_gcc_search_dirs(
+            "install: /usr/lib/gcc/x/13/\nprograms: =/usr/libexec/gcc/x/13/:/usr/libexec/gcc/x/\nlibraries: =/usr/lib/gcc/x/13/:/lib/x/\n",
+        )
+        .unwrap();
+        assert_eq!(dirs.install, "/usr/lib/gcc/x/13/");
+        assert_eq!(
+            dirs.programs,
+            vec!["/usr/libexec/gcc/x/13/", "/usr/libexec/gcc/x/"]
+        );
+        assert_eq!(dirs.libraries, vec!["/usr/lib/gcc/x/13/", "/lib/x/"]);
+        assert!(parse_gcc_search_dirs("install: /usr/lib/gcc/x/13/\n").is_err());
+        assert!(
+            parse_gcc_search_dirs("install: relative/\nprograms: =/a/\nlibraries: =/b/\n").is_err()
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn compiler_command_does_not_inherit_host_environment() {
@@ -1688,6 +2698,29 @@ mod tests {
         assert!(environment.lines().any(|line| line.starts_with("TMPDIR=")));
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn compiler_command_runs_in_its_private_scratch_directory() {
+        let scratch = private_artifact_dir().unwrap();
+        let mut command = std::process::Command::new("/bin/pwd");
+        configure_c_command(&mut command, &scratch);
+        let result = run_bounded_preconfigured(
+            &mut command,
+            "C working directory test",
+            C_IDENTITY_LIMITS,
+            None,
+            Some(C_COMPILER_MEMORY_BYTES),
+        );
+        let expected = scratch.canonicalize().unwrap();
+        cleanup_private_dir(&scratch);
+        let output = result.unwrap();
+        assert!(output.status.success());
+        assert_eq!(
+            Path::new(String::from_utf8(output.stdout).unwrap().trim_end()),
+            expected
+        );
+    }
+
     #[test]
     fn native_memory_key_separates_architectures_source_and_compiler() {
         let mut compiler = CCompilerIdentity {
@@ -1698,6 +2731,8 @@ mod tests {
             sysroot_path: Some("/qualified/toolchain/sysroot".into()),
             sysroot_settings_sha256: Some("d".repeat(64)),
             toolchain_manifest_sha256: Some("e".repeat(64)),
+            #[cfg(target_os = "linux")]
+            gcc: None,
         };
         let x86 = native_admission_key(&"a".repeat(64), "x86_64", &compiler);
         let arm = native_admission_key(&"a".repeat(64), "aarch64", &compiler);

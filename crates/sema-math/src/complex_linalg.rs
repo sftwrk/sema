@@ -237,12 +237,18 @@ fn complex_lu(n: usize, data: &[Complex64], work_factor: usize) -> Result<Comple
         norm,
     };
     for column in 0..n {
-        let pivot = (column..n)
-            .max_by(|left, right| {
-                magnitude(factor.data[*left * n + column])
-                    .total_cmp(&magnitude(factor.data[*right * n + column]))
-            })
-            .expect("non-empty pivot range");
+        // Largest magnitude in the column, the later row on ties (as `max_by`).
+        let pivot = (column + 1..n).fold(column, |best, row| {
+            let best_magnitude = magnitude(factor.data[best * n + column]);
+            if best_magnitude
+                .total_cmp(&magnitude(factor.data[row * n + column]))
+                .is_gt()
+            {
+                best
+            } else {
+                row
+            }
+        });
         if magnitude(factor.data[pivot * n + column]) <= threshold {
             return Err(LinalgError::Singular {
                 detail: format!("pivot {column} is below the scale-aware threshold {threshold:e}"),

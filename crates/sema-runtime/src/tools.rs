@@ -119,17 +119,11 @@ fn parse_tool_call(text: &str) -> Result<Option<Value>, String> {
         Some(Value::Str(name)) if !name.trim().is_empty() => {}
         _ => return Err("tool call `name` must be a non-empty string".to_string()),
     }
-    if !matches!(fields.get("arguments"), Some(Value::Dict(_))) {
+    let Some(arguments @ Value::Dict(_)) = fields.get("arguments") else {
         return Err("tool call `arguments` must be an object".to_string());
-    }
-    crate::value::reject_rational_boundary(
-        fields.get("arguments").expect("validated arguments field"),
-        "model tool protocol",
-    )?;
-    crate::value::reject_typed_map_boundary(
-        fields.get("arguments").expect("validated arguments field"),
-        "model tool protocol",
-    )?;
+    };
+    crate::value::reject_rational_boundary(arguments, "model tool protocol")?;
+    crate::value::reject_typed_map_boundary(arguments, "model tool protocol")?;
     drop(fields);
     Ok(Some(call))
 }

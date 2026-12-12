@@ -1,7 +1,7 @@
 //! Complete-result validation regressions. Generate providers are explicit
 //! protocol test doubles; these tests are not real-model acceptance evidence.
 use crate::errors::{Flow, RtError};
-use crate::interp::Interp;
+use crate::interp::{Ctx, Interp};
 use crate::value::{Value, DEFAULT_VALUE_RENDER_LIMITS};
 use sema_core::ast::FnDef;
 use sema_core::span::Span;
@@ -77,9 +77,14 @@ fn provider(response: &str) -> String {
     format!("\n# Protocol test double, not actual inference.\n@provides(\"generate\")\ndef generate_double(prompt: str, max_tokens: int) -> str !{{fs.write}}:\n    fs.write(\"provider-called.txt\", \"called\")\n    return {literal}\n")
 }
 
+/// The fixture's `persist` function value; panics when the project lacks it.
+fn persist_callee(ctx: &Ctx) -> Value {
+    ctx.env.get("persist").unwrap()
+}
+
 fn persist(interp: &mut Interp, book: Value) -> Result<Value, Flow> {
     let ctx = interp.ctx("main");
-    let callee = ctx.env.get("persist").unwrap();
+    let callee = persist_callee(&ctx);
     let span = function(interp).span;
     interp.call_value(&ctx, &callee, vec![book], Vec::new(), span)
 }

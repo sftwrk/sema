@@ -403,13 +403,17 @@ pub fn mixed_integer_program(
             }
             LpStatus::Optimal => {}
         }
-        let relaxation_objective = relaxation.objective.unwrap();
+        let relaxation_objective = relaxation.objective.ok_or_else(|| ProgramError::Resource {
+            msg: "mixed_integer_program LP relaxation reported Optimal without an objective".into(),
+        })?;
         if incumbent.as_ref().is_some_and(|(_, objective, _)| {
             relaxation_objective <= *objective + OPTIMALITY_TOLERANCE
         }) {
             continue;
         }
-        let solution = relaxation.solution.unwrap();
+        let solution = relaxation.solution.ok_or_else(|| ProgramError::Resource {
+            msg: "mixed_integer_program LP relaxation reported Optimal without a solution".into(),
+        })?;
         let fractional = integer_indices
             .iter()
             .enumerate()

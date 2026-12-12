@@ -1389,18 +1389,17 @@ impl Parser {
                         }
                     }
                     PatternKind::Ctor { path, args, fields }
-                } else if path.len() > 1 {
-                    PatternKind::Ctor {
-                        path,
-                        args: Vec::new(),
-                        fields: Vec::new(),
-                    }
                 } else {
-                    let name = path.into_iter().next().unwrap();
-                    if name == "None" {
-                        PatternKind::Literal(Lit::NoneLit)
-                    } else {
-                        PatternKind::Bind(name)
+                    // `qualified` always yields at least one segment: a lone
+                    // name binds (or is `None`), a dotted path is a unit ctor.
+                    match <[String; 1]>::try_from(path) {
+                        Ok([name]) if name == "None" => PatternKind::Literal(Lit::NoneLit),
+                        Ok([name]) => PatternKind::Bind(name),
+                        Err(path) => PatternKind::Ctor {
+                            path,
+                            args: Vec::new(),
+                            fields: Vec::new(),
+                        },
                     }
                 }
             }

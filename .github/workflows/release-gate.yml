@@ -1,11 +1,24 @@
 # Security-owned thin adapter; local phases are canonical.
 name: Sema implementation gates (partial qualification)
 'on':
-  workflow_call: {}
+  workflow_call:
+    secrets:
+      HARNESS_SUBMODULE_SSH_KEY:
+        required: false
+      SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER:
+        required: false
+      SEMA_SUBMODULE_KEY_MAGNA_EV:
+        required: false
+      SEMA_SUBMODULE_KEY_FLYMATTER:
+        required: false
+      SEMA_ORACLE_KEY_DENTATE:
+        required: false
+      SEMA_ORACLE_KEY_QUARKS:
+        required: false
   workflow_dispatch: {}
 permissions:
   contents: read
-  actions: read
+  actions: read  # workflow_artifacts.py reads this run's artifact list to bind each consumer to its producer
 defaults:
   run:
     working-directory: qualification/source
@@ -16,16 +29,29 @@ env:
   GIT_CONFIG_VALUE_0: 'true'
   GIT_CONFIG_KEY_1: core.autocrlf
   GIT_CONFIG_VALUE_1: 'false'
+concurrency:
+  # Called from release.yml, github.workflow names the caller; the literal prefix keeps the group apart from it.
+  # A tag run, the only one that can publish, is never cancelled.
+  group: sema-release-gate-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 jobs:
   security:
+    name: security
     runs-on: ${{ startsWith(github.ref, 'refs/tags/') && 'ubuntu-22.04' || vars.CI_RUNNER || 'ubuntu-22.04' }}
     timeout-minutes: 30
     steps:
     - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
       with:
         persist-credentials: false
-        submodules: recursive
         path: qualification/source
+    - name: Private submodules over read-only deploy keys
+      shell: bash
+      env:
+        SEMA_SUBMODULE_KEY_HARNESS: ${{ secrets.HARNESS_SUBMODULE_SSH_KEY }}
+        SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER: ${{ secrets.SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER }}
+        SEMA_SUBMODULE_KEY_MAGNA_EV: ${{ secrets.SEMA_SUBMODULE_KEY_MAGNA_EV }}
+        SEMA_SUBMODULE_KEY_FLYMATTER: ${{ secrets.SEMA_SUBMODULE_KEY_FLYMATTER }}
+      run: bash scripts/ci-submodules.sh
     - name: Toolchain homes under the runner temp directory
       # runner.temp is not available in workflow-level env (the file was
       # rejected as invalid on every event); set the homes per job instead.
@@ -72,13 +98,22 @@ jobs:
         retention-days: 7
   verify:
     runs-on: ${{ startsWith(github.ref, 'refs/tags/') && 'ubuntu-22.04' || vars.CI_RUNNER || 'ubuntu-22.04' }}
-    timeout-minutes: 90
+    # Tags run on GitHub's hosted runner. On the org's 2-core CI runners (vars.CI_RUNNER) the first
+    # complete verify (2026-12-09, through the scientific gate) took 3h57m, so branches get 360 minutes.
+    timeout-minutes: ${{ startsWith(github.ref, 'refs/tags/') && 90 || 360 }}
     steps:
     - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
       with:
         persist-credentials: false
-        submodules: recursive
         path: qualification/source
+    - name: Private submodules over read-only deploy keys
+      shell: bash
+      env:
+        SEMA_SUBMODULE_KEY_HARNESS: ${{ secrets.HARNESS_SUBMODULE_SSH_KEY }}
+        SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER: ${{ secrets.SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER }}
+        SEMA_SUBMODULE_KEY_MAGNA_EV: ${{ secrets.SEMA_SUBMODULE_KEY_MAGNA_EV }}
+        SEMA_SUBMODULE_KEY_FLYMATTER: ${{ secrets.SEMA_SUBMODULE_KEY_FLYMATTER }}
+      run: bash scripts/ci-submodules.sh
     - name: Toolchain homes under the runner temp directory
       # runner.temp is not available in workflow-level env (the file was
       # rejected as invalid on every event); set the homes per job instead.
@@ -136,6 +171,12 @@ jobs:
         tar --zstd --extract --file "$archive" --directory "$root" --strip-components=1
 
         echo "$root/bin" >> "$GITHUB_PATH"'
+    - name: Private oracle sources over read-only deploy keys
+      shell: bash
+      env:
+        SEMA_ORACLE_KEY_DENTATE: ${{ secrets.SEMA_ORACLE_KEY_DENTATE }}
+        SEMA_ORACLE_KEY_QUARKS: ${{ secrets.SEMA_ORACLE_KEY_QUARKS }}
+      run: bash scripts/ci-oracle-sources.sh "$GITHUB_WORKSPACE/qualification"
     - name: Canonical verify
       shell: bash
       run: >-
@@ -176,6 +217,7 @@ jobs:
         retention-days: 7
     name: Rust/scientific/formal implementation proof (not final software qualification)
   tooling:
+    name: tooling
     runs-on: ${{ startsWith(github.ref, 'refs/tags/') && 'ubuntu-22.04' || vars.CI_RUNNER || 'ubuntu-22.04' }}
     timeout-minutes: 30
     needs: verify
@@ -183,8 +225,15 @@ jobs:
     - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
       with:
         persist-credentials: false
-        submodules: recursive
         path: qualification/source
+    - name: Private submodules over read-only deploy keys
+      shell: bash
+      env:
+        SEMA_SUBMODULE_KEY_HARNESS: ${{ secrets.HARNESS_SUBMODULE_SSH_KEY }}
+        SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER: ${{ secrets.SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER }}
+        SEMA_SUBMODULE_KEY_MAGNA_EV: ${{ secrets.SEMA_SUBMODULE_KEY_MAGNA_EV }}
+        SEMA_SUBMODULE_KEY_FLYMATTER: ${{ secrets.SEMA_SUBMODULE_KEY_FLYMATTER }}
+      run: bash scripts/ci-submodules.sh
     - name: Toolchain homes under the runner temp directory
       # runner.temp is not available in workflow-level env (the file was
       # rejected as invalid on every event); set the homes per job instead.
@@ -212,7 +261,14 @@ jobs:
         node-version: 24.21.0
     - name: Provision private npm 11.13.0
       shell: bash
-      run: npm install --prefix "$GITHUB_WORKSPACE/qualification/npm-tool" --no-audit --no-fund --package-lock=false npm@11.13.0
+      # The exact registry tarball, checked against its published sha512 before it is unpacked. It carries
+      # npm's bundled dependencies, so unpacking is the whole installation: no package resolution at all.
+      run: |
+        tool="$GITHUB_WORKSPACE/qualification/npm-tool"
+        mkdir -p "$tool/node_modules/npm"
+        curl --fail --silent --show-error --proto '=https' --tlsv1.2 -o "$tool/npm-11.13.0.tgz" https://registry.npmjs.org/npm/-/npm-11.13.0.tgz
+        echo "7119a16a0843580d65160977520e3f5710c974f04afd4fad36d9eb97d917ba716a856c35c78c4be6dc64367eeaccfb957ef5ce997ca31e9330b2e936ba2b1b92  $tool/npm-11.13.0.tgz" | sha512sum --check --strict -
+        tar -xzf "$tool/npm-11.13.0.tgz" -C "$tool/node_modules/npm" --strip-components=1 --no-same-owner
     - name: Fetch actual verify producer artifacts
       shell: bash
       run: >-
@@ -238,14 +294,22 @@ jobs:
         if-no-files-found: error
         retention-days: 7
   windows-installer:
+    name: windows-installer
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
     - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
       with:
         persist-credentials: false
-        submodules: recursive
         path: qualification/source
+    - name: Private submodules over read-only deploy keys
+      shell: bash
+      env:
+        SEMA_SUBMODULE_KEY_HARNESS: ${{ secrets.HARNESS_SUBMODULE_SSH_KEY }}
+        SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER: ${{ secrets.SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER }}
+        SEMA_SUBMODULE_KEY_MAGNA_EV: ${{ secrets.SEMA_SUBMODULE_KEY_MAGNA_EV }}
+        SEMA_SUBMODULE_KEY_FLYMATTER: ${{ secrets.SEMA_SUBMODULE_KEY_FLYMATTER }}
+      run: bash scripts/ci-submodules.sh
     - name: Toolchain homes under the runner temp directory
       # runner.temp is not available in workflow-level env (the file was
       # rejected as invalid on every event); set the homes per job instead.
@@ -254,18 +318,17 @@ jobs:
       run: |
         echo "RUSTUP_HOME=$RUNNER_TEMP/sema-rustup" >> "$GITHUB_ENV"
         echo "CARGO_HOME=$RUNNER_TEMP/sema-cargo" >> "$GITHUB_ENV"
-    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+    # python.org publishes no Windows binaries for 3.12 security releases after 3.12.10, so
+    # setup-python has no 3.12.12 here; the pinned uv installs its managed CPython 3.12.12.
+    - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e
       with:
-        python-version: 3.12.12
-        architecture: x64
+        version: 0.9.17
+        enable-cache: false
     - name: Create job venv
       shell: bash
       run: |
-        python -m venv "$RUNNER_TEMP/venv"
-        case "$RUNNER_OS" in
-          Windows) venv_python="$RUNNER_TEMP/venv/Scripts/python.exe" ;;
-          *) venv_python="$RUNNER_TEMP/venv/bin/python" ;;
-        esac
+        uv venv --managed-python --python 3.12.12 "$RUNNER_TEMP/venv"
+        venv_python="$RUNNER_TEMP/venv/Scripts/python.exe"
         "$venv_python" --version
         echo "SEMA_WORKFLOW_PYTHON=$venv_python" >> "$GITHUB_ENV"
     - name: Provision private pinned Rust

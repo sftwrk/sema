@@ -1,19 +1,13 @@
 //! Exact replayed Bézout proofs across both equation engines.
 
-use std::fs;
-
 mod common;
 
 fn run(expression: &str, vm: bool) -> Result<String, String> {
     let root = common::fixture_root("equation-bezout");
-    fs::create_dir_all(root.join("src")).unwrap();
-    fs::write(
-        root.join("src/main.sema"),
-        format!(
-            "equation proof() -> any:\n    return {expression}\n\ndef main() -> any !{{}}:\n    result = proof()\n    return (result.status, result.accepted, result.proof_ref, result.legacy_proof_ref, result.certificate, result.certificate_data, result.reason)\n"
-        ),
-    )
-    .unwrap();
+    let source = format!(
+        "equation proof() -> any:\n    return {expression}\n\ndef main() -> any !{{}}:\n    result = proof()\n    return (result.status, result.accepted, result.proof_ref, result.legacy_proof_ref, result.certificate, result.certificate_data, result.reason)\n"
+    );
+    common::write_project(&root, &[("src/main.sema", source)]);
     sema_runtime::run_project_vm(&root, vm).map(|outcome| outcome.main_result.display())
 }
 

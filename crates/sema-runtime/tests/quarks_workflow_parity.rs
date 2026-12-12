@@ -23,7 +23,7 @@ mod common;
 
 const SOURCE: &str = include_str!("../../../examples/quarks-workflow-engine/src/main.sema");
 const CONFIG: &str = include_str!("../../../examples/quarks-workflow-engine/sema.toml");
-const PINNED_SHA: &str = "6ec748e25c00d89a2a66ff4d6228a0cb333c32c1";
+const PINNED_SHA: &str = "6ee2b2c9745e44a5fd3fdeb5209fea87561ba457";
 const UPSTREAM_DIR_ENV: &str = "QUARKS_UPSTREAM_DIR";
 const SCENARIOS: [&str; 5] = [
     "happy_path",

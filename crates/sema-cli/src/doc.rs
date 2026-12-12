@@ -558,19 +558,13 @@ fn render_native_manifest() -> Result<String, String> {
     };
     let signatures = native_registry::all()
         .map(|signature| {
-            let (keyword_policy, keyword_names) = match signature.keywords {
-                KeywordPolicy::Rejected => ("rejected", Vec::new()),
-                KeywordPolicy::Only(names) | KeywordPolicy::Bound { allowed: names, .. } => {
-                    ("only", names.to_vec())
+            // Every policy but `Any` has a closed keyword list (empty when rejected).
+            let (keyword_policy, keyword_names) = match signature.keyword_names() {
+                None => ("any", Vec::new()),
+                Some(_) if matches!(signature.keywords, KeywordPolicy::Rejected) => {
+                    ("rejected", Vec::new())
                 }
-                KeywordPolicy::Physics { .. } => (
-                    "only",
-                    signature
-                        .keyword_names()
-                        .expect("physics keywords")
-                        .to_vec(),
-                ),
-                KeywordPolicy::Any => ("any", Vec::new()),
+                Some(names) => ("only", names.to_vec()),
             };
             let (required, bindings) = match signature.keywords {
                 KeywordPolicy::Bound { required, .. } | KeywordPolicy::Physics { required, .. } => {

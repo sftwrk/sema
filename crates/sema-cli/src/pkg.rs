@@ -314,8 +314,11 @@ fn run_package_tool(tool: &Path, args: &[String], timeout: Duration) -> Result<S
     let mut child = command
         .spawn()
         .map_err(|error| format!("PackageProvenanceError: start package tool: {error}"))?;
-    let stdout = child.stdout.take().expect("piped stdout");
-    let stderr = child.stderr.take().expect("piped stderr");
+    let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("PackageProvenanceError: package tool output was not piped".into());
+    };
     let stdout_reader = std::thread::spawn(move || read_limited(stdout, MAX_UV_OUTPUT_BYTES));
     let stderr_reader = std::thread::spawn(move || read_limited(stderr, MAX_UV_OUTPUT_BYTES));
     let deadline = Instant::now() + timeout;
@@ -336,8 +339,12 @@ fn run_package_tool(tool: &Path, args: &[String], timeout: Duration) -> Result<S
         }
         std::thread::sleep(Duration::from_millis(10));
     };
-    let (stdout, stdout_exceeded) = stdout_reader.join().expect("uv stdout reader");
-    let (stderr, stderr_exceeded) = stderr_reader.join().expect("uv stderr reader");
+    let (stdout, stdout_exceeded) = stdout_reader
+        .join()
+        .map_err(|_| "PackageProvenanceError: package-tool stdout reader panicked".to_string())?;
+    let (stderr, stderr_exceeded) = stderr_reader
+        .join()
+        .map_err(|_| "PackageProvenanceError: package-tool stderr reader panicked".to_string())?;
     if stdout_exceeded || stderr_exceeded {
         return Err(format!(
             "PackageProvenanceError: package-tool output exceeds the {MAX_UV_OUTPUT_BYTES}-byte limit"

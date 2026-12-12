@@ -2876,7 +2876,12 @@ impl Snapshot {
             item
         }).collect()
     }
-    fn rename_binding(&self, params: &Value, new_name: Option<&str>) -> Result<usize, String> {
+    /// The renameable binding under the cursor, with the occurrence that names it.
+    fn rename_binding(
+        &self,
+        params: &Value,
+        new_name: Option<&str>,
+    ) -> Result<(usize, &Use), String> {
         if !self.complete {
             return Err("Rename requires a complete parsed project".into());
         }
@@ -2975,11 +2980,10 @@ impl Snapshot {
                 ));
             }
         }
-        Ok(id)
+        Ok((id, u))
     }
     pub fn prepare_rename(&self, params: &Value) -> Result<Value, String> {
-        let id = self.rename_binding(params, None)?;
-        let u = self.at(params).unwrap();
+        let (id, u) = self.rename_binding(params, None)?;
         Ok(
             json!({"range":self.modules[u.module].range(u.span),"placeholder":self.symbols[id].name}),
         )
@@ -2990,7 +2994,7 @@ impl Snapshot {
         versions: &BTreeMap<String, i64>,
     ) -> Result<Value, String> {
         let name = params["newName"].as_str().ok_or("newName is required")?;
-        let id = self.rename_binding(params, Some(name))?;
+        let (id, _) = self.rename_binding(params, Some(name))?;
         let mut edits = BTreeMap::<String, Vec<Value>>::new();
         for u in &self.uses {
             if u.target.and_then(|t| self.canonical(t, 0)) == Some(Target::Symbol(id)) {

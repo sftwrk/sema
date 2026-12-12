@@ -15,10 +15,10 @@ name = "sema_model"
 path = "src/lib.rs"
 
 [dependencies]
-candle-core = "0.8"
-candle-nn = "0.8"
-candle-transformers = "0.8"
-tokenizers = { version = "0.20", default-features = false, features = ["onig"] }
+candle-core = "0.11"
+candle-nn = "0.11"
+candle-transformers = "0.11"
+tokenizers = { version = "0.23", default-features = false, features = ["onig"] }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 libc = "0.2"
@@ -31,11 +31,16 @@ anyhow = "1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 metal = { version = "0.27", optional = true }
+# candle's Metal kernels exist only on Apple targets: since 0.10 they link objc2, which
+# does not build elsewhere, so a feature that turned them on would break Linux and
+# Windows builds. They are compiled in on macOS; the `metal` feature selects them.
+candle-core = { version = "0.11", features = ["metal"] }
+candle-transformers = { version = "0.11", features = ["metal"] }
 
 [features]
 # Apple Metal GPU backend (this machine: M3 Max, Metal 4). Falls back to CPU
-# at runtime if a Metal device can't be created.
-metal = ["dep:metal", "candle-core/metal", "candle-transformers/metal"]
+# at runtime if a Metal device can't be created; CPU on every other platform.
+metal = ["dep:metal"]
 default = ["metal"]
 
 [package.metadata.dist]

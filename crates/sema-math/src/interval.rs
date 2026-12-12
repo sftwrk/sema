@@ -200,8 +200,9 @@ impl Interval64 {
             &left[1] * &right[0],
             &left[1] * &right[1],
         ];
-        let lower = products.iter().min().expect("four products").clone();
-        let upper = products.iter().max().expect("four products").clone();
+        let [first, ..] = &products;
+        let lower = products.iter().fold(first, std::cmp::min).clone();
+        let upper = products.iter().fold(first, std::cmp::max).clone();
         enclose_rational_bounds("Interval64::checked_mul", lower, upper)
     }
 
@@ -219,8 +220,9 @@ impl Interval64 {
             &left[1] / &right[0],
             &left[1] / &right[1],
         ];
-        let lower = quotients.iter().min().expect("four quotients").clone();
-        let upper = quotients.iter().max().expect("four quotients").clone();
+        let [first, ..] = &quotients;
+        let lower = quotients.iter().fold(first, std::cmp::min).clone();
+        let upper = quotients.iter().fold(first, std::cmp::max).clone();
         enclose_rational_bounds("Interval64::checked_div", lower, upper)
     }
 

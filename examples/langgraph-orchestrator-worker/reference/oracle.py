@@ -10,7 +10,7 @@ a historical checkpoint, and fork-with-modified-plan downstream re-execution
 (`get_state_history` + `update_state`).
 
 Pinned versions (installed with `pip install <pkg>==<ver>` into the repo venv):
-    langgraph==1.2.9
+    langgraph==1.2.14
     langchain-core==1.4.9
     (transitive: langgraph-checkpoint==4.1.1, langgraph-prebuilt==1.1.0,
      langgraph-sdk==0.4.2)
@@ -41,7 +41,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import CachePolicy, Command, RetryPolicy, Send, interrupt
 
-PINNED = {"langgraph": "1.2.9", "langchain-core": "1.4.9"}
+PINNED = {"langgraph": "1.2.14", "langchain-core": "1.4.9"}
 TOPIC = "Reliable agent workflows"
 APPROVAL_NOTE = "ship it"
 FLAKY_INDEX = 1  # the second planned section fails exactly once in retry runs

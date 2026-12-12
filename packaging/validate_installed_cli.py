@@ -29,7 +29,7 @@ TIMEOUT_SECONDS = 30
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
 SOURCE = """from std.collections import dedup_ints, join_ints
 
-def main() -> None !{}:
+def main() -> None !{observe.record}:
     print(join_ints(dedup_ints([3, 1, 3]), ","))
 """
 WINDOWS_GATE_WRAPPER = """import os, subprocess, sys, time

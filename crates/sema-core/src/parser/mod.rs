@@ -469,8 +469,10 @@ impl Parser {
             }
             // A suite keyword only opens a suite when a suite head follows;
             // otherwise the word is an ordinary identifier and falls through.
-            _ if SuiteKind::from_str(word).is_some() && self.suite_head_follows(word) => {
-                self.suite_decl(pub_, word)?
+            _ if let Some(kw) =
+                SuiteKind::from_str(word).filter(|_| self.suite_head_follows(word)) =>
+            {
+                self.suite_decl(pub_, kw)?
             }
             _ => {
                 // `pub NAME += expr` desugars to a plain `NAME = NAME + expr`
@@ -1240,9 +1242,7 @@ impl Parser {
         Ok((def, lifetime))
     }
 
-    fn suite_decl(&mut self, pub_: bool, word: &str) -> Result<DeclKind, ParseError> {
-        let kw = SuiteKind::from_str(word)
-            .expect("suite_decl is reached only through a recognized suite keyword");
+    fn suite_decl(&mut self, pub_: bool, kw: SuiteKind) -> Result<DeclKind, ParseError> {
         self.bump(); // the suite keyword
         let mut name = String::new();
         let mut on = None;
@@ -2138,14 +2138,19 @@ impl Parser {
         let collect = self.collector_tail()?;
         self.expect_newline()?;
         let span = start.merge(self.prev_span());
-        if self.in_struct_body
+        let field_only = self.in_struct_body
             || sem.is_some()
             || where_.is_some()
             || coerce_by.is_some()
-            || default.is_none()
-            || collect.is_some()
-        {
-            Ok(StmtKind::Field(FieldDecl {
+            || collect.is_some();
+        match default {
+            Some(value) if !field_only => Ok(StmtKind::Assign {
+                mut_: false,
+                target: AssignTarget::Name(name),
+                ty: Some(ty),
+                value,
+            }),
+            default => Ok(StmtKind::Field(FieldDecl {
                 span,
                 name,
                 ty,
@@ -2155,14 +2160,7 @@ impl Parser {
                 default,
                 named,
                 collect,
-            }))
-        } else {
-            Ok(StmtKind::Assign {
-                mut_: false,
-                target: AssignTarget::Name(name),
-                ty: Some(ty),
-                value: default.unwrap(),
-            })
+            })),
         }
     }
 
@@ -2295,12 +2293,16 @@ impl Parser {
         // Comma continuation: tuple destructuring assignment (`a, b = e`)
         // or a bare expression list (effect lists in policy group bodies).
         if self.at(&Tok::Comma) {
+            let first_span = e.span;
+            let mut last_span = e.span;
             let mut items = vec![e];
             while self.eat(&Tok::Comma) {
                 if matches!(self.peek(), Tok::Newline | Tok::Eof | Tok::Dedent) {
                     break;
                 }
-                items.push(self.expr()?);
+                let item = self.expr()?;
+                last_span = item.span;
+                items.push(item);
             }
             if self.aug_op().is_some() {
                 return Err(self.err(
@@ -2317,7 +2319,7 @@ impl Parser {
                 return Ok(StmtKind::Assign {
                     mut_: false,
                     target: AssignTarget::Pattern(Pattern {
-                        span: items[0].span.merge(items.last().unwrap().span),
+                        span: first_span.merge(last_span),
                         kind: PatternKind::Tuple(patterns),
                     }),
                     ty: None,
@@ -2328,7 +2330,7 @@ impl Parser {
                 return self.effect_item_tail(items);
             }
             self.expect_newline()?;
-            let span = items[0].span.merge(items.last().unwrap().span);
+            let span = first_span.merge(last_span);
             return Ok(StmtKind::Expr(Expr {
                 span,
                 kind: ExprKind::Tuple(items),

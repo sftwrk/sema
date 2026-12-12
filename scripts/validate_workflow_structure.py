@@ -28,6 +28,33 @@ VARIABLE_RUNNER = "${{ startsWith(github.ref, 'refs/tags/') && 'ubuntu-22.04' ||
 HOSTED_RUNNERS = {'ubuntu-22.04', 'windows-2025'}
 HARNESS_RUNNERS = {'ubuntu-latest', "${{ vars.CI_RUNNER || 'ubuntu-latest' }}"}
 PLAN_MATRIX_RUNNER = ('release.yml', 'build-local-artifacts', '${{ matrix.runner }}')
+# A qualification checkout carries no credential of its own and initializes no submodule: the
+# step right after it runs scripts/ci-submodules.sh, which reads every private gitlink over that
+# repository's own read-only deploy key and fails unless all gitlinks, nested ones included, sit
+# at their recorded commits. The keys reach that one step only, and only from these secrets.
+SUBMODULE_STEP_RUN = 'bash scripts/ci-submodules.sh'
+SUBMODULE_STEP_ENV = {
+    'SEMA_SUBMODULE_KEY_HARNESS': '${{ secrets.HARNESS_SUBMODULE_SSH_KEY }}',
+    'SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER': '${{ secrets.SEMA_SUBMODULE_KEY_BIOLOGICAL_COMPUTER }}',
+    'SEMA_SUBMODULE_KEY_MAGNA_EV': '${{ secrets.SEMA_SUBMODULE_KEY_MAGNA_EV }}',
+    'SEMA_SUBMODULE_KEY_FLYMATTER': '${{ secrets.SEMA_SUBMODULE_KEY_FLYMATTER }}',
+}
+
+# The verify phase reads two private oracle sources, the pinned Dentate and the pinned Quarks
+# upstream. Their read-only deploy keys reach one step only: scripts/ci-oracle-sources.sh, right
+# before the verify phase of release-gate.yml's verify job, which fetches exactly the commits the
+# gate pins; the gate then checks them out offline.
+ORACLE_STEP_RUN = 'bash scripts/ci-oracle-sources.sh "$GITHUB_WORKSPACE/qualification"'
+ORACLE_STEP_ENV = {
+    'SEMA_ORACLE_KEY_DENTATE': '${{ secrets.SEMA_ORACLE_KEY_DENTATE }}',
+    'SEMA_ORACLE_KEY_QUARKS': '${{ secrets.SEMA_ORACLE_KEY_QUARKS }}',
+}
+
+def submodule_step(step):
+    return step.get('run', '').strip() == SUBMODULE_STEP_RUN and step.get('shell') == 'bash' and step.get('env') == SUBMODULE_STEP_ENV and 'working-directory' not in step
+
+def oracle_step(step):
+    return step.get('run', '').strip() == ORACLE_STEP_RUN and step.get('shell') == 'bash' and step.get('env') == ORACLE_STEP_ENV and 'working-directory' not in step
 
 def require(condition, message):
     if not condition:
@@ -61,17 +88,26 @@ def validate(workflows):
         require(workflow.get('permissions') == expected_permissions, name + ': unsafe default permissions')
         for job_name, job in workflow['jobs'].items():
             require(runner_allowed(name, job_name, job), name + ': ' + job_name + ' runs on a runner outside the reviewed set; tag runs stay on the pinned GitHub-hosted image')
-            for step in job.get('steps', []):
+            steps = job.get('steps', [])
+            for index, step in enumerate(steps):
                 action = step.get('uses')
                 if action:
                     require(action.startswith('./') or PIN.fullmatch(action), name + ': unpinned action')
                     if action.startswith('actions/checkout@'):
                         require(step.get('with', {}).get('persist-credentials') is False, name + ': credentials persisted')
                         if name != HARNESS_WORKFLOW:
-                            require(step['with'].get('submodules') == 'recursive', name + ': required gitlinks not recursive')
+                            require(not {'submodules', 'token', 'ssh-key'} & set(step['with']), name + ': a qualification checkout carries no credential and no submodule mode; scripts/ci-submodules.sh reads the gitlinks')
+                            require(step['with'].get('path') == 'qualification/source', name + ': qualification checkout outside qualification/source')
+                            require(index + 1 < len(steps) and submodule_step(steps[index + 1]), name + ': required gitlinks not initialized by scripts/ci-submodules.sh right after the checkout')
                     if action.startswith('actions/download-artifact@'):
                         selection = step.get('with', {})
                         require('github.run_attempt' not in str(selection) and 'pattern' not in selection, name + ': consumer attempt/wildcard is not a producing artifact identity')
+                elif name != HARNESS_WORKFLOW and 'ci-submodules.sh' in step.get('run', ''):
+                    require(index > 0 and steps[index - 1].get('uses', '').startswith('actions/checkout@') and submodule_step(step), name + ': deploy keys reach only the step right after a qualification checkout')
+                if name != HARNESS_WORKFLOW and not submodule_step(step):
+                    require(not re.search(r'secrets\.(?:HARNESS_SUBMODULE_SSH_KEY|SEMA_SUBMODULE_KEY_)', str(step)), name + ': a submodule deploy key reaches a step other than scripts/ci-submodules.sh')
+                if 'ci-oracle-sources.sh' in step.get('run', '') or re.search(r'secrets\.SEMA_ORACLE_KEY_', str(step)):
+                    require((name, job_name) == ('release-gate.yml', 'verify') and oracle_step(step) and index + 1 < len(steps) and phase_steps({'steps': [steps[index + 1]]}) == ['verify'], name + ': oracle deploy keys reach only scripts/ci-oracle-sources.sh, right before the verify phase')
                 command = step.get('run', '')
                 if name == HARNESS_WORKFLOW:
                     command = HARNESS_SSH_REWRITE.sub('', command)
@@ -91,13 +127,14 @@ def validate(workflows):
     for job_name, phase in expected.items():
         require(phase_steps(gate['jobs'][job_name]) == [phase], 'missing or duplicated canonical reusable phase: ' + phase)
     require(gate['jobs']['tooling']['needs'] == 'verify', 'tooling must depend on source-bound verify')
+    require(any(oracle_step(step) for step in gate['jobs']['verify']['steps']), 'verify must fetch its private oracle sources over their deploy keys')
     for job_name, phase in {'plan':'plan', 'build-local-artifacts':'native-artifacts', 'scientific-machine-evidence':'scientific-merge', 'build-global-artifacts':'global-artifacts', 'prehost':'prehost-assembly', 'final-software-qualification':'final-software-qualification', 'qualification':'full'}.items():
         require(phase_steps(jobs[job_name]) == [phase], 'missing canonical release phase: ' + phase)
     require(set(jobs['build-local-artifacts']['needs']) == {'plan', 'custom-release-gate'}, 'native builds bypass reusable gates')
     require('build-local-artifacts' in jobs['scientific-machine-evidence']['needs'], 'scientific merge bypasses native shards')
     require({'custom-release-gate', 'custom-security-analysis', 'prehost', 'scientific-machine-evidence', 'final-software-qualification'} <= set(jobs['qualification']['needs']), 'full qualification has missing prerequisites')
-    require(jobs['custom-release-gate']['uses'] == './.github/workflows/release-gate.yml', 'duplicate reusable implementation')
-    require(jobs['custom-security-analysis']['uses'] == './.github/workflows/security-analysis.yml', 'all source analyses must be qualification prerequisites')
+    require(jobs['custom-release-gate']['uses'] == '$/.github/workflows/release-gate.yml', 'duplicate reusable implementation')
+    require(jobs['custom-security-analysis']['uses'] == '$/.github/workflows/security-analysis.yml', 'all source analyses must be qualification prerequisites')
     final = jobs['final-software-qualification']
     require('if' not in final, 'final software qualification must also run for pull requests')
     require({'custom-release-gate', 'custom-security-analysis', 'build-local-artifacts', 'build-global-artifacts', 'scientific-machine-evidence'} <= set(final['needs']), 'final software qualification must follow its implementation producers')

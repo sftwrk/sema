@@ -391,7 +391,14 @@ fn non_regular_source_entry_is_rejected() {
     use std::os::unix::net::UnixListener;
 
     let project = Project::new("non-regular");
-    let _socket = match UnixListener::bind(project.root.join("src/channel.sema")) {
+    // A socket path must fit sun_path (108 bytes on Linux), which a long CARGO_TARGET_TMPDIR
+    // (the release gate's scientific target) exceeds; bind through a short alias of `src`.
+    let alias = std::env::temp_dir().join(format!("sema-sock-{}", std::process::id()));
+    let _ = fs::remove_file(&alias);
+    std::os::unix::fs::symlink(project.root.join("src"), &alias).unwrap();
+    let bound = UnixListener::bind(alias.join("channel.sema"));
+    fs::remove_file(&alias).unwrap();
+    let _socket = match bound {
         Ok(socket) => socket,
         Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => return,
         Err(error) => panic!("cannot create Unix socket fixture: {error}"),

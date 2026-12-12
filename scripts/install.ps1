@@ -200,6 +200,9 @@ function Invoke-BoundedProcess {
     } catch {
       Stop-SemaInstall $FailureCode "$Label could not be started"
     }
+    # Start-Process -PassThru reports ExitCode as $null for a process that exits before its handle was
+    # read (cargo -Vv can); reading Handle now keeps the exit code available.
+    try { [void]$process.Handle } catch { }
     $timer = [System.Diagnostics.Stopwatch]::StartNew()
     while (-not $process.HasExited) {
       if ($timer.ElapsedMilliseconds -gt $TimeoutMs -or
@@ -221,8 +224,12 @@ function Invoke-BoundedProcess {
     if ([System.IO.File]::Exists($stderrPath)) {
       $errorOutput = [System.IO.File]::ReadAllText($stderrPath)
     }
+    $exitCode = $process.ExitCode
+    if ($null -eq $exitCode) {
+      Stop-SemaInstall $FailureCode "$Label exit code is unavailable"
+    }
     return [pscustomobject]@{
-      ExitCode = $process.ExitCode
+      ExitCode = $exitCode
       Output = $output
       Error = $errorOutput
     }
@@ -255,7 +262,11 @@ function Get-CargoHostTarget {
   param([string]$CargoSource, [string]$RepositoryRoot)
   $result = Invoke-BoundedProcess $CargoSource @("-Vv") $RepositoryRoot 10000 16384 3 "cargo identity"
   if ($result.ExitCode -ne 0 -or $result.Error -ne "") {
-    Stop-SemaInstall 3 "cargo.exe could not report a clean host identity"
+    $detail = $result.Error.Trim()
+    if ($detail.Length -gt 400) { $detail = $detail.Substring(0, 400) }
+    Stop-SemaInstall 3 (
+      "cargo.exe could not report a clean host identity (exit {0}): {1}" -f $result.ExitCode, $detail
+    )
   }
   $hostTargets = @()
   foreach ($line in $result.Output.Replace("`r", "").Split("`n")) {

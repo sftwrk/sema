@@ -17,12 +17,13 @@ fn python() -> Option<&'static str> {
 fn sema(expression: &str, vm: bool) -> Result<String, String> {
     let root = common::fixture_root("bigint-parity");
     let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(root.join("src")).unwrap();
-    fs::write(
-        root.join("src/main.sema"),
-        format!("def main() -> any !{{}}:\n    return {expression}\n"),
-    )
-    .unwrap();
+    common::write_project(
+        &root,
+        &[(
+            "src/main.sema",
+            format!("def main() -> any !{{}}:\n    return {expression}\n"),
+        )],
+    );
     sema_runtime::run_project_vm(&root, vm).map(|outcome| outcome.main_result.display())
 }
 

@@ -2,76 +2,94 @@
   "schema": "sema.sast-dispositions/v1",
   "reviews": [
     {
-      "fingerprint": "024aa21b3053f185da21f74dedac5240937364b7eddc293d77a592b4d027599e",
+      "fingerprint": "549b545af2e92cf125adf9f245f7d31196aa0e23a74c541fcbc8b4abc2651156",
       "language": "rust",
       "status": "false-positive",
-      "reviewer": "agent:ReleaseRepair-2026-10-13",
+      "reviewer": "agent:sema11-gates-2026-12-08",
       "rationale": "std::mem::zeroed() builds a libc::rlimit, a plain C struct of two integer fields for which all-zero is a valid value; getrlimit overwrites it before any read and failure returns early, so no uninitialized or invalid value is ever observed.",
-      "reviewed": "2026-10-13",
-      "expires": "2027-01-10"
+      "reviewed": "2026-12-09",
+      "expires": "2027-03-09"
     },
     {
-      "fingerprint": "819eb58166a34160670cf8bdfcda9b21cb37758a0d6ea45725a2a9a66e43a55a",
+      "fingerprint": "62393eb7b098189d722e0c278459e1e28f922ddab2909d615ea426f891e402a0",
       "language": "rust",
       "status": "false-positive",
-      "reviewer": "agent:ReleaseRepair-2026-10-13",
+      "reviewer": "agent:sema11-gates-2026-12-08",
       "rationale": "std::mem::zeroed() builds a libc::rlimit, a plain C struct of two integer fields for which all-zero is a valid value; getrlimit overwrites it before any read and failure returns early, so no uninitialized or invalid value is ever observed.",
-      "reviewed": "2026-10-13",
-      "expires": "2027-01-10"
+      "reviewed": "2026-12-09",
+      "expires": "2027-03-09"
     },
     {
-      "fingerprint": "d653cf6dfa4db947273bbed724900921bd56990197fda2e7a1d32f7a9868b8f3",
+      "fingerprint": "f5e411183cb4a247b5d5719886c81190f4f63305050e0d750ff39cffbdbcd4ed",
       "language": "rust",
       "status": "false-positive",
-      "reviewer": "agent:ReleaseRepair-2026-10-13",
+      "reviewer": "agent:sema11-gates-2026-12-08",
       "rationale": "std::mem::zeroed() builds a libc::rlimit, a plain C struct of two integer fields for which all-zero is a valid value; getrlimit overwrites it before any read and failure returns early, so no uninitialized or invalid value is ever observed.",
-      "reviewed": "2026-10-13",
-      "expires": "2027-01-10"
+      "reviewed": "2026-12-09",
+      "expires": "2027-03-09"
     },
     {
-      "fingerprint": "0792ef17cc781db3382ab23fad050bcb370061a36887b0efc5a6885b2eae68d0",
+      "fingerprint": "06be87956ad980ede72a4b16c8f344656e4bac782186fc894adf3a51aa41f559",
       "language": "rust",
       "status": "false-positive",
-      "reviewer": "agent:ReleaseRepair-2026-10-13",
+      "reviewer": "agent:sema11-gates-2026-12-08",
       "rationale": "std::mem::zeroed() builds libc::rusage_info_v0, a plain C struct of integer counters for which all-zero is valid; proc_pid_rusage fills it and the value is only read when the call returns 0.",
-      "reviewed": "2026-10-13",
-      "expires": "2027-01-10"
+      "reviewed": "2026-12-08",
+      "expires": "2027-03-08"
     },
     {
-      "fingerprint": "e3dd4beeb104bf3cdcbc84fa2d552a1b26971f16f8ebcb813f311dc2f3c380a4",
+      "fingerprint": "4ed57e594c93a9930faaf2ca140a44a214d2d3ea29cf0f3896314d837fb072bf",
       "language": "rust",
       "status": "false-positive",
-      "reviewer": "agent:ReleaseRepair-2026-10-13",
+      "reviewer": "agent:sema11-gates-2026-12-08",
       "rationale": "The sh -c invocation is inside #[cfg(test)] test completed_shell_cannot_leave_pipe_holding_descendants with the constant script 'sleep 5 &'; no runtime path or external input reaches a shell.",
-      "reviewed": "2026-10-13",
-      "expires": "2027-01-10"
+      "reviewed": "2026-12-08",
+      "expires": "2027-03-08"
     },
     {
-      "fingerprint": "5429fd7035e7b67cd634f079efee28ea2ccec4f57215b2d8fecc0afa6432753d",
+      "fingerprint": "7d7a7e9073d6a7cfc86f5dd18edc20d90bf3c9200bfe5dc975a9fe6b2bf99521",
       "language": "python",
       "status": "false-positive",
-      "reviewer": "agent:ReleaseRepair-2026-10-13",
+      "reviewer": "agent:sema11-gates-2026-12-08",
       "rationale": "extract_sdist validates every member with validate_sdist_contents (exact allowed paths, regular files, size/count caps) before extraction and extracts with PEP 706 filter='data', which rejects absolute paths, traversal, links and special files.",
-      "reviewed": "2026-10-13",
-      "expires": "2027-01-10"
+      "reviewed": "2026-12-08",
+      "expires": "2027-03-08"
     },
     {
-      "fingerprint": "fef69afdf9cb7be4988812655e93c7ba1e9a305d95f17d91572d13211c6243bb",
+      "fingerprint": "d0312a4c902e04d4f6d03978abd0d9c8c499261122112703720866154d5ff5e9",
       "language": "actions",
       "status": "false-positive",
-      "reviewer": "agent:Claude-2026-12-07",
+      "reviewer": "agent:sema11-gates-2026-12-08",
       "rationale": "cargo-dist generated step: matrix.packages_install comes from the plan job's dist plan over this repository's own dist configuration. On a tag ref, the only ref that can publish, the plan job runs on the pinned GitHub-hosted image (validate_workflow_structure.py VARIABLE_RUNNER); on pull requests and on a manual run of a branch it may run on the organization's own runner, in runs that have read-only permissions, no secrets and never publish. Publishing jobs run only on maintainer workflow_dispatch of a tag.",
-      "reviewed": "2026-12-07",
-      "expires": "2027-01-10"
+      "reviewed": "2026-12-10",
+      "expires": "2027-03-10"
     },
     {
-      "fingerprint": "01fb8402af45ad92e1fee6715bfa13a90a9567cd115bea343c9dc524a51ad25e",
+      "fingerprint": "42ec7c1b07d2271b6835ae3707a3cb4310662a12a6fa57816861e2376cb9a8d3",
       "language": "actions",
       "status": "false-positive",
-      "reviewer": "agent:Claude-2026-12-07",
+      "reviewer": "agent:sema11-gates-2026-12-08",
       "rationale": "cargo-dist generated container expression: the repository's dist configuration declares no build container for any target, so matrix.container is null and the job runs without a container on the runner the dist plan names, a pinned GitHub-hosted image. The plan that supplies the matrix is itself produced on the pinned GitHub-hosted image for every tag ref (validate_workflow_structure.py VARIABLE_RUNNER); off a tag it may be produced on the organization's own runner, in runs that cannot publish.",
-      "reviewed": "2026-12-07",
-      "expires": "2027-01-10"
+      "reviewed": "2026-12-10",
+      "expires": "2027-03-10"
+    },
+    {
+      "fingerprint": "c169e4640f8ae81841448a0906a8576863293e9d58b4023f7b2a915881c80723",
+      "language": "actions",
+      "status": "false-positive",
+      "reviewer": "agent:sema11-gates-2026-12-08",
+      "rationale": "Harness-generated workflow (minimal-coding-harness installer; make harness-update rewrites it and its drift check rejects local edits). The job id `check` is the check name GitHub shows; zizmor pedantic anonymous-definition flags only the missing display name. No trigger, permission, credential or execution boundary depends on it, so it is not a security weakness.",
+      "reviewed": "2026-12-08",
+      "expires": "2027-03-08"
+    },
+    {
+      "fingerprint": "dd9d66bfd2f26afa3897960b0cb27d205798126bf9cb5aa04542e457a557d810",
+      "language": "actions",
+      "status": "false-positive",
+      "reviewer": "agent:sema11-gates-2026-12-08",
+      "rationale": "Harness-generated workflow (minimal-coding-harness installer; make harness-update rewrites it and its drift check rejects local edits). The job id `gitleaks` is the check name GitHub shows; zizmor pedantic anonymous-definition flags only the missing display name. No trigger, permission, credential or execution boundary depends on it, so it is not a security weakness.",
+      "reviewed": "2026-12-08",
+      "expires": "2027-03-08"
     }
   ]
 }

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools==83.0.0"]
+requires = ["setuptools==84.1.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -21,14 +21,14 @@ classifiers = [
 models = [
     "transformers[torch]==5.12.1",
     "torch==2.14.1",
-    "pillow==12.3.0",
+    "pillow==13.0.0",
     "datasets==5.0.1",
     "sentencepiece==0.2.1",
-    "setuptools==83.0.0",
+    "setuptools==84.1.0",
 ]
 
 [dependency-groups]
-build = ["setuptools==83.0.0"]
+build = ["setuptools==84.1.0"]
 
 [tool.sema-packaging]
 release-python = "3.12.12"

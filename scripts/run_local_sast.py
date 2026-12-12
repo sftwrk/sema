@@ -14,6 +14,7 @@ import platform
 import signal
 import subprocess
 import sys
+import sysconfig
 import tarfile
 import urllib.request
 import zipfile
@@ -277,7 +278,7 @@ def inventory(root):
     config = configparser.ConfigParser()
     config.read(root / ".gitmodules")
     require({config[s]["path"] for s in config.sections()} == SUBMODULES and len(config.sections()) == len(SUBMODULES), "submodule declaration drift")
-    tracked, gitlinks = set(), {}
+    tracked, gitlinks, links = set(), {}, set()
     for record in git(root, "ls-files", "--stage", "-z").decode().split("\0"):
         if not record:
             continue
@@ -288,6 +289,8 @@ def inventory(root):
             gitlinks[name] = revision
         else:
             tracked.add(name)
+            if mode == "120000":
+                links.add(name)
     require(set(gitlinks) == SUBMODULES, "submodule index boundary drift")
     sources, exclusions = [], []
     for directory, dirs, files in os.walk(root, followlinks=False, onerror=inventory_error):
@@ -296,7 +299,13 @@ def inventory(root):
             path = parent / name
             rel = path.relative_to(root).as_posix()
             if path.is_symlink():
-                raise Incomplete(f"symlink directory not admitted: {rel}")
+                # The harness materializes its skills as committed links into its own gitlink (.agents/skills,
+                # .claude/skills). Only such a committed link that resolves inside the source root is admitted,
+                # and it is never traversed: its target is inventoried, or excluded, at its own path.
+                require(rel in links and path.resolve().is_relative_to(root.resolve()), f"symlink directory not admitted: {rel}")
+                dirs.remove(name)
+                exclusions.append({"path": rel, "reason": f"committed link to {os.readlink(path)}; not traversed, its target is covered at its own path"})
+                continue
             reason = None
             if rel in SUBMODULES:
                 reason = "separate unconflicted gitlink at " + gitlinks[rel]
@@ -387,7 +396,10 @@ def adapt_zizmor(report, expected, snapshot, version):
     require(driver.get("name") == "zizmor" and driver.get("version") == version, "zizmor identity mismatch")
     require(run_data.get("invocations") == [{"executionSuccessful": True}], "zizmor did not finish")
     require(isinstance(run_data.get("results"), list), "zizmor missing results")
-    ids = {r["id"] for r in driver["rules"]}
+    # A file with no results gets a SARIF driver without `rules` (zizmor 1.30.1); results always need their rule.
+    rules = driver.get("rules")
+    require(isinstance(rules, list) or (rules is None and not run_data["results"]), "zizmor results without rules")
+    ids = {r["id"] for r in rules or []}
     findings = []
     for result in run_data["results"]:
         require(not result.get("suppressions") and result["ruleId"] in ids and result["ruleId"].startswith("zizmor/"), "invalid/suppressed zizmor finding")
@@ -465,6 +477,29 @@ def scanner_library_dir(lang, tools):
     return tools / "bin" / "libs" if ENGINES[lang] == "semgrep" and platform.system() == "Linux" else None
 
 
+def interpreter_library_dir():
+    """The shared libpython directory a child of this interpreter needs, or None.
+
+    run() scrubs the environment, LD_LIBRARY_PATH included. A shared build that finds libpython only through that
+    variable (setup-python's tool cache on a self-hosted runner, installed under _work/_tool) then fails in the child
+    with "libpython3.12.so.1.0: cannot open shared object file", so the child gets this interpreter's library back.
+    sysconfig's LIBDIR is the build host's configure prefix (/opt/hostedtoolcache/... for setup-python's builds), not
+    where a relocated tool cache put the library, so the running installation's own lib directory is tried first.
+    """
+    if platform.system() != "Linux" or not sysconfig.get_config_var("Py_ENABLE_SHARED"):
+        return None
+    library = sysconfig.get_config_var("INSTSONAME") or sysconfig.get_config_var("LDLIBRARY")
+    for directory in (Path(sys.base_prefix) / "lib", Path(sysconfig.get_config_var("LIBDIR"))):
+        if (directory / library).is_file():
+            return directory
+    # Neither: the loader finds it some other way (RUNPATH, ld.so.conf), or the child fails and its log says so.
+    return None
+
+
+def vendor_check(root, work):
+    return run([sys.executable, str(root / "scripts/validate_rust_vendor.py")], root, work, "vendor", 120, library_dir=interpreter_library_dir())
+
+
 def scan(root, tools, work, language):
     require(language in (*LANGUAGES, "all"), "unknown language")
     require(not work.is_relative_to(root) and not tools.is_relative_to(root), "scanner work/tools must be outside source tree")
@@ -477,7 +512,7 @@ def scan(root, tools, work, language):
     save(work / "evidence.json", receipt)
     try:
         receipt["source"] = {"commit": git(root, "rev-parse", "HEAD").decode().strip(), "tree": git(root, "rev-parse", "HEAD^{tree}").decode().strip(), "qualification": "working-tree hashes, not a clean-commit attestation"}
-        vendor = run([sys.executable, str(root / "scripts/validate_rust_vendor.py")], root, work, "vendor", 120)
+        vendor = vendor_check(root, work)
         receipt["commands"].append(vendor)
         require(vendor["exit_code"] == 0, "vendor boundary validation failed")
         inv = inventory(root)

@@ -25,7 +25,7 @@ Named real-context fragment: [`examples/quarks-workflow-engine/src/main.sema`](h
 ```text
 """Quarks 15-phase RunService vertical slice on native Sema agents and a durable circuit.
 
-Ports the pinned Quarks engine semantics (upstream 6ec748e25c00d89a2a66ff4d6228a0cb333c32c1)
+Ports the pinned Quarks engine semantics (upstream 6ee2b2c9745e44a5fd3fdeb5209fea87561ba457)
 over the frozen research-default 15-phase graph: graph-order frontier scheduling,
 review-driven macro iteration (invalidate back to the earliest named loop target and
 re-drive with a compacted iteration context), per-passed-phase workspace checkpoints,

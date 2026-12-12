@@ -627,12 +627,12 @@ pub fn shortest_path(
         return domain("shortest_path target is unreachable");
     }
     let mut path = vec![target];
-    while *path.last().unwrap() != source {
-        path.push(
-            previous[*path.last().unwrap()].ok_or_else(|| DiscreteError::Domain {
-                msg: "shortest_path predecessor chain is incomplete".into(),
-            })?,
-        );
+    let mut vertex = target;
+    while vertex != source {
+        vertex = previous[vertex].ok_or_else(|| DiscreteError::Domain {
+            msg: "shortest_path predecessor chain is incomplete".into(),
+        })?;
+        path.push(vertex);
     }
     path.reverse();
     Ok(ShortestPath {
@@ -703,25 +703,28 @@ pub fn max_flow(capacity: &[Vec<f64>], source: usize, sink: usize) -> Result<f64
         if parent[sink].is_none() {
             break;
         }
-        let mut increment = f64::INFINITY;
+        // The augmenting path, sink to source, as (from, to) residual edges.
+        let mut path = Vec::new();
         let mut vertex = sink;
         while vertex != source {
-            let previous = parent[vertex].unwrap();
-            increment = increment.min(residual[previous][vertex]);
+            let previous = parent[vertex].ok_or_else(|| DiscreteError::Domain {
+                msg: "max_flow augmenting path is incomplete".into(),
+            })?;
+            path.push((previous, vertex));
             vertex = previous;
         }
+        let increment = path.iter().fold(f64::INFINITY, |increment, &(from, to)| {
+            increment.min(residual[from][to])
+        });
         if !increment.is_finite() || increment <= GRAPH_EPSILON {
             return numerical("max_flow produced an invalid augmenting capacity");
         }
-        vertex = sink;
-        while vertex != source {
-            let previous = parent[vertex].unwrap();
+        for (previous, vertex) in path {
             residual[previous][vertex] -= increment;
             residual[vertex][previous] += increment;
             if !residual[vertex][previous].is_finite() {
                 return numerical("max_flow residual capacity overflowed");
             }
-            vertex = previous;
         }
         total += increment;
         if !total.is_finite() {
@@ -779,7 +782,10 @@ pub fn greedy_coloring(adjacency: &[Vec<f64>]) -> Result<Vec<usize>, DiscreteErr
                 unavailable[colors[neighbor]] = true;
             }
         }
-        colors[vertex] = unavailable.iter().position(|used| !used).unwrap();
+        // Without self loops a vertex has at most `vertices - 1` colored
+        // neighbors, so one of the `vertices` slots is always free: the first
+        // free color is the length of the leading run of used ones.
+        colors[vertex] = unavailable.iter().take_while(|used| **used).count();
     }
     Ok(colors)
 }
@@ -830,15 +836,16 @@ where
         return resource("orbit output exceeds the bounded value ceiling");
     }
     let mut result = Vec::with_capacity(steps + 1);
-    result.push(initial.to_vec());
+    let mut state = initial.to_vec();
     for _ in 0..steps {
-        let next = update(result.last().unwrap())?;
+        let next = update(&state)?;
         if next.len() != initial.len() {
             return shape("orbit callback must preserve state dimension");
         }
         validate_finite("orbit callback result", &next)?;
-        result.push(next);
+        result.push(std::mem::replace(&mut state, next));
     }
+    result.push(state);
     Ok(result)
 }
 

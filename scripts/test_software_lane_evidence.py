@@ -286,6 +286,26 @@ class ReceiptBoundaries(unittest.TestCase):
         with self.assertRaises(evidence.Incomplete):
             admit("dependency-manifest", {**original, "links": [{"path": str(source), "target": None}]})
 
+    def test_published_dependency_module_names_are_not_credentials(self):
+        # winnow ships src/token/, windows-sys src/Windows/Win32/Security/Credentials/: public module directories.
+        package = self.directory / "cargo-home/registry/src/index/winnow-0.7.15"
+        (package / "src/token").mkdir(parents=True)
+        (package / "Cargo.toml").write_text("[package]\nname = \"winnow\"\n")
+        (package / "src/token/mod.rs").write_text("// public module\n")
+        file = {"path": "src/token/mod.rs", "bytes": 16, "sha256": "0" * 64}
+        dependency = {"id": "winnow", "manifest": evidence.identity(package / "Cargo.toml"), "files": [file]}
+        origins = evidence.retained_origins({}, [dependency], {}, {}, [], Path)
+        self.assertIn(str(package / "src/token/mod.rs"), origins)
+        evidence.identity(package / "src/token/mod.rs", public_within=package)
+        # Only the inside of the package is exempt: a credential name on the way to it, or outside it, still fails.
+        private = self.directory / "credentials/registry/winnow-0.7.15"
+        with self.assertRaisesRegex(evidence.Incomplete, "invalid/private retained input origin"):
+            evidence.retained_origins({}, [{**dependency, "manifest": {**dependency["manifest"], "path": str(private / "Cargo.toml"), "resolved": str(private / "Cargo.toml")}}], {}, {}, [], Path)
+        with self.assertRaisesRegex(evidence.Incomplete, "credential-like input refused"):
+            evidence.identity(package / "src/token/mod.rs")
+        with self.assertRaisesRegex(evidence.Incomplete, "outside its published package"):
+            evidence.identity(package / "src/token/mod.rs", public_within=self.directory / "elsewhere")
+
     def test_retained_byte_counts_are_not_pass_booleans(self):
         item = {"path": "/source/tool", "resolved": "/source/tool", "links": [], "bytes": True, "sha256": "0" * 64}
         with self.assertRaisesRegex(evidence.Incomplete, "typed retained byte count"):
@@ -456,6 +476,25 @@ class SourceAndBuildParsing(unittest.TestCase):
         (self.root / "scripts/examples-manifest.json").write_text('{"entries":[],"integer":18446744073709551614}\n')
         fourth = evidence.source_identity(self.root, self.tools)
         self.assertNotEqual(third["manifest_canonical_sha256"], fourth["manifest_canonical_sha256"])
+
+    def test_committed_link_binds_its_target_path_and_must_stay_in_the_root(self):
+        # The harness materializes skills as committed links into its gitlink (.claude/skills/x -> ../../.harness/...).
+        (self.root / ".harness/skill").mkdir(parents=True)
+        (self.root / ".harness/skill/SKILL.md").write_text("skill\n")
+        (self.root / ".claude/skills").mkdir(parents=True)
+        link = self.root / ".claude/skills/skill"
+        link.symlink_to("../../.harness/skill", target_is_directory=True)
+        self.git("add", ".claude/skills/skill", ".harness/skill/SKILL.md")
+        row = next(row for row in evidence.source_identity(self.root, self.tools)["files"] if row["path"] == ".claude/skills/skill")
+        target = b"../../.harness/skill"
+        self.assertEqual(row, {"path": ".claude/skills/skill", "mode": "120000", "sha256": hashlib.sha256(target).hexdigest(), "bytes": len(target)})
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        link.unlink()
+        link.symlink_to(outside.name, target_is_directory=True)
+        self.git("add", ".claude/skills/skill")
+        with self.assertRaisesRegex(evidence.Incomplete, "tracked link escapes the source root"):
+            evidence.source_identity(self.root, self.tools)
 
     def test_docs_source_hash_receipt_cannot_attest_software_build(self):
         receipt = self.root.parent / (self.root.name + "-docs-receipt.json")

@@ -166,7 +166,7 @@ A real Actions executor additionally records `server_url`, `repository`,
 `run_id`, `run_attempt`, `job`, `runner_name`, `runner_os`, and `runner_arch`
 from its execution context. This is provenance, not cryptographic attestation.
 For example Darwin 25 records Darwin 25 and its actual macOS product version;
-it does not claim to be `macos-14` or prove macOS 14 compatibility.
+it does not claim to be `macos-15` or prove macOS 15 compatibility.
 
 Shard, raw-report, and final contracts are respectively
 `sema.scientific-platform-evidence-shard/v3`,
@@ -379,10 +379,10 @@ writes `GITHUB_PATH` when that adapter output is present.
 
 `verify` uses locked `.github/science-oracles`, `.github/framework-oracles` and
 `.github/quarks-oracle` environments. The latter two add genuine AutoGen
-agentchat/core/ext 0.7.5, LangGraph 1.2.9/langchain-core 1.4.9, and the actual
+agentchat/core/ext 0.7.5, LangGraph 1.2.14/langchain-core 1.4.9, and the actual
 Quarks oracle dependencies, not transient pip installs. Quarks uses managed
-CPython 3.14.7 and the immutable `flnzba/omegaXiv-v3` checkout
-`6ec748e25c00d89a2a66ff4d6228a0cb333c32c1`. Authorized repository read access must
+CPython 3.14.7 and the immutable `sftwrk/omegaXiv-v3` checkout
+`6ee2b2c9745e44a5fd3fdeb5209fea87561ba457`. Authorized repository read access must
 already be configured for the execution environment. A local authenticated
 read does not establish that an Actions token can read that private upstream.
 Both new locks enter the exact security/OSV discovery inventory, Python license

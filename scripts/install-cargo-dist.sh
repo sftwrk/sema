@@ -15,10 +15,12 @@ sha256_check() {
   local expected="$1"
   local file="$2"
   local actual
+  # Hash standard input: GNU sha256sum escapes a file name holding a backslash (Windows
+  # runner paths such as D:\a\_temp) and prefixes its output line with "\".
   if command -v sha256sum >/dev/null 2>&1; then
-    actual="$(sha256sum "$file" | cut -d ' ' -f 1)"
+    actual="$(sha256sum --binary < "$file" | cut -d " " -f 1)"
   elif command -v shasum >/dev/null 2>&1; then
-    actual="$(shasum -a 256 "$file" | cut -d ' ' -f 1)"
+    actual="$(shasum --algorithm 256 --binary < "$file" | cut -d " " -f 1)"
   else
     die "sha256sum or shasum is required"
   fi
@@ -97,5 +99,9 @@ case "${1:-}" in
     [ "$#" -eq 2 ] || die "usage: $0 --resolve-platform OS/ARCH"
     platform_asset "$2"
     ;;
-  *) die "usage: $0 [--resolve-platform OS/ARCH]" ;;
+  --check-sha256)
+    [ "$#" -eq 3 ] || die "usage: $0 --check-sha256 EXPECTED FILE"
+    sha256_check "$2" "$3"
+    ;;
+  *) die "usage: $0 [--resolve-platform OS/ARCH | --check-sha256 EXPECTED FILE]" ;;
 esac

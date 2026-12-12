@@ -5,7 +5,7 @@ native Sema agents and one durable circuit, and proves parity by EXECUTING the
 pinned upstream engine, not by re-modeling it.
 
 Pinned upstream: `/Users/xpitfire/workspace/omegaXiv-v3/quarks` at commit
-`6ec748e25c00d89a2a66ff4d6228a0cb333c32c1` (override with
+`6ee2b2c9745e44a5fd3fdeb5209fea87561ba457` (override with
 `QUARKS_UPSTREAM_DIR`). The checkout is treated as immutable.
 
 ## What is ported
