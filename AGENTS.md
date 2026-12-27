@@ -46,16 +46,28 @@ Applies to every agent session here and in template-derived repositories.
   root stack → thin per-environment roots. Topology is declared data, secrets
   are injected, and generated config carries a drift check.
 - A browser is always at hand: the `playwright` MCP server (Chrome for
-  Testing, headless, no sign-in) for public and local pages. A first start
+  Testing, headless, signed out) for public and local pages. A first start
   installs it, and its tools follow within minutes; still missing, the
-  person reconnects it (Claude: `/mcp`). Pages behind a sign-in: Claude in
+  person reconnects it (Claude: `/mcp`). Where `.harness-config.json` names
+  `browser.storageState` it is signed in as that stack's test account: use it
+  there. Other pages behind a sign-in: Claude in
   Chrome, in Chrome for Testing with its own profile, not the person's
   Chrome. When it reports no connection, run `make -f .harness/Makefile
   harness-chrome` (in the harness itself: `make harness-chrome`), retry,
   then ask (the person signs in there once).
-- Delegate independent read-heavy work (exploration, research, review) to
-  subagents; never run concurrent editing agents. Independently verify their
-  claims. The current user request outranks stale hook or TODO work.
+- Parallel work gets one short-lived worktree per task, created only with
+  `make -f .harness/Makefile harness-worktree NAME=<task>` (in the harness
+  itself: `make harness-worktree`): its submodules borrow this checkout's
+  objects instead of cloning again. Merged, idle and clean, it goes at the
+  next session hook or `harness-housekeeping`.
+- Delegate independent read-heavy work (exploration, research, review).
+  Mux managers use visible Mux workers only, including for independent
+  review; never launch private agents or nested harnesses. Other sessions
+  use subagents. Never run concurrent editing agents. Verify their claims.
+  The current user request outranks stale hook or TODO work.
+- GitHub Actions budget, quota or runner unavailable? Follow the
+  `software-engineering` delivery reference (§When Actions cannot run)
+  for same-SHA local proof. It never replaces a required check.
 
 ## Phases
 
@@ -97,12 +109,13 @@ branches go; report what its `report:` lines name, do not act on them.
   thing; a green build on a feature nobody can reach is a green build.
 - Report only observed results of check and test. If something could not
   be verified, say exactly what and why.
-- Invoke the `reviewer` subagent once per handoff of a non-trivial plan or
-  change, never per slice: spawn it (Claude Task; omp task; Codex
-  spawn_agent with task_name reviewer, fork_turns none and a message that
-  starts "Follow .codex/agents/reviewer.toml"). Reviewing in your own
-  context is not that review. Fix blocker/major findings and rerun it at
-  most once.
+- Request independent review once per non-trivial plan or change handoff,
+  never per slice. Mux managers assign a visible worker who did not author
+  the change to follow the reviewer instructions. Otherwise invoke the
+  `reviewer` subagent (Claude Task; omp task; Codex spawn_agent with
+  task_name reviewer, fork_turns none and a message that starts "Follow
+  .codex/agents/reviewer.toml"). Self-review does not count. Fix blocker/major
+  findings and rerun review at most once.
 
 ## Learning
 

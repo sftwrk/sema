@@ -13,7 +13,9 @@ autolearn:
   enabled: false
 # The eval tool runs Python/JS cells - and any shell they start - outside the
 # bash tool, so git-guard and py-guard never see them. Both backends off
-# removes the tool; a project that wants it sets its own `eval:` key.
+# removes the tool, and the guard extension blocks it as well. A project that
+# wants it sets its own `eval:` key and commits "omp": {"eval": true} in
+# .harness-config.json.
 eval:
   py: false
   js: false

@@ -7,9 +7,6 @@ startup_timeout_sec = 15
 command = ".harness/node_modules/.bin/codegraph"
 args = ["serve", "--mcp", "--path", "."]
 
-[mcp_servers.workos]
-url = "https://mcp.workos.com/mcp"
-
 [mcp_servers.playwright]
 startup_timeout_sec = 180
 command = ".harness/.agents/scripts/mcp-launch.mjs"

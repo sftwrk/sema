@@ -19,11 +19,20 @@ concurrency:
   group: harness-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
-# vars.CI_RUNNER: an organization or repository variable that names the
-# label of self-hosted runners. Unset, the jobs run on GitHub's runner.
+# Runner of a job (decision D41):
+# - push, vars.HARNESS_PUSH_RUNNER_LABELS set (JSON label array, e.g.
+#   ["self-hosted","linux","project-runner"]): the project's own trusted runner;
+# - otherwise vars.CI_RUNNER (an organization or repository variable that names
+#   the label of the organization's ephemeral CI runners), if set;
+# - otherwise GitHub's ubuntu-latest. Pull requests never reach the push runner.
 jobs:
   check:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    # The full check runs after a push only: the deploy key below is never
+    # handed to pull-request code.
+    if: github.event_name == 'push'
+    # Intentional, owner decision D41: do not remove or "fix". A push run uses the
+    # project's own runner when HARNESS_PUSH_RUNNER_LABELS is set; pull requests never do.
+    runs-on: ${{ github.event_name == 'push' && vars.HARNESS_PUSH_RUNNER_LABELS != '' && fromJSON(vars.HARNESS_PUSH_RUNNER_LABELS) || vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,7 +46,9 @@ jobs:
       # harness repo still initializes fine without any secret.
       - name: Check out the harness submodule
         env:
-          HARNESS_SUBMODULE_SSH_KEY: ${{ secrets.HARNESS_SUBMODULE_SSH_KEY }}
+          # CORTEX_HARNESS_DEPLOY_KEY is the name projects installed before the
+          # harness moved; either secret holds the same kind of read-only key.
+          HARNESS_SUBMODULE_SSH_KEY: ${{ secrets.HARNESS_SUBMODULE_SSH_KEY || secrets.CORTEX_HARNESS_DEPLOY_KEY }}
         run: |
           if [ -n "$HARNESS_SUBMODULE_SSH_KEY" ]; then
             mkdir -p ~/.ssh
@@ -48,29 +59,21 @@ jobs:
             # --global, NOT --local: the submodule clone is a CHILD git process
             # creating a new repo, so the superproject's local config never
             # reaches it (observed live: the clone still went https and died on
-            # "could not read Username"). The runner is ephemeral; the global
-            # config is unset right after the init either way.
+            # "could not read Username"). A push runner may be the project's own,
+            # long-lived one (D41), so the rewrite is unset again on both paths.
             git config --global url."git@github.com:".insteadOf "https://github.com/"
           fi
           git submodule update --init .harness || {
+            rm -f ~/.ssh/harness_submodule_key
+            git config --global --unset-all url."git@github.com:".insteadOf 2>/dev/null || true
             echo "::error::.harness could not be checked out. If it is private, add the repo secret HARNESS_SUBMODULE_SSH_KEY (private half of a read-only deploy key on the harness repo)."
             exit 1
           }
-          # Unset the rewrite BEFORE the nested init. The vendored skill
-          # libraries are PUBLIC submodules of the harness, and a deploy key
-          # is scoped to one repo - leaving the rewrite in place would send
-          # those public clones over ssh with a key that cannot read them.
-          # Plain https needs no credentials here.
-          git config --global --unset-all url."git@github.com:".insteadOf 2>/dev/null || true
-          # The key has done its job: remove it before npm ci runs install scripts.
+          # The key has done its one job. Removed before anything else runs in
+          # this job: `npm ci` executes dependency install scripts, and the
+          # tests run project code, neither of which may read it.
           rm -f ~/.ssh/harness_submodule_key
-          git -C .harness submodule update --init .agents/vendor/mattpocock-skills .agents/vendor/impeccable || {
-            echo "::error::the vendored skill libraries could not be checked out from inside .harness."
-            exit 1
-          }
-          # Trim impeccable to its client-neutral build; a full tree also
-          # works, so this is best-effort.
-          git -C .harness/.agents/vendor/impeccable sparse-checkout set .agents/skills/impeccable || true
+          git config --global --unset-all url."git@github.com:".insteadOf 2>/dev/null || true
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .harness/.nvmrc
@@ -78,7 +81,9 @@ jobs:
       - run: make -f .harness/Makefile harness-check-imported
 
   gitleaks:
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    # Intentional, owner decision D41: do not remove or "fix". A push run uses the
+    # project's own runner when HARNESS_PUSH_RUNNER_LABELS is set; pull requests never do.
+    runs-on: ${{ github.event_name == 'push' && vars.HARNESS_PUSH_RUNNER_LABELS != '' && fromJSON(vars.HARNESS_PUSH_RUNNER_LABELS) || vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
