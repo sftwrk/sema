@@ -18,7 +18,9 @@ const bridge = path.join(harness, '.agents/hooks/omp-bridge.mjs');
 // would then run bash unguarded): keep the reason and block instead.
 const REPAIR = 'git submodule update --init';
 const repairs = [REPAIR, `${REPAIR} ${HARNESS}`, `${REPAIR} -- ${HARNESS}`];
-const missing = `harness: submodule uninitialized - run: ${REPAIR}`;
+// The way back from a branch that has no harness to fetch: no option, so nothing is thrown away.
+const BACK = /^git switch (-|\w[\w./-]*)$/;
+const missing = `harness: submodule uninitialized - run: ${REPAIR} (on a branch without it first: git switch <branch>)`;
 let register;
 let reason = missing;
 async function load() {
@@ -39,9 +41,13 @@ function real(dir) {
 // The repair as written, run where the submodule is: an environment or another
 // folder could make the same words run something else.
 function isRepair({ command, cwd, env } = {}) {
-  return repairs.includes(String(command ?? '').trim()) && !Object.keys(env ?? {}).length
+  const line = String(command ?? '').trim();
+  return (repairs.includes(line) || BACK.test(line)) && !Object.keys(env ?? {}).length
     && (!cwd || real(path.resolve(root, String(cwd))) === real(root));
 }
+
+const unguarded = (event) => (isRepair(event.input) ? undefined : { block: true, reason: missing });
+const OPTIONS = { root, harness, exclude: EXCLUDE, evalTool: EVAL, unguarded };
 
 // The bridge's handlers, once it is there: collected here and called from the
 // fallback's own, so nothing depends on omp taking a handler after load.
@@ -49,7 +55,7 @@ let late;
 function registerLate() {
   const handlers = {};
   try {
-    register({ on: (event, fn) => { handlers[event] = fn; } }, { root, harness, exclude: EXCLUDE, evalTool: EVAL });
+    register({ on: (event, fn) => { handlers[event] = fn; } }, OPTIONS);
     late = handlers;
   } catch (error) {
     reason = `harness: omp-bridge.mjs failed to register (${error?.message ?? error}) - bash blocked (fail closed)`;
@@ -58,13 +64,14 @@ function registerLate() {
 
 export default function harnessGuards(pi) {
   if (typeof register === 'function') {
-    try { return register(pi, { root, harness, exclude: EXCLUDE, evalTool: EVAL }); } catch (error) {
+    try { return register(pi, OPTIONS); } catch (error) {
       reason = `harness: omp-bridge.mjs failed to register (${error?.message ?? error}) - bash blocked (fail closed)`;
     }
   }
   // Fail closed like the Claude/Codex PreToolUse wrapper: no guard, no bash and
   // no eval tool. A missing submodule lets exactly its own repair through, alone
-  // on its line; every later call looks again and runs guarded once it is there.
+  // on its line, also when it goes later (the bridge asks `unguarded`); every
+  // later call looks again and runs guarded once it is there.
   pi.on('tool_call', async (event, ctx) => {
     if (!late && reason === missing) {
       await load();
@@ -77,8 +84,7 @@ export default function harnessGuards(pi) {
     }
     if (event?.toolName === 'eval') return EVAL ? undefined : { block: true, reason };
     if (event?.toolName !== 'bash') return undefined;
-    if (reason === missing && isRepair(event.input)) return undefined;
-    return { block: true, reason };
+    return reason === missing ? unguarded(event) : { block: true, reason };
   });
   for (const name of ['session_stop', 'session_shutdown']) pi.on(name, (event, ctx) => late?.[name]?.(event, ctx));
   return undefined;
