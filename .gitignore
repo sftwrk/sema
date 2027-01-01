@@ -48,4 +48,5 @@ experiments/interop/node/sema.node
 .claude/settings.local.json
 .claude/scheduled_tasks.lock
 auth.json
+tmp/worktrees/
 # harness:end
