@@ -6,7 +6,7 @@
 # omp's own extra review passes stay off, so a turn ends when the work does:
 # the advisor reviews every turn and can wake the agent after its final
 # answer; autolearn adds a capture turn after each stop. Review happens once
-# per handoff, through .omp/agents/reviewer.md on the @slow model role.
+# per handoff, through .omp/agents/reviewer.md on the session's own model.
 advisor:
   enabled: false
 autolearn:

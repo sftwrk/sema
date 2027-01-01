@@ -1,6 +1,6 @@
 {
   "harness": ".harness",
-  "commit": "9fb530ed380cef01bde5cc1b8be8662d055fdffe",
+  "commit": "26bf09f5061e9010e1e32bbcfd532ada48346c0f",
   "profile": "core",
   "guards": [],
   "modules": [],
@@ -41,10 +41,6 @@
     {
       "path": ".claude/settings.json",
       "kind": "json"
-    },
-    {
-      "path": ".claude/output-styles/terse.md",
-      "kind": "copy"
     },
     {
       "path": ".codex/hooks.json",

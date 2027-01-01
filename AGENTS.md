@@ -73,51 +73,38 @@ Applies to every agent session here and in template-derived repositories.
   `software-engineering` delivery reference (§When Actions cannot run)
   for same-SHA local proof. It never replaces a required check.
 
-## Phases
+## Order of work
 
-Every change runs five phases in this order, none skipped. Only a change
-of no behaviour (wording, comments) is trivial: brief, without a reviewer.
-
-1. Plan: restate the request, inspect, name the slices and the check that
-   proves each, in the conversation. Ask now what only the user can decide.
-2. Implement: per slice, failing test, smallest change, narrowest check
-   (the slice's test files, never the test directory). No reviewer, no
-   review reference, no static gates, no full suite, no whole-diff re-read,
-   no gate-breaking proof until every slice is green.
-3. Check: first prove each new gate: break what it guards, watch its
-   narrowest test fail, restore. Then the static gates, once: lint, types,
-   format, drift (the project's check command,
-   `make -f .harness/Makefile harness-check-imported`).
-4. Test: the full suite, once, after the last edit: finish every edit
-   first, comments included, since a later one costs the whole run again.
-   A command that runs gates and suite together (`make check`) covers
-   both in one run.
-5. Review: everything below, once, the `reviewer` last. Blocker/major
-   findings get one short implement pass (per fix the test files it
-   touches, never the whole suite), then check, test and the reviewer at
-   most once more; minor findings are reported, not looped on.
+Work in small slices: a test seen failing first, the smallest change, then
+only the tests it touches. When every slice is green, prove each new gate
+(break what it guards, watch its test fail, restore), then run the static
+gates (lint, types, format, `harness-check-imported`) and the full suite
+once, then the independent review once, as below. Fix its blocker and major
+findings, report the minor ones, then run gates, suite and review at most
+once more. Every change gets that review, however small; only wording and
+comments go without.
 
 After the merge, run `make -f .harness/Makefile harness-housekeeping` (in
 the harness itself: `make harness-housekeeping`): merged worktrees and
 branches go; report what its `report:` lines name, do not act on them.
 
-## Before reporting done (review phase)
+## Before reporting done
 
 - Match proof to claim. Unit, fake, static, or upstream-smoke evidence is not
   integration, end-to-end, or live proof; name the tier and any limitation.
 - A gate that has never been red is not yet evidence: each new one was
-  broken once in the check phase, and the test phase's run shows it runs
-  that test. Classify every unexpected failure or skip; never subtract a
-  red baseline from completion evidence.
+  broken once, and the suite's run shows it runs that test. Classify every
+  unexpected failure or skip; never subtract a red baseline from completion
+  evidence.
 - Report ship-state separately from code-state. "Done" means a user can do the
   thing; a green build on a feature nobody can reach is a green build.
-- Report only observed results of check and test. If something could not
-  be verified, say exactly what and why.
-- Request independent review once per non-trivial plan or change handoff,
-  never per slice. Mux managers assign a visible worker who did not author
-  the change to follow the reviewer instructions. Otherwise invoke the
-  `reviewer` subagent (Claude Task; omp task; Codex spawn_agent with
-  task_name reviewer, fork_turns none and a message that starts "Follow
+- Report only observed results. If something could not be verified, say
+  exactly what and why.
+- Request independent review once per handoff of a plan or of any change
+  but wording and comments, never per slice. Mux managers assign a visible worker who did
+  not author the change to follow the reviewer instructions. Otherwise
+  invoke the `reviewer` subagent (Claude Task; omp task; Codex spawn_agent
+  with task_name reviewer, fork_turns none and a message that starts "Follow
   .codex/agents/reviewer.toml"). Self-review does not count. Fix blocker/major
   findings and rerun review at most once.
 
@@ -126,8 +113,4 @@ branches go; report what its `report:` lines name, do not act on them.
 - When a user correction generalizes, update the scoped guidance: this file
   for universal behavior, the matching skill reference for workflow
   behavior. Do not persist one-off preferences.
-
-## Communication
-
-- Be extremely concise. Sacrifice grammar for the sake of concision.
 <!-- harness:end -->

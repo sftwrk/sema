@@ -19,16 +19,6 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh -c 'top=\"${CLAUDE_PROJECT_DIR:-}\"; [ -n \"$top\" ] || top=\"$(git rev-parse --show-superproject-working-tree 2>/dev/null)\"; [ -n \"$top\" ] || top=\"$(git rev-parse --show-toplevel 2>/dev/null)\"; f=\"$top/.harness/.agents/hooks/terse-guard.mjs\"; [ -f \"$f\" ] || { echo \"harness: submodule uninitialized - run: git submodule update --init\" >&2; exit 0; }; exec node \"$f\"'",
-            "timeout": 10,
-            "statusMessage": "Checking reply concision"
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
             "command": "sh -c 'top=\"${CLAUDE_PROJECT_DIR:-}\"; [ -n \"$top\" ] || top=\"$(git rev-parse --show-superproject-working-tree 2>/dev/null)\"; [ -n \"$top\" ] || top=\"$(git rev-parse --show-toplevel 2>/dev/null)\"; f=\"$top/.harness/.agents/hooks/finish-check.mjs\"; [ -f \"$f\" ] || { echo \"harness: submodule uninitialized - run: git submodule update --init\" >&2; exit 0; }; exec node \"$f\"'",
             "timeout": 10,
             "statusMessage": "Checking for unfinished git work"
@@ -61,7 +51,6 @@
       }
     ]
   },
-  "outputStyle": "terse",
   "statusLine": {
     "type": "command",
     "command": "sh -c 'top=\"${CLAUDE_PROJECT_DIR:-}\"; [ -n \"$top\" ] || top=\"$(git rev-parse --show-superproject-working-tree 2>/dev/null)\"; [ -n \"$top\" ] || top=\"$(git rev-parse --show-toplevel 2>/dev/null)\"; f=\"$top/.harness/.claude/statusline.sh\"; [ -f \"$f\" ] || { echo \"harness: submodule uninitialized - run: git submodule update --init\"; exit 0; }; exec sh \"$f\"'"
